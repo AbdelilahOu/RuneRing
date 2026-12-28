@@ -186,7 +186,7 @@ pub fn render_file_shelf_panel<S: 'static>(
                 ),
         );
     } else {
-        for (idx, path) in shelf.pinned_files.iter().take(5).enumerate() {
+        for (idx, path) in shelf.pinned_files.iter().take(6).enumerate() {
             let is_dragging = shelf.dragging_idx == Some(idx);
             let ext = file_ext_badge(path);
             let name = file_display_name(path);
@@ -310,16 +310,24 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .color(Color::WHITE.alpha(0.52)),
         );
 
-    col()
-        .key("shelf-panel")
-        .size(384.0, 384.0)
-        .px(18.0)
-        .py(18.0)
-        .gap(12.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x0D111A).alpha(0.95))
-        .border(1.25, accent.alpha(0.42))
-        .child(header)
-        .child(list)
-        .child(footer)
+    el().key("shelf-panel-frame")
+        .w_full()
+        .h_full()
+        .px(8.0)
+        .py(8.0)
+        .child(
+            col()
+                .key("shelf-panel")
+                .w_full()
+                .h_full()
+                .px(18.0)
+                .py(16.0)
+                .gap(12.0)
+                .radius(20.0)
+                .fill(Color::srgb(0x0D111A).alpha(0.96))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .child(header)
+                .child(list)
+                .child(footer),
+        )
 }
