@@ -1,7 +1,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use rune::shape::{FillRule, Gradient as ShapeGradient, LineCap, Path, Shape};
-use rune::{BackdropBlur, Color, El, TextStyle, canvas, col, effect, el, row, text};
+use rune::{BackdropBlur, Color, El, TextStyle, Tx, canvas, col, effect, el, row, text};
 use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, GlowParams, GlowStyle, Rgb, Shape as FxShape};
 use rune_light::{Glass, GlassSettings};
 use runering_core::{
@@ -972,7 +972,7 @@ pub fn build_fx_layers(
 /// Builds the complete Rune `El` tree for the radial wheel (effects + vector ring + slice badges + center hub).
 pub fn build_radial_wheel_el<S: 'static>(
     p: &RadialRenderParams<'_>,
-    on_toast: impl Fn(&mut S, ToastAction) + Copy + 'static,
+    on_toast: impl Fn(&mut S, ToastAction, &mut Tx) + Copy + 'static,
 ) -> El {
     let geo = p.geometry.scaled(p.bloom);
     let center = p.center;
@@ -1191,7 +1191,9 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .radius(11.0)
                     .fill(Color::WHITE.alpha(0.10))
                     .border(1.0, Color::WHITE.alpha(0.20))
-                    .on_press(move |s: &mut S| on_toast(s, ToastAction::Reveal(undo_id)))
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_toast(s, ToastAction::Reveal(undo_id), tx)
+                    })
                     .child(
                         text("Reveal")
                             .font(TextStyle::new(9.5, 620.0))
@@ -1209,7 +1211,9 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .radius(11.0)
                     .fill(accent.alpha(0.24))
                     .border(1.0, accent.alpha(0.75))
-                    .on_press(move |s: &mut S| on_toast(s, ToastAction::Undo(undo_id)))
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_toast(s, ToastAction::Undo(undo_id), tx)
+                    })
                     .child(
                         text("Undo")
                             .font(TextStyle::new(9.5, 650.0))
@@ -1225,7 +1229,7 @@ pub fn build_radial_wheel_el<S: 'static>(
 /// Convenience entry point matching the Phase 1 spec (`render_ring_style`).
 pub fn render_ring_style<S: 'static>(
     params: &RadialRenderParams<'_>,
-    on_toast: impl Fn(&mut S, ToastAction) + Copy + 'static,
+    on_toast: impl Fn(&mut S, ToastAction, &mut Tx) + Copy + 'static,
 ) -> El {
     build_radial_wheel_el(params, on_toast)
 }
