@@ -1,0 +1,211 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{LookConfig, RingCategory};
+
+/// Behavior when dropping or sending files to a folder target slice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FolderMode {
+    #[default]
+    Move,
+    Copy,
+}
+
+/// Built-in RuneRing tool identifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ToolId {
+    // Images Ring
+    ImageConvert,
+    ImageCompress,
+    ImageResize,
+    ImageCrop,
+    ImageQrDecode,
+    // Files Ring
+    FileMove,
+    FileCopy,
+    FileZip,
+    FileCopyPath,
+    FileRename,
+    // Starter Ring placeholders
+    StarterClipboard,
+    StarterScreenshot,
+    StarterColorPicker,
+    StarterSettings,
+}
+
+/// Action executed when a radial slice is triggered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SliceKind {
+    BuiltIn(ToolId),
+    ShellCommand { cmd: String, args: Vec<String> },
+    AppLaunch { program: String, args: Vec<String> },
+    Url { url: String },
+    FolderTarget { path: PathBuf, mode: FolderMode },
+}
+
+/// Single slice entry inside a contextual ring.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SliceAction {
+    pub id: String,
+    pub label: String,
+    pub icon: String,
+    pub kind: SliceKind,
+    #[serde(default)]
+    pub hotkey_digit: Option<u8>,
+}
+
+/// A contextual ring definition (e.g., Images, Files, Starter).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RingDefinition {
+    pub category: RingCategory,
+    pub name: String,
+    pub slices: Vec<SliceAction>,
+}
+
+fn default_rings() -> Vec<RingDefinition> {
+    RingsConfig::builtin_rings()
+}
+
+/// Top-level `rings.toml` configuration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RingsConfig {
+    pub look: LookConfig,
+    #[serde(default = "default_rings")]
+    pub rings: Vec<RingDefinition>,
+}
+
+impl Default for RingsConfig {
+    fn default() -> Self {
+        Self::builtin_defaults()
+    }
+}
+
+impl RingsConfig {
+    pub fn builtin_defaults() -> Self {
+        Self {
+            look: LookConfig::default(),
+            rings: Self::builtin_rings(),
+        }
+    }
+
+    pub fn builtin_rings() -> Vec<RingDefinition> {
+        vec![
+            RingDefinition {
+                category: RingCategory::Images,
+                name: "Images".to_owned(),
+                slices: vec![
+                    builtin_slice("img-convert", "Convert", "convert", ToolId::ImageConvert, 1),
+                    builtin_slice("img-compress", "Compress", "compress", ToolId::ImageCompress, 2),
+                    builtin_slice("img-resize", "Resize", "resize", ToolId::ImageResize, 3),
+                    builtin_slice("img-crop", "Crop", "crop", ToolId::ImageCrop, 4),
+                    builtin_slice("img-qr", "QR Decode", "qr", ToolId::ImageQrDecode, 5),
+                    builtin_slice("img-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 6),
+                ],
+            },
+            RingDefinition {
+                category: RingCategory::Files,
+                name: "Files".to_owned(),
+                slices: vec![
+                    builtin_slice("file-move", "Move", "move", ToolId::FileMove, 1),
+                    builtin_slice("file-copy", "Copy", "copy", ToolId::FileCopy, 2),
+                    builtin_slice("file-zip", "Zip", "zip", ToolId::FileZip, 3),
+                    builtin_slice("file-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 4),
+                    builtin_slice("file-rename", "Rename", "rename", ToolId::FileRename, 5),
+                ],
+            },
+            RingDefinition {
+                category: RingCategory::Starter,
+                name: "Starter".to_owned(),
+                slices: vec![
+                    builtin_slice("starter-clipboard", "Clipboard", "clipboard", ToolId::StarterClipboard, 1),
+                    builtin_slice("starter-screenshot", "Screenshot", "crop", ToolId::StarterScreenshot, 2),
+                    builtin_slice("starter-color", "Color", "color", ToolId::StarterColorPicker, 3),
+                    builtin_slice("starter-settings", "Settings", "settings", ToolId::StarterSettings, 4),
+                ],
+            },
+        ]
+    }
+
+    /// Returns the configured ring matching `category`, if present.
+    pub fn ring_for(&self, category: RingCategory) -> Option<&RingDefinition> {
+        self.rings.iter().find(|r| r.category == category)
+    }
+
+    /// Returns the slices for `category`, falling back to `Files`, then `Starter`, then the first ring.
+    pub fn slices_for(&self, category: RingCategory) -> &[SliceAction] {
+        self.ring_for(category)
+            .or_else(|| self.ring_for(RingCategory::Files))
+            .or_else(|| self.ring_for(RingCategory::Starter))
+            .or_else(|| self.rings.first())
+            .map(|r| r.slices.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
+fn builtin_slice(
+    id: &str,
+    label: &str,
+    icon: &str,
+    tool: ToolId,
+    digit: u8,
+) -> SliceAction {
+    SliceAction {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        icon: icon.to_owned(),
+        kind: SliceKind::BuiltIn(tool),
+        hotkey_digit: Some(digit),
+    }
+}
+
+/// Parses a `rings.toml` string, falling back to [`RingsConfig::builtin_defaults`]
+/// with a human-readable warning string on any parse error.
+pub fn load_rings_config_str(toml_str: &str) -> (RingsConfig, Option<String>) {
+    match toml::from_str::<RingsConfig>(toml_str) {
+        Ok(cfg) => (cfg, None),
+        Err(err) => (
+            RingsConfig::builtin_defaults(),
+            Some(format!("Invalid rings.toml; using built-in defaults ({err})")),
+        ),
+    }
+}
+
+/// Loads `rings.toml` from `path`, falling back to [`RingsConfig::builtin_defaults`]
+/// with a clear warning string if the file is missing, unreadable, or invalid TOML.
+pub fn load_rings_config(path: &Path) -> (RingsConfig, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(contents) => load_rings_config_str(&contents),
+        Err(err) => (
+            RingsConfig::builtin_defaults(),
+            Some(format!(
+                "Could not read {}; using built-in defaults ({err})",
+                path.display()
+            )),
+        ),
+    }
+}
+
+/// Expands `{path}`, `{dir}`, `{stem}`, and `{ext}` placeholders for custom shell commands.
+pub fn expand_shell_template(template: &str, path: &Path) -> String {
+    let full = path.to_string_lossy();
+    let dir = path
+        .parent()
+        .map(|p| p.to_string_lossy())
+        .unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy())
+        .unwrap_or_default();
+
+    template
+        .replace("{path}", &full)
+        .replace("{dir}", &dir)
+        .replace("{stem}", &stem)
+        .replace("{ext}", &ext)
+}
