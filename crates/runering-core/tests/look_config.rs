@@ -1,5 +1,5 @@
 use runering_core::{
-    AccentColor, LookConfig, LookError, MaterialTokens, RingMaterial, RingStyle, parse_hex_rgba,
+    parse_hex_rgba, AccentColor, LookConfig, LookError, MaterialTokens, RingMaterial, RingStyle,
 };
 
 #[test]
@@ -11,9 +11,18 @@ fn parse_hex_rgba_supports_rgb_and_rgba() {
 
 #[test]
 fn parse_hex_rgba_rejects_invalid_inputs() {
-    assert!(matches!(parse_hex_rgba("F8FAFC"), Err(LookError::MissingHash)));
-    assert!(matches!(parse_hex_rgba("#FFF"), Err(LookError::InvalidLength(3))));
-    assert!(matches!(parse_hex_rgba("#GGGGGG"), Err(LookError::InvalidHexDigit)));
+    assert!(matches!(
+        parse_hex_rgba("F8FAFC"),
+        Err(LookError::MissingHash)
+    ));
+    assert!(matches!(
+        parse_hex_rgba("#FFF"),
+        Err(LookError::InvalidLength(3))
+    ));
+    assert!(matches!(
+        parse_hex_rgba("#GGGGGG"),
+        Err(LookError::InvalidHexDigit)
+    ));
 }
 
 #[test]

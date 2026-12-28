@@ -72,10 +72,7 @@ fn search_is_case_insensitive_and_orders_pinned_first() {
 
 #[test]
 fn json_save_and_load_round_trip_with_special_characters() {
-    let dir = std::env::temp_dir().join(format!(
-        "runering-clipboard-test-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("runering-clipboard-test-{}", std::process::id()));
     let path = dir.join("history.json");
 
     let mut history = ClipboardHistory::new(10);

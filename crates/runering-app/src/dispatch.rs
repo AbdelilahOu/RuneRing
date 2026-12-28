@@ -307,10 +307,7 @@ fn execute_builtin(
                     new_name.trim().to_owned()
                 }
                 _ => {
-                    let stem = input
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("file");
+                    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
                     let ext = input.extension().and_then(|e| e.to_str());
                     match ext {
                         Some(e) if !e.is_empty() => format!("{stem}_renamed.{e}"),
@@ -502,13 +499,13 @@ fn run_starter_screenshot() -> Result<JobOutcome, WorkerError> {
         Err(_) => {}
     }
 
-    let slurp = Command::new("slurp").output().map_err(|err| {
-        WorkerError::CommandFailed {
+    let slurp = Command::new("slurp")
+        .output()
+        .map_err(|err| WorkerError::CommandFailed {
             cmd: "hyprshot / slurp".to_owned(),
             status: None,
             stderr: format!("Screenshot tool unavailable ({err})"),
-        }
-    })?;
+        })?;
     if !slurp.status.success() {
         return Err(WorkerError::CommandFailed {
             cmd: "slurp".to_owned(),

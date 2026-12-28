@@ -1,7 +1,7 @@
 use image::{Rgba, RgbaImage};
 use runering_workers::{
-    PiiKind, UndoStore, WorkerError, detect_pii_patterns, ocr_document_with_binary,
-    remove_background, share_safely,
+    detect_pii_patterns, ocr_document_with_binary, remove_background, share_safely, PiiKind,
+    UndoStore, WorkerError,
 };
 use tempfile::tempdir;
 
@@ -24,12 +24,10 @@ fn remove_background_makes_corners_transparent_preserves_subject_and_supports_un
 
     let out_path = outcome.primary_output.expect("primary _nobg.png output");
     assert!(out_path.exists());
-    assert!(
-        out_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with("_nobg.png"))
-    );
+    assert!(out_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with("_nobg.png")));
 
     let result = image::open(&out_path).unwrap().to_rgba8();
     // Corners must be completely transparent.
@@ -120,12 +118,10 @@ fn share_safely_blurs_skin_tone_region_creates_safe_png_and_supports_undo() {
 
     let out_path = outcome.primary_output.expect("primary _safe.png output");
     assert!(out_path.exists());
-    assert!(
-        out_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with("_safe.png"))
-    );
+    assert!(out_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with("_safe.png")));
 
     let blurred = image::open(&out_path).unwrap().to_rgba8();
     let before_px = img.get_pixel(45, 43).0;
@@ -151,7 +147,11 @@ fn ocr_document_with_missing_binary_returns_command_failed() {
     let undo = UndoStore::open_in_memory().unwrap();
     let err = ocr_document_with_binary("nonexistent-tesseract-bin", &input, &undo).unwrap_err();
     match err {
-        WorkerError::CommandFailed { cmd, status, stderr } => {
+        WorkerError::CommandFailed {
+            cmd,
+            status,
+            stderr,
+        } => {
             assert_eq!(cmd, "nonexistent-tesseract-bin");
             assert_eq!(status, None);
             assert!(

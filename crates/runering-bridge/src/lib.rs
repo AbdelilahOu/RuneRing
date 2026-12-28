@@ -71,7 +71,9 @@ impl fmt::Display for BridgeError {
                 stderr,
             } => write!(f, "command `{command}` failed (code {code:?}): {stderr}"),
             Self::InvalidCursor(msg) => write!(f, "invalid cursor position: {msg}"),
-            Self::SocketInUse(path) => write!(f, "summon socket already in use: {}", path.display()),
+            Self::SocketInUse(path) => {
+                write!(f, "summon socket already in use: {}", path.display())
+            }
         }
     }
 }

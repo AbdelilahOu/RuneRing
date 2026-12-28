@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use rune::{Cursor, DragItem, DragOutcome, El, col, el, row, text};
+use rune::{col, el, row, text, Cursor, DragItem, DragOutcome, El};
 use runering_core::LookConfig;
 
 use crate::apple_theme::{
-    CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
-    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SHEET_BG, SPECULAR_RIM, SYSTEM_BLUE, badge,
-    body_semibold, caption, subtitle, title,
+    badge, body_semibold, caption, subtitle, title, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY,
+    LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET,
+    SHEET_BG, SPECULAR_RIM, SYSTEM_BLUE,
 };
 
 /// State for the Floating File Shelf supporting outgoing `El::drag_out`.
@@ -140,11 +140,7 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .fill(CONTROL_BG)
                 .border(1.0, HAIRLINE)
                 .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::ClearAll))
-                .child(
-                    text("Clear All")
-                        .font(caption())
-                        .color(LABEL_SECONDARY),
-                ),
+                .child(text("Clear All").font(caption()).color(LABEL_SECONDARY)),
         )
         .child(
             row()
@@ -158,11 +154,7 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .fill(CONTROL_BG)
                 .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::Close))
-                .child(
-                    text("Close")
-                        .font(caption())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
     let mut list = col().key("shelf-list").w_full().grow(1.0).gap(8.0);
@@ -249,21 +241,13 @@ pub fn render_file_shelf_panel<S: 'static>(
                                 .radius(RADIUS_CONTROL)
                                 .fill(accent.alpha(0.18))
                                 .border(1.0, accent.alpha(0.36))
-                                .child(
-                                    text(ext)
-                                        .font(badge())
-                                        .color(accent),
-                                ),
+                                .child(text(ext).font(badge()).color(accent)),
                         )
                         .child(
                             col()
                                 .grow(1.0)
                                 .gap(1.5)
-                                .child(
-                                    text(name)
-                                        .font(body_semibold())
-                                        .color(LABEL_PRIMARY),
-                                )
+                                .child(text(name).font(body_semibold()).color(LABEL_PRIMARY))
                                 .child(
                                     text(format!("{parent} · Drag out"))
                                         .font(caption())
@@ -282,11 +266,7 @@ pub fn render_file_shelf_panel<S: 'static>(
                         .fill(CONTROL_BG)
                         .border(1.0, HAIRLINE)
                         .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::Remove(idx)))
-                        .child(
-                            text("×")
-                                .font(body_semibold())
-                                .color(LABEL_SECONDARY),
-                        ),
+                        .child(text("×").font(body_semibold()).color(LABEL_SECONDARY)),
                 );
 
             list = list.child(chip_row);
@@ -308,11 +288,7 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .radius(RADIUS_PILL)
                 .fill(accent.alpha(0.85)),
         )
-        .child(
-            text(footer_text)
-                .font(caption())
-                .color(LABEL_TERTIARY),
-        );
+        .child(text(footer_text).font(caption()).color(LABEL_TERTIARY));
 
     el().key("shelf-panel-frame")
         .w_full()

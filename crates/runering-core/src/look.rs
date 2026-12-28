@@ -140,7 +140,10 @@ impl fmt::Display for LookError {
         match self {
             Self::MissingHash => write!(f, "hex color must start with '#'"),
             Self::InvalidLength(len) => {
-                write!(f, "hex color must be 6 or 8 hex digits after '#', got {len}")
+                write!(
+                    f,
+                    "hex color must be 6 or 8 hex digits after '#', got {len}"
+                )
             }
             Self::InvalidHexDigit => write!(f, "hex color contains a non-hexadecimal character"),
         }

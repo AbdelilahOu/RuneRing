@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use runering_core::{
-    AccentColor, FolderMode, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
-    SliceAction, SliceKind, ToolId, expand_shell_template, hyprland_bind_line, load_rings_config,
-    load_rings_config_str, normalize_shortcut, save_rings_config,
+    expand_shell_template, hyprland_bind_line, load_rings_config, load_rings_config_str,
+    normalize_shortcut, save_rings_config, AccentColor, FolderMode, LookConfig, RingCategory,
+    RingMaterial, RingStyle, RingsConfig, SliceAction, SliceKind, ToolId,
 };
 
 #[test]
@@ -30,44 +30,143 @@ fn builtin_defaults_populate_all_six_rings() {
         .ring_for(RingCategory::Starter)
         .expect("Starter ring in defaults");
 
-    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageConvert)));
-    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCompress)));
-    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageResize)));
-    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCrop)));
-    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageQrDecode)));
-    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageRemoveBackground)));
-    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageShareSafely)));
+    assert!(images
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageConvert)));
+    assert!(images
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCompress)));
+    assert!(images
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageResize)));
+    assert!(images
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCrop)));
+    assert!(images
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageQrDecode)));
+    assert!(images
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageRemoveBackground)));
+    assert!(images
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageShareSafely)));
 
-    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoCompress)));
-    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoTrim)));
-    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoToGif)));
-    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoExtractAudio)));
-    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoChangeSpeed)));
-    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoRemoveAudio)));
+    assert!(video
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoCompress)));
+    assert!(video
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoTrim)));
+    assert!(video
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoToGif)));
+    assert!(video
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoExtractAudio)));
+    assert!(video
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoChangeSpeed)));
+    assert!(video
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoRemoveAudio)));
 
-    assert!(audio.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioConvert)));
-    assert!(audio.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioTrim)));
-    assert!(audio.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioChangeSpeed)));
+    assert!(audio
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioConvert)));
+    assert!(audio
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioTrim)));
+    assert!(audio
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioChangeSpeed)));
 
-    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfMerge)));
-    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfSplit)));
-    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfCompress)));
-    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfPagesToImages)));
-    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfExtractText)));
-    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfOcr)));
+    assert!(pdf
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfMerge)));
+    assert!(pdf
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfSplit)));
+    assert!(pdf
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfCompress)));
+    assert!(pdf
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfPagesToImages)));
+    assert!(pdf
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfExtractText)));
+    assert!(pdf
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfOcr)));
 
-    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileMove)));
-    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopy)));
-    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileZip)));
-    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopyPath)));
-    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileRename)));
-    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileInfo)));
-    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileOrganizeFolder)));
+    assert!(files
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileMove)));
+    assert!(files
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopy)));
+    assert!(files
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileZip)));
+    assert!(files
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopyPath)));
+    assert!(files
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileRename)));
+    assert!(files
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileInfo)));
+    assert!(files
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileOrganizeFolder)));
 
-    assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterClipboard)));
-    assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterScreenshot)));
-    assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterColorPicker)));
-    assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterSettings)));
+    assert!(starter
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterClipboard)));
+    assert!(starter
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterScreenshot)));
+    assert!(starter
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterColorPicker)));
+    assert!(starter
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterSettings)));
 }
 
 #[test]
@@ -181,7 +280,11 @@ fn save_and_load_rings_config_round_trips_look_and_all_six_rings() {
     for (style, material, accent) in [
         (RingStyle::Solar, RingMaterial::Frosted, AccentColor::Amber),
         (RingStyle::Mono, RingMaterial::Solid, AccentColor::Ice),
-        (RingStyle::Liquid, RingMaterial::Clear, AccentColor::Champagne),
+        (
+            RingStyle::Liquid,
+            RingMaterial::Clear,
+            AccentColor::Champagne,
+        ),
     ] {
         let mut cfg = RingsConfig::builtin_defaults();
         cfg.look = LookConfig {
@@ -307,7 +410,10 @@ follow_cursor = true
     assert_eq!(cfg.summon_shortcut, "alt+space");
 
     // normalize_shortcut validates and canonicalizes shortcuts.
-    assert_eq!(normalize_shortcut("  Alt+Space "), Some("alt+space".to_owned()));
+    assert_eq!(
+        normalize_shortcut("  Alt+Space "),
+        Some("alt+space".to_owned())
+    );
     assert_eq!(normalize_shortcut("Super+R"), Some("super+r".to_owned()));
     assert_eq!(
         normalize_shortcut("Control+Shift+Space"),

@@ -7,7 +7,10 @@ use runering_bridge::{
 };
 
 fn sample_paths() -> Vec<PathBuf> {
-    vec![PathBuf::from("/tmp/photo.png"), PathBuf::from("/tmp/doc.pdf")]
+    vec![
+        PathBuf::from("/tmp/photo.png"),
+        PathBuf::from("/tmp/doc.pdf"),
+    ]
 }
 
 #[test]

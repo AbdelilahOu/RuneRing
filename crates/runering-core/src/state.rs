@@ -40,7 +40,9 @@ pub fn step_overlay_phase(phase: &mut OverlayPhase, event: OverlayEvent) {
         ) => OverlayPhase::HoveringSlice(idx),
         (OverlayPhase::HoveringSlice(_), OverlayEvent::PointerHit(_)) => OverlayPhase::Summoned,
         (
-            OverlayPhase::Summoned | OverlayPhase::HoveringSlice(_) | OverlayPhase::DropTargetActive,
+            OverlayPhase::Summoned
+            | OverlayPhase::HoveringSlice(_)
+            | OverlayPhase::DropTargetActive,
             OverlayEvent::StartExecution(job_id),
         ) => OverlayPhase::Executing(job_id),
         (OverlayPhase::Executing(_), OverlayEvent::FinishExecution { undo_id }) => {

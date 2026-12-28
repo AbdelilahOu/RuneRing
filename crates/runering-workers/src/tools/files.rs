@@ -9,7 +9,9 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::error::WorkerError;
 use crate::runner::JobOutcome;
-use crate::save::{copy_path_recursive, move_path, path_exists, unique_path_in_dir, unique_sibling_path};
+use crate::save::{
+    copy_path_recursive, move_path, path_exists, unique_path_in_dir, unique_sibling_path,
+};
 use crate::undo::{UndoEntry, UndoStore};
 
 /// Moves `inputs` into `dest_dir` without overwriting existing files, falling back to
@@ -272,7 +274,9 @@ pub fn run_shell_slice(
     input: &Path,
 ) -> Result<JobOutcome, WorkerError> {
     if cmd.trim().is_empty() {
-        return Err(WorkerError::InvalidInput("command must not be empty".into()));
+        return Err(WorkerError::InvalidInput(
+            "command must not be empty".into(),
+        ));
     }
 
     let expanded_args: Vec<String> = args
@@ -443,12 +447,10 @@ fn classify_extension(ext: Option<&str>) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tiff" | "tif" | "svg" | "ico"
         | "heic" | "heif" | "avif" => "Images",
-        "mp4" | "mkv" | "mov" | "avi" | "webm" | "flv" | "wmv" | "m4v" | "mpg" | "mpeg" => {
-            "Videos"
-        }
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "flv" | "wmv" | "m4v" | "mpg" | "mpeg" => "Videos",
         "mp3" | "wav" | "flac" | "m4a" | "aac" | "ogg" | "opus" | "wma" | "aiff" => "Audio",
-        "pdf" | "doc" | "docx" | "txt" | "md" | "rtf" | "odt" | "xls" | "xlsx" | "csv"
-        | "ppt" | "pptx" | "epub" | "json" | "toml" | "yaml" | "yml" | "xml" | "html" | "htm" => {
+        "pdf" | "doc" | "docx" | "txt" | "md" | "rtf" | "odt" | "xls" | "xlsx" | "csv" | "ppt"
+        | "pptx" | "epub" | "json" | "toml" | "yaml" | "yml" | "xml" | "html" | "htm" => {
             "Documents"
         }
         "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" => "Archives",

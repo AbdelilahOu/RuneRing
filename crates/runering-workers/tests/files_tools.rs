@@ -102,7 +102,10 @@ fn zip_files_creates_valid_archive_and_reverts() {
         }
     }
 
-    assert_eq!(contents.get("alpha.txt").map(String::as_str), Some("alpha data"));
+    assert_eq!(
+        contents.get("alpha.txt").map(String::as_str),
+        Some("alpha data")
+    );
     assert_eq!(
         contents.get("folder/beta.txt").map(String::as_str),
         Some("beta data")
@@ -124,7 +127,10 @@ fn rename_file_validates_and_reverts() {
 
     for bad in ["", "   ", ".", "..", "a/b.txt", "a\\b.txt", "taken.txt"] {
         assert!(
-            matches!(rename_file(&src, bad, &undo), Err(WorkerError::InvalidInput(_))),
+            matches!(
+                rename_file(&src, bad, &undo),
+                Err(WorkerError::InvalidInput(_))
+            ),
             "expected InvalidInput for `{bad}`"
         );
     }
@@ -154,10 +160,7 @@ fn format_copy_paths_and_expand_shell_template() {
         expand_shell_template("{dir}/{stem}_out.{ext} ({path})", &p1),
         "/tmp/work/photo_out.png (/tmp/work/photo.png)"
     );
-    assert_eq!(
-        expand_shell_template("{stem}|{ext}", &p2),
-        "readme|"
-    );
+    assert_eq!(expand_shell_template("{stem}|{ext}", &p2), "readme|");
 }
 
 #[test]
@@ -174,11 +177,7 @@ fn run_shell_slice_expands_args_and_handles_exit_status() {
     .unwrap();
     assert_eq!(outcome.summary, "hello:txt");
 
-    let err = run_shell_slice(
-        "sh",
-        &["-c".into(), "echo boom >&2; exit 3".into()],
-        &file,
-    );
+    let err = run_shell_slice("sh", &["-c".into(), "echo boom >&2; exit 3".into()], &file);
     assert!(matches!(
         err,
         Err(WorkerError::CommandFailed {

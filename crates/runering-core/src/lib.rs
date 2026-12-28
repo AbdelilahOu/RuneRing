@@ -10,15 +10,15 @@ use serde::{Deserialize, Serialize};
 
 pub use clipboard::{ClipboardEntry, ClipboardHistory, ClipboardKind};
 pub use config::{
-    FolderMode, RingDefinition, RingsConfig, SliceAction, SliceKind, ToolId,
     expand_shell_template, hyprland_bind_line, load_rings_config, load_rings_config_str,
-    normalize_shortcut, save_rings_config,
+    normalize_shortcut, save_rings_config, FolderMode, RingDefinition, RingsConfig, SliceAction,
+    SliceKind, ToolId,
 };
 pub use look::{
-    AccentColor, LookConfig, LookError, MaterialTokens, RingMaterial, RingStyle, parse_hex_rgba,
+    parse_hex_rgba, AccentColor, LookConfig, LookError, MaterialTokens, RingMaterial, RingStyle,
 };
 pub use router::{classify_path, route_files};
-pub use state::{OverlayEvent, OverlayPhase, step_overlay_phase};
+pub use state::{step_overlay_phase, OverlayEvent, OverlayPhase};
 
 pub const LIQUID_BULGE_PX: f32 = 14.0;
 
@@ -103,7 +103,13 @@ impl RadialGeometry {
     }
 
     /// Hit-tests a canvas point `(x, y)` against a ring centered at `center`.
-    pub fn hit_test_point(&self, center: [f32; 2], x: f32, y: f32, slice_count: usize) -> HitResult {
+    pub fn hit_test_point(
+        &self,
+        center: [f32; 2],
+        x: f32,
+        y: f32,
+        slice_count: usize,
+    ) -> HitResult {
         self.hit_test(x - center[0], y - center[1], slice_count)
     }
 

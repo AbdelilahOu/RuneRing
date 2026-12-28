@@ -51,10 +51,7 @@ pub fn unique_sibling_path(input: &Path, suffix: &str, ext: &str) -> PathBuf {
 /// Computes a non-overwriting path inside `dir` for the given `file_name`.
 pub fn unique_path_in_dir(dir: &Path, file_name: &OsStr) -> PathBuf {
     let candidate = dir.join(file_name);
-    let ext = candidate
-        .extension()
-        .and_then(OsStr::to_str)
-        .unwrap_or("");
+    let ext = candidate.extension().and_then(OsStr::to_str).unwrap_or("");
     unique_sibling_path(&candidate, "", ext)
 }
 

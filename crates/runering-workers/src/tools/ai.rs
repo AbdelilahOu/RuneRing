@@ -53,18 +53,19 @@ pub fn remove_background(input: &Path, undo: &UndoStore) -> Result<JobOutcome, W
     let mut is_bg = vec![false; total];
     let mut queue = VecDeque::new();
 
-    let try_seed = |x: u32, y: u32, visited: &mut [bool], is_bg: &mut [bool], q: &mut VecDeque<(u32, u32)>| {
-        let idx = (y as usize) * (w as usize) + (x as usize);
-        if visited[idx] {
-            return;
-        }
-        let px = rgba.get_pixel(x, y).0;
-        if px[3] == 0 || rgb_distance([px[0], px[1], px[2]], bg) <= BG_THRESHOLD {
-            visited[idx] = true;
-            is_bg[idx] = true;
-            q.push_back((x, y));
-        }
-    };
+    let try_seed =
+        |x: u32, y: u32, visited: &mut [bool], is_bg: &mut [bool], q: &mut VecDeque<(u32, u32)>| {
+            let idx = (y as usize) * (w as usize) + (x as usize);
+            if visited[idx] {
+                return;
+            }
+            let px = rgba.get_pixel(x, y).0;
+            if px[3] == 0 || rgb_distance([px[0], px[1], px[2]], bg) <= BG_THRESHOLD {
+                visited[idx] = true;
+                is_bg[idx] = true;
+                q.push_back((x, y));
+            }
+        };
 
     for x in 0..w {
         try_seed(x, 0, &mut visited, &mut is_bg, &mut queue);
@@ -249,7 +250,9 @@ pub fn detect_pii_patterns(text: &str) -> Vec<PiiMatch> {
 
     // 2. Span-based check for Luhn-validated 13..=19 digit credit card numbers.
     let mut card_spans: Vec<(usize, usize)> = Vec::new();
-    for (start, end, span) in scan_numeric_spans(text, |b| b.is_ascii_digit() || b == b' ' || b == b'-') {
+    for (start, end, span) in
+        scan_numeric_spans(text, |b| b.is_ascii_digit() || b == b' ' || b == b'-')
+    {
         let digits: String = span.chars().filter(char::is_ascii_digit).collect();
         if (13..=19).contains(&digits.len()) && luhn_valid(&digits) {
             card_spans.push((start, end));
@@ -259,10 +262,7 @@ pub fn detect_pii_patterns(text: &str) -> Vec<PiiMatch> {
 
     // 3. Span-based check for phone numbers (excluding spans overlapping credit cards or IPv4s).
     for (start, end, span) in scan_phone_spans(text) {
-        if card_spans
-            .iter()
-            .any(|&(cs, ce)| start < ce && end > cs)
-        {
+        if card_spans.iter().any(|&(cs, ce)| start < ce && end > cs) {
             continue;
         }
         if is_valid_ipv4(span) {
@@ -312,7 +312,9 @@ fn is_secret_token(tok: &str) -> bool {
     }
     if tok.starts_with("AKIA")
         && tok.len() == 20
-        && tok.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && tok
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
     {
         return true;
     }

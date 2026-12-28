@@ -140,20 +140,50 @@ impl RingsConfig {
                 name: "Images".to_owned(),
                 slices: vec![
                     builtin_slice("img-convert", "Convert", "convert", ToolId::ImageConvert, 1),
-                    builtin_slice("img-compress", "Compress", "compress", ToolId::ImageCompress, 2),
+                    builtin_slice(
+                        "img-compress",
+                        "Compress",
+                        "compress",
+                        ToolId::ImageCompress,
+                        2,
+                    ),
                     builtin_slice("img-resize", "Resize", "resize", ToolId::ImageResize, 3),
                     builtin_slice("img-crop", "Crop", "crop", ToolId::ImageCrop, 4),
                     builtin_slice("img-qr", "QR Decode", "qr", ToolId::ImageQrDecode, 5),
-                    builtin_slice("img-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 6),
-                    builtin_slice("img-remove-bg", "Remove BG", "cutout", ToolId::ImageRemoveBackground, 7),
-                    builtin_slice("img-share-safely", "Share Safely", "shield", ToolId::ImageShareSafely, 8),
+                    builtin_slice(
+                        "img-copy-path",
+                        "Copy Path",
+                        "copy-path",
+                        ToolId::FileCopyPath,
+                        6,
+                    ),
+                    builtin_slice(
+                        "img-remove-bg",
+                        "Remove BG",
+                        "cutout",
+                        ToolId::ImageRemoveBackground,
+                        7,
+                    ),
+                    builtin_slice(
+                        "img-share-safely",
+                        "Share Safely",
+                        "shield",
+                        ToolId::ImageShareSafely,
+                        8,
+                    ),
                 ],
             },
             RingDefinition {
                 category: RingCategory::Video,
                 name: "Video".to_owned(),
                 slices: vec![
-                    builtin_slice("vid-compress", "Compress", "compress", ToolId::VideoCompress, 1),
+                    builtin_slice(
+                        "vid-compress",
+                        "Compress",
+                        "compress",
+                        ToolId::VideoCompress,
+                        1,
+                    ),
                     builtin_slice("vid-trim", "Trim", "trim", ToolId::VideoTrim, 2),
                     builtin_slice("vid-gif", "To GIF", "gif", ToolId::VideoToGif, 3),
                     builtin_slice("vid-audio", "Audio", "audio", ToolId::VideoExtractAudio, 4),
@@ -168,7 +198,13 @@ impl RingsConfig {
                     builtin_slice("aud-convert", "Convert", "convert", ToolId::AudioConvert, 1),
                     builtin_slice("aud-trim", "Trim", "trim", ToolId::AudioTrim, 2),
                     builtin_slice("aud-speed", "Speed", "speed", ToolId::AudioChangeSpeed, 3),
-                    builtin_slice("aud-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 4),
+                    builtin_slice(
+                        "aud-copy-path",
+                        "Copy Path",
+                        "copy-path",
+                        ToolId::FileCopyPath,
+                        4,
+                    ),
                 ],
             },
             RingDefinition {
@@ -177,8 +213,20 @@ impl RingsConfig {
                 slices: vec![
                     builtin_slice("pdf-merge", "Merge", "pdf-merge", ToolId::PdfMerge, 1),
                     builtin_slice("pdf-split", "Split", "pdf-split", ToolId::PdfSplit, 2),
-                    builtin_slice("pdf-compress", "Compress", "compress", ToolId::PdfCompress, 3),
-                    builtin_slice("pdf-images", "To Images", "pdf-images", ToolId::PdfPagesToImages, 4),
+                    builtin_slice(
+                        "pdf-compress",
+                        "Compress",
+                        "compress",
+                        ToolId::PdfCompress,
+                        3,
+                    ),
+                    builtin_slice(
+                        "pdf-images",
+                        "To Images",
+                        "pdf-images",
+                        ToolId::PdfPagesToImages,
+                        4,
+                    ),
                     builtin_slice("pdf-text", "Extract", "pdf-text", ToolId::PdfExtractText, 5),
                     builtin_slice("pdf-ocr", "OCR", "ocr", ToolId::PdfOcr, 6),
                 ],
@@ -190,21 +238,63 @@ impl RingsConfig {
                     builtin_slice("file-move", "Move", "move", ToolId::FileMove, 1),
                     builtin_slice("file-copy", "Copy", "copy", ToolId::FileCopy, 2),
                     builtin_slice("file-zip", "Zip", "zip", ToolId::FileZip, 3),
-                    builtin_slice("file-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 4),
+                    builtin_slice(
+                        "file-copy-path",
+                        "Copy Path",
+                        "copy-path",
+                        ToolId::FileCopyPath,
+                        4,
+                    ),
                     builtin_slice("file-rename", "Rename", "rename", ToolId::FileRename, 5),
-                    builtin_slice("file-pin-shelf", "Pin to Shelf", "pin", ToolId::FilePinToShelf, 6),
+                    builtin_slice(
+                        "file-pin-shelf",
+                        "Pin to Shelf",
+                        "pin",
+                        ToolId::FilePinToShelf,
+                        6,
+                    ),
                     builtin_slice("file-info", "Info", "info", ToolId::FileInfo, 7),
-                    builtin_slice("file-organize", "Organize", "folder", ToolId::FileOrganizeFolder, 8),
+                    builtin_slice(
+                        "file-organize",
+                        "Organize",
+                        "folder",
+                        ToolId::FileOrganizeFolder,
+                        8,
+                    ),
                 ],
             },
             RingDefinition {
                 category: RingCategory::Starter,
                 name: "Starter".to_owned(),
                 slices: vec![
-                    builtin_slice("starter-clipboard", "Clipboard", "clipboard", ToolId::StarterClipboard, 1),
-                    builtin_slice("starter-screenshot", "Screenshot", "crop", ToolId::StarterScreenshot, 2),
-                    builtin_slice("starter-color", "Color", "color", ToolId::StarterColorPicker, 3),
-                    builtin_slice("starter-settings", "Settings", "settings", ToolId::StarterSettings, 4),
+                    builtin_slice(
+                        "starter-clipboard",
+                        "Clipboard",
+                        "clipboard",
+                        ToolId::StarterClipboard,
+                        1,
+                    ),
+                    builtin_slice(
+                        "starter-screenshot",
+                        "Screenshot",
+                        "crop",
+                        ToolId::StarterScreenshot,
+                        2,
+                    ),
+                    builtin_slice(
+                        "starter-color",
+                        "Color",
+                        "color",
+                        ToolId::StarterColorPicker,
+                        3,
+                    ),
+                    builtin_slice(
+                        "starter-settings",
+                        "Settings",
+                        "settings",
+                        ToolId::StarterSettings,
+                        4,
+                    ),
                 ],
             },
         ]
@@ -267,13 +357,7 @@ impl RingsConfig {
     }
 }
 
-fn builtin_slice(
-    id: &str,
-    label: &str,
-    icon: &str,
-    tool: ToolId,
-    digit: u8,
-) -> SliceAction {
+fn builtin_slice(id: &str, label: &str, icon: &str, tool: ToolId, digit: u8) -> SliceAction {
     SliceAction {
         id: id.to_owned(),
         label: label.to_owned(),
@@ -290,7 +374,9 @@ pub fn load_rings_config_str(toml_str: &str) -> (RingsConfig, Option<String>) {
         Ok(cfg) => (cfg, None),
         Err(err) => (
             RingsConfig::builtin_defaults(),
-            Some(format!("Invalid rings.toml; using built-in defaults ({err})")),
+            Some(format!(
+                "Invalid rings.toml; using built-in defaults ({err})"
+            )),
         ),
     }
 }

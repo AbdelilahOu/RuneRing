@@ -229,10 +229,14 @@ fn pdf_pages_to_images_missing_binary_returns_command_failed() {
     let input = dir.path().join("doc.pdf");
     create_synthetic_pdf(&input, &["Page 1"]);
 
-    let err = pdf_pages_to_images_with_binary("nonexistent-pdftoppm-bin", &input, &undo)
-        .unwrap_err();
+    let err =
+        pdf_pages_to_images_with_binary("nonexistent-pdftoppm-bin", &input, &undo).unwrap_err();
     match err {
-        WorkerError::CommandFailed { cmd, status, stderr } => {
+        WorkerError::CommandFailed {
+            cmd,
+            status,
+            stderr,
+        } => {
             assert_eq!(cmd, "nonexistent-pdftoppm-bin");
             assert_eq!(status, None);
             assert!(stderr.contains("not found"));
@@ -257,10 +261,7 @@ fn pdf_pages_to_images_renders_pngs_and_supports_undo() {
     let outcome = pdf_pages_to_images(&input, &undo).unwrap();
     let first_png = outcome.primary_output.expect("primary_output");
     assert!(first_png.exists());
-    assert_eq!(
-        first_png.extension().and_then(|e| e.to_str()),
-        Some("png")
-    );
+    assert_eq!(first_png.extension().and_then(|e| e.to_str()), Some("png"));
 
     let undo_id = outcome.undo_id.expect("undo_id");
     let entry = undo.get(undo_id).unwrap().unwrap();
@@ -290,10 +291,14 @@ fn protect_pdf_rejects_empty_password_and_handles_missing_qpdf() {
     let err_ws = protect_pdf(&input, "   ", &undo).unwrap_err();
     assert!(matches!(err_ws, WorkerError::InvalidInput(_)));
 
-    let err_missing = protect_pdf_with_binary("nonexistent-qpdf-bin", &input, "hunter2", &undo)
-        .unwrap_err();
+    let err_missing =
+        protect_pdf_with_binary("nonexistent-qpdf-bin", &input, "hunter2", &undo).unwrap_err();
     match err_missing {
-        WorkerError::CommandFailed { cmd, status, stderr } => {
+        WorkerError::CommandFailed {
+            cmd,
+            status,
+            stderr,
+        } => {
             assert_eq!(cmd, "nonexistent-qpdf-bin");
             assert_eq!(status, None);
             assert!(stderr.contains("not found"));

@@ -386,11 +386,7 @@ impl FfmpegRunner {
     }
 
     /// Removes the audio track from `input` (`-an -c:v copy`) into a non-destructive `_muted.<ext>`.
-    pub fn remove_audio(
-        &self,
-        input: &Path,
-        undo: &UndoStore,
-    ) -> Result<JobOutcome, WorkerError> {
+    pub fn remove_audio(&self, input: &Path, undo: &UndoStore) -> Result<JobOutcome, WorkerError> {
         ensure_input_exists(input)?;
 
         let ext = input
@@ -669,10 +665,7 @@ pub fn save_video_frames(
 }
 
 /// Joins `inputs` clips using the default `ffmpeg` binary on `PATH`.
-pub fn join_media_clips(
-    inputs: &[PathBuf],
-    undo: &UndoStore,
-) -> Result<JobOutcome, WorkerError> {
+pub fn join_media_clips(inputs: &[PathBuf], undo: &UndoStore) -> Result<JobOutcome, WorkerError> {
     FfmpegRunner::new().join_media_clips(inputs, undo)
 }
 

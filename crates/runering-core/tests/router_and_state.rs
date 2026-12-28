@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use runering_core::{
-    HitResult, OverlayEvent, OverlayPhase, RingCategory, route_files, step_overlay_phase,
+    route_files, step_overlay_phase, HitResult, OverlayEvent, OverlayPhase, RingCategory,
 };
 
 #[test]

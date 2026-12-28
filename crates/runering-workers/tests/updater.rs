@@ -2,12 +2,12 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Write as IoWrite};
 use std::path::Path;
 
-use flate2::Compression;
 use flate2::write::GzEncoder;
+use flate2::Compression;
 use runering_workers::updater::{
-    ApplyOutcome, SemVer, apply_downloaded_binary, expected_asset_name,
-    extract_binary_from_archive, is_newer_version, is_package_managed_install,
-    parse_github_release_json, parse_sha256_sums, verify_sha256,
+    apply_downloaded_binary, expected_asset_name, extract_binary_from_archive, is_newer_version,
+    is_package_managed_install, parse_github_release_json, parse_sha256_sums, verify_sha256,
+    ApplyOutcome, SemVer,
 };
 use sha2::{Digest, Sha256};
 
@@ -110,8 +110,7 @@ fn parse_github_release_json_supports_linux_macos_windows_and_checksums() {
     let macos = parse_github_release_json(payload, "macos", "aarch64").expect("macos release");
     assert_eq!(macos.asset_name, "runering-macos-arm64.zip");
 
-    let windows =
-        parse_github_release_json(payload, "windows", "x86_64").expect("windows release");
+    let windows = parse_github_release_json(payload, "windows", "x86_64").expect("windows release");
     assert_eq!(windows.asset_name, "runering-windows-x86_64.zip");
 }
 
@@ -134,10 +133,7 @@ fn sha256_sums_parsing_and_verification_rejects_tampered_bytes() {
     let parsed_win =
         parse_sha256_sums(&sums_txt, "runering-windows-x86_64.zip").expect("windows hash");
     assert_eq!(parsed_win, valid_hex);
-    assert_eq!(
-        parse_sha256_sums(&sums_txt, "missing-asset.tar.gz"),
-        None
-    );
+    assert_eq!(parse_sha256_sums(&sums_txt, "missing-asset.tar.gz"), None);
 
     verify_sha256(payload, &upper_hex).expect("valid bytes pass verification");
     let err = verify_sha256(b"tampered-bytes", &valid_hex)
@@ -263,5 +259,7 @@ fn apply_downloaded_binary_swaps_atomically_and_detects_package_managed_paths() 
     );
 
     // System package-managed path is detected cleanly.
-    assert!(is_package_managed_install(Path::new("/usr/bin/runering-app")));
+    assert!(is_package_managed_install(Path::new(
+        "/usr/bin/runering-app"
+    )));
 }

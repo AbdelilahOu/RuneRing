@@ -12,38 +12,39 @@ use std::sync::{Arc, Mutex};
 
 use dispatch::ToolParams;
 use panels::{
-    ActivePanel, AiPackUiStatus, AiPacksPanelAction, ClipboardPanelAction, SLICE_ICON_PRESETS,
-    SettingsPanelAction, SliceEditorAction, SliceEditorState, ToolParamsAction, ToolParamsState,
-    UpdateUiState, render_ai_packs_panel, render_clipboard_panel, render_settings_panel,
-    render_slice_editor_panel, render_tool_params_panel,
+    render_ai_packs_panel, render_clipboard_panel, render_settings_panel,
+    render_slice_editor_panel, render_tool_params_panel, ActivePanel, AiPackUiStatus,
+    AiPacksPanelAction, ClipboardPanelAction, SettingsPanelAction, SliceEditorAction,
+    SliceEditorState, ToolParamsAction, ToolParamsState, UpdateUiState, SLICE_ICON_PRESETS,
 };
-use shelf::{FileShelfState, ShelfPanelAction, render_file_shelf_panel};
 use radial::look_renderer::RadialFxState;
 use radial::{
-    CANVAS_SIZE, RadialCompositor, RadialRenderParams, TOAST_EXTRA_HEIGHT, ToastAction,
-    ToastViewData, render_ring_style,
+    render_ring_style, RadialCompositor, RadialRenderParams, ToastAction, ToastViewData,
+    CANVAS_SIZE, TOAST_EXTRA_HEIGHT,
 };
 use rune::machine::{Attempt, Effects, Seq};
 use rune::{
-    App, AppSpec, ClipboardContent, Color, Cx, DisplayTarget, DoublePress, El, FileDialogOptions,
-    Key, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput, OverlayLevel, OverlayOptions,
-    OverlaySpec, ShortcutModifier, TextEdit, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, el,
+    el, App, AppSpec, ClipboardContent, Color, Cx, DisplayTarget, DoublePress, El,
+    FileDialogOptions, Key, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput, OverlayLevel,
+    OverlayOptions, OverlaySpec, ShortcutModifier, TextEdit, Tray, TrayEvent, TrayIcon, TrayItem,
+    TraySpec, Tx,
 };
 use rune_motion::{Animated, Spring};
 use runering_bridge::{
-    CursorPos, HyprlandCursorProvider, SummonIpc, SummonRequest, default_bridge,
+    default_bridge, CursorPos, HyprlandCursorProvider, SummonIpc, SummonRequest,
 };
 use runering_core::{
-    AccentColor, ClipboardHistory, ClipboardKind, LookConfig, OverlayEvent, OverlayPhase,
-    RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction, SliceKind,
-    ToolId, hyprland_bind_line, load_rings_config, normalize_shortcut, route_files,
-    save_rings_config, step_overlay_phase,
+    hyprland_bind_line, load_rings_config, normalize_shortcut, route_files, save_rings_config,
+    step_overlay_phase, AccentColor, ClipboardHistory, ClipboardKind, LookConfig, OverlayEvent,
+    OverlayPhase, RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction,
+    SliceKind, ToolId,
 };
 use runering_workers::{
-    AiPackId, AiPackRegistry, AiPackStatus, ApplyOutcome, DEFAULT_GITHUB_REPO, JobId, JobOutcome,
-    JobStatus, ReleaseInfo, UndoStore, UpdateCheckResult, WorkerPool, check_for_update,
-    download_and_apply_update,
+    check_for_update, download_and_apply_update, AiPackId, AiPackRegistry, AiPackStatus,
+    ApplyOutcome, JobId, JobOutcome, JobStatus, ReleaseInfo, UndoStore, UpdateCheckResult,
+    WorkerPool, DEFAULT_GITHUB_REPO,
 };
+use shelf::{render_file_shelf_panel, FileShelfState, ShelfPanelAction};
 
 type EstimateInbox = Arc<Mutex<Vec<(u64, Result<u64, String>)>>>;
 
@@ -358,7 +359,11 @@ impl AppState {
             ActivePanel::AiPacks => (472.0, 440.0),
             ActivePanel::SliceEditor => {
                 let h = (345.0
-                    + self.config.slices_for(self.slice_editor.category).len().min(8) as f32
+                    + self
+                        .config
+                        .slices_for(self.slice_editor.category)
+                        .len()
+                        .min(8) as f32
                         * 38.0)
                     .clamp(440.0, 620.0);
                 (492.0, h)
@@ -393,7 +398,10 @@ impl AppState {
             (_, OverlayPhase::Hidden, OverlayEvent::Dismiss) => {
                 self.hovered_slice = None;
                 self.toast_attempt = None;
-                effects.push(MachineEffect::AnimateBloom { from: self.current_bloom(), to: 0.0 });
+                effects.push(MachineEffect::AnimateBloom {
+                    from: self.current_bloom(),
+                    to: 0.0,
+                });
                 effects.push(MachineEffect::HideOverlay);
             }
             (_, OverlayPhase::Summoned, OverlayEvent::Summon) => {
@@ -401,9 +409,15 @@ impl AppState {
                 self.toast_attempt = None;
                 effects.push(MachineEffect::ShowOverlay);
                 if prev == OverlayPhase::Hidden {
-                    effects.push(MachineEffect::AnimateBloom { from: 0.16, to: 1.0 });
+                    effects.push(MachineEffect::AnimateBloom {
+                        from: 0.16,
+                        to: 1.0,
+                    });
                 }
-                effects.push(MachineEffect::AnimateBulge { to: 0.0, angle: None });
+                effects.push(MachineEffect::AnimateBulge {
+                    to: 0.0,
+                    angle: None,
+                });
             }
             (_, OverlayPhase::HoveringSlice(idx), _) => {
                 self.hovered_slice = Some(idx);
@@ -412,7 +426,10 @@ impl AppState {
             }
             (OverlayPhase::HoveringSlice(_), OverlayPhase::Summoned, _) => {
                 self.hovered_slice = None;
-                effects.push(MachineEffect::AnimateBulge { to: 0.0, angle: None });
+                effects.push(MachineEffect::AnimateBulge {
+                    to: 0.0,
+                    angle: None,
+                });
             }
             (_, OverlayPhase::ToastFeedback(_), OverlayEvent::FinishExecution { .. }) => {
                 let attempt = self.seq.next();
@@ -621,8 +638,9 @@ impl AppState {
         let handles = self.handles.clone();
         self.workers.submit(
             move || {
-                let res = runering_workers::tools::images::estimate_compressed_size(&input, quality)
-                    .map_err(|e| e.to_string());
+                let res =
+                    runering_workers::tools::images::estimate_compressed_size(&input, quality)
+                        .map_err(|e| e.to_string());
                 if let Ok(mut guard) = inbox.lock() {
                     guard.push((seq, res));
                 }
@@ -685,7 +703,9 @@ impl AppState {
         let job_id = self.workers.submit(
             move || {
                 let outcome = dispatch::execute_slice_with_params(&kind, &inputs, &params, &undo)?;
-                if let Some(copy_text) = dispatch::clipboard_text_for_outcome(&kind, &inputs, &outcome) {
+                if let Some(copy_text) =
+                    dispatch::clipboard_text_for_outcome(&kind, &inputs, &outcome)
+                {
                     if let Ok(mut guard) = copy_inbox.lock() {
                         guard.push(copy_text);
                     }
@@ -756,8 +776,9 @@ impl AppState {
                         .and_then(|p| p.parent())
                         .map(PathBuf::from);
                     let slice_clone = slice.clone();
-                    tx_ref.open_folder(opts, move |state: &mut AppState, result, tx| {
-                        match result {
+                    tx_ref.open_folder(
+                        opts,
+                        move |state: &mut AppState, result, tx| match result {
                             Ok(Some(folder)) => {
                                 state.submit_slice_job(
                                     idx,
@@ -772,14 +793,15 @@ impl AppState {
                             Err(err) => {
                                 state.toast_message = format!("Folder dialog failed: {err}");
                             }
-                        }
-                    });
+                        },
+                    );
                     return;
                 }
             }
             SliceKind::BuiltIn(tool) => {
                 if let Some(default_params) = dispatch::default_params_for_tool(tool, &self.files) {
-                    let mut tp = ToolParamsState::new(idx, tool, slice.label.clone(), default_params);
+                    let mut tp =
+                        ToolParamsState::new(idx, tool, slice.label.clone(), default_params);
                     if let ToolParams::ImageCompress { quality } = tp.params {
                         tp.original_bytes = self
                             .files
@@ -898,10 +920,7 @@ impl AppState {
                                 report.restored_moves.len()
                             )
                         } else {
-                            format!(
-                                "Undid ({} already missing)",
-                                report.already_missing.len()
-                            )
+                            format!("Undid ({} already missing)", report.already_missing.len())
                         };
                         Ok(runering_workers::JobOutcome {
                             summary,
@@ -916,8 +935,8 @@ impl AppState {
                         if let Ok(guard) = handles.lock() {
                             if let Some(ring) = &guard.ring {
                                 ring.update(|state, tx| {
-                            state.drain_job_completions(Some(tx));
-                        });
+                                    state.drain_job_completions(Some(tx));
+                                });
                             }
                         }
                     },
@@ -935,7 +954,13 @@ impl AppState {
                 self.persist_clipboard_async();
             }
             ClipboardPanelAction::Copy(id) => {
-                if let Some(entry) = self.clipboard.entries().iter().find(|e| e.id == id).cloned() {
+                if let Some(entry) = self
+                    .clipboard
+                    .entries()
+                    .iter()
+                    .find(|e| e.id == id)
+                    .cloned()
+                {
                     if let Some(tx_ref) = tx {
                         tx_ref.copy(entry.content.clone());
                     }
@@ -1184,7 +1209,8 @@ impl AppState {
                 ) {
                     return;
                 }
-                self.ai_pack_statuses.insert(id, AiPackUiStatus::Downloading);
+                self.ai_pack_statuses
+                    .insert(id, AiPackUiStatus::Downloading);
                 let registry = self.ai_pack_registry.clone();
                 let inbox = self.ai_pack_inbox.clone();
                 let handles = self.handles.clone();
@@ -1477,7 +1503,15 @@ impl RadialFxState for AppState {
     fn radial_fx_snapshot(
         &self,
         now: f64,
-    ) -> (RadialGeometry, [f32; 2], LookConfig, f32, f32, Option<f32>, bool) {
+    ) -> (
+        RadialGeometry,
+        [f32; 2],
+        LookConfig,
+        f32,
+        f32,
+        Option<f32>,
+        bool,
+    ) {
         let bloom = self.bloom.sample(now).clamp(0.0, 1.25);
         let bulge = self.bulge.sample(now).clamp(0.0, 1.35);
         let animating = !self.bloom.is_settled(now) || !self.bulge.is_settled(now);
@@ -1583,7 +1617,10 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if let Some((attempt, due)) = s.toast_attempt {
-        if now >= due && s.seq.current() == attempt && matches!(s.phase, OverlayPhase::ToastFeedback(_)) {
+        if now >= due
+            && s.seq.current() == attempt
+            && matches!(s.phase, OverlayPhase::ToastFeedback(_))
+        {
             s.toast_attempt = None;
             s.transition(OverlayEvent::Summon, Some(tx));
             changed = true;
@@ -1751,13 +1788,10 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             }
         }
         ActivePanel::AiPacks => {
-            let panel = render_ai_packs_panel(
-                &s.ai_pack_statuses,
-                s.look,
-                |state: &mut AppState, act| {
+            let panel =
+                render_ai_packs_panel(&s.ai_pack_statuses, s.look, |state: &mut AppState, act| {
                     state.handle_ai_packs_action(act);
-                },
-            );
+                });
             return el()
                 .key("runering-root")
                 .w_full()
@@ -1804,9 +1838,12 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         .hit()
         .fill(Color::TRANSPARENT)
         .on_pointer_move_local(|state: &mut AppState, p, tx| {
-            let hit = state
-                .geometry()
-                .hit_test_point(state.center(), p.window_x, p.window_y, state.active_slices().len());
+            let hit = state.geometry().hit_test_point(
+                state.center(),
+                p.window_x,
+                p.window_y,
+                state.active_slices().len(),
+            );
             state.transition(OverlayEvent::PointerHit(hit), Some(tx));
         })
         .on_press(|state: &mut AppState, tx: &mut Tx| {
@@ -1946,7 +1983,8 @@ fn app_spec() -> AppSpec<AppState> {
                     "/home/abdelilah/Pictures/runering-1735412345678.png",
                 ));
                 s.toast_message =
-                    "Saved screenshot /home/abdelilah/Pictures/runering-1735412345678.png".to_owned();
+                    "Saved screenshot /home/abdelilah/Pictures/runering-1735412345678.png"
+                        .to_owned();
             }),
             ("bloom", |s| {
                 configure_scene(
@@ -2106,7 +2144,9 @@ fn app_spec() -> AppSpec<AppState> {
                     RingCategory::Images,
                     None,
                 );
-                s.files = vec![PathBuf::from("/home/abdelilah/Pictures/vacation_sunset.png")];
+                s.files = vec![PathBuf::from(
+                    "/home/abdelilah/Pictures/vacation_sunset.png",
+                )];
                 let mut tp = ToolParamsState::new(
                     1,
                     ToolId::ImageCompress,
@@ -2128,8 +2168,10 @@ fn app_spec() -> AppSpec<AppState> {
                     RingCategory::Images,
                     None,
                 );
-                s.ai_pack_statuses
-                    .insert(AiPackId::BackgroundRemoval, AiPackUiStatus::Installed(184_549_376));
+                s.ai_pack_statuses.insert(
+                    AiPackId::BackgroundRemoval,
+                    AiPackUiStatus::Installed(184_549_376),
+                );
                 s.ai_pack_statuses
                     .insert(AiPackId::PdfOcr, AiPackUiStatus::Idle);
                 s.ai_pack_statuses
@@ -2140,7 +2182,12 @@ fn app_spec() -> AppSpec<AppState> {
         on_key: Some(on_key),
         poll: Some(poll),
         families: native_font_families(),
-        ..AppSpec::new("RuneRing", (CANVAS_SIZE, CANVAS_SIZE), AppState::default, view)
+        ..AppSpec::new(
+            "RuneRing",
+            (CANVAS_SIZE, CANVAS_SIZE),
+            AppState::default,
+            view,
+        )
     }
 }
 
@@ -2233,10 +2280,7 @@ fn main() {
                 return;
             }
             Err(err) => {
-                eprintln!(
-                    "No running RuneRing daemon at {} ({err})",
-                    socket.display()
-                );
+                eprintln!("No running RuneRing daemon at {} ({err})", socket.display());
                 std::process::exit(1);
             }
         }
@@ -2404,7 +2448,10 @@ mod tests {
 
         // Dropping mixed files switches automatically to Files ring.
         rt.drop_files(
-            vec![PathBuf::from("/tmp/image.png"), PathBuf::from("/tmp/doc.pdf")],
+            vec![
+                PathBuf::from("/tmp/image.png"),
+                PathBuf::from("/tmp/doc.pdf"),
+            ],
             Some(root),
         );
         rt.frame(3.0 / 60.0);
@@ -2478,7 +2525,12 @@ mod tests {
         let zip_idx = state
             .active_slices()
             .iter()
-            .position(|s| matches!(s.kind, runering_core::SliceKind::BuiltIn(runering_core::ToolId::FileZip)))
+            .position(|s| {
+                matches!(
+                    s.kind,
+                    runering_core::SliceKind::BuiltIn(runering_core::ToolId::FileZip)
+                )
+            })
             .expect("Zip slice in Files ring");
 
         state.trigger_slice(zip_idx, None);
@@ -2847,7 +2899,10 @@ mod tests {
     #[test]
     fn clipboard_watch_toggle_and_poll_scheduling() {
         let mut state = AppState::default();
-        assert!(!state.clipboard_watch_enabled, "disabled in headless/test by default");
+        assert!(
+            !state.clipboard_watch_enabled,
+            "disabled in headless/test by default"
+        );
 
         state.handle_clipboard_action(ClipboardPanelAction::ToggleWatch, None);
         assert!(state.clipboard_watch_enabled);
@@ -2904,9 +2959,13 @@ mod tests {
         assert!(state.drain_update_results());
         assert_eq!(state.update_state, UpdateUiState::Available(sample_release));
 
-        state.update_inbox.lock().unwrap().push(UpdateUiState::Installed {
-            version: "0.2.0".to_owned(),
-        });
+        state
+            .update_inbox
+            .lock()
+            .unwrap()
+            .push(UpdateUiState::Installed {
+                version: "0.2.0".to_owned(),
+            });
         assert!(state.drain_update_results());
         assert_eq!(
             state.update_state,

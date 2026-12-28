@@ -39,10 +39,7 @@ impl SemVer {
             .strip_prefix('v')
             .or_else(|| trimmed.strip_prefix('V'))
             .unwrap_or(trimmed);
-        let core = stripped
-            .split(['-', '+'])
-            .next()
-            .unwrap_or("");
+        let core = stripped.split(['-', '+']).next().unwrap_or("");
         let mut parts = core.split('.');
         let major = parts.next()?.parse::<u64>().ok()?;
         let minor = parts.next()?.parse::<u64>().ok()?;
@@ -397,11 +394,14 @@ pub fn apply_downloaded_binary(
     })
 }
 
-fn build_get_request(url: &str, user_agent: &str, token: Option<&str>, timeout: Duration) -> ureq::Request {
+fn build_get_request(
+    url: &str,
+    user_agent: &str,
+    token: Option<&str>,
+    timeout: Duration,
+) -> ureq::Request {
     let agent = ureq::AgentBuilder::new().timeout(timeout).build();
-    let mut req = agent
-        .get(url)
-        .set("User-Agent", user_agent);
+    let mut req = agent.get(url).set("User-Agent", user_agent);
     if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
         req = req.set("Authorization", &format!("Bearer {tok}"));
     }
@@ -410,9 +410,7 @@ fn build_get_request(url: &str, user_agent: &str, token: Option<&str>, timeout: 
 
 fn read_response_bytes(resp: ureq::Response, limit: u64) -> Result<Vec<u8>, WorkerError> {
     let mut buf = Vec::new();
-    resp.into_reader()
-        .take(limit + 1)
-        .read_to_end(&mut buf)?;
+    resp.into_reader().take(limit + 1).read_to_end(&mut buf)?;
     if buf.len() as u64 > limit {
         return Err(WorkerError::InvalidInput(format!(
             "Remote payload exceeded maximum allowed size ({limit} bytes)"
@@ -435,8 +433,9 @@ pub fn check_for_update(
         .map_err(|err| WorkerError::InvalidInput(format!("Update check failed: {err}")))?;
 
     let bytes = read_response_bytes(resp, MAX_TEXT_BYTES)?;
-    let body = String::from_utf8(bytes)
-        .map_err(|err| WorkerError::InvalidInput(format!("Invalid UTF-8 in release response: {err}")))?;
+    let body = String::from_utf8(bytes).map_err(|err| {
+        WorkerError::InvalidInput(format!("Invalid UTF-8 in release response: {err}"))
+    })?;
 
     let release = parse_github_release_json(&body, std::env::consts::OS, std::env::consts::ARCH)?;
     if is_newer_version(current_version, &release.version) {
@@ -476,19 +475,20 @@ pub fn download_and_apply_update(
         let sums_resp = build_get_request(checksums_url, &user_agent, token, HTTP_TIMEOUT)
             .call()
             .map_err(|err| {
-                WorkerError::InvalidInput(format!("Failed to download {CHECKSUMS_ASSET_NAME}: {err}"))
+                WorkerError::InvalidInput(format!(
+                    "Failed to download {CHECKSUMS_ASSET_NAME}: {err}"
+                ))
             })?;
         let sums_bytes = read_response_bytes(sums_resp, MAX_TEXT_BYTES)?;
         let sums_txt = String::from_utf8(sums_bytes).map_err(|err| {
             WorkerError::InvalidInput(format!("Invalid UTF-8 in {CHECKSUMS_ASSET_NAME}: {err}"))
         })?;
-        let expected_hash =
-            parse_sha256_sums(&sums_txt, &release.asset_name).ok_or_else(|| {
-                WorkerError::InvalidInput(format!(
-                    "{CHECKSUMS_ASSET_NAME} did not contain an entry for `{}`",
-                    release.asset_name
-                ))
-            })?;
+        let expected_hash = parse_sha256_sums(&sums_txt, &release.asset_name).ok_or_else(|| {
+            WorkerError::InvalidInput(format!(
+                "{CHECKSUMS_ASSET_NAME} did not contain an entry for `{}`",
+                release.asset_name
+            ))
+        })?;
         verify_sha256(&archive_bytes, &expected_hash)?;
     }
 
@@ -500,7 +500,8 @@ pub fn download_and_apply_update(
     })?;
     let staged_path = parent.join(format!(".runering-update-{}.tmp", std::process::id()));
 
-    if let Err(err) = extract_binary_from_archive(&archive_bytes, &release.asset_name, &staged_path) {
+    if let Err(err) = extract_binary_from_archive(&archive_bytes, &release.asset_name, &staged_path)
+    {
         let _ = fs::remove_file(&staged_path);
         return Err(err);
     }

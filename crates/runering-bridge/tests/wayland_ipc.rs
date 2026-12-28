@@ -20,7 +20,13 @@ fn unique_socket_path(label: &str) -> PathBuf {
 #[test]
 fn parses_valid_hyprctl_cursorpos_json() {
     let pos = parse_hyprctl_cursorpos(r#"{"x": 1280, "y": 720}"#).expect("valid integer JSON");
-    assert_eq!(pos, CursorPos { x: 1280.0, y: 720.0 });
+    assert_eq!(
+        pos,
+        CursorPos {
+            x: 1280.0,
+            y: 720.0
+        }
+    );
 
     let pos_float =
         parse_hyprctl_cursorpos(r#"{"x": -42.5, "y": 1080.25}"#).expect("valid float JSON");
@@ -56,7 +62,10 @@ fn unix_socket_ipc_round_trip() {
     let server = SummonIpc::bind(&sock).expect("bind fresh socket");
 
     let req = SummonRequest {
-        paths: vec![PathBuf::from("/tmp/photo.png"), PathBuf::from("/tmp/clip.mp4")],
+        paths: vec![
+            PathBuf::from("/tmp/photo.png"),
+            PathBuf::from("/tmp/clip.mp4"),
+        ],
         cursor: Some(CursorPos { x: 640.0, y: 360.0 }),
     };
 

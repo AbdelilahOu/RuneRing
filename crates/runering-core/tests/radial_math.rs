@@ -6,16 +6,25 @@ use runering_core::{HitResult, RadialGeometry};
 fn center_hub_and_exact_inner_boundary() {
     let geom = RadialGeometry::default();
     assert_eq!(geom.hit_test(0.0, 0.0, 6), HitResult::CenterHub);
-    assert_eq!(geom.hit_test(0.0, -(geom.inner_radius - 0.01), 6), HitResult::CenterHub);
+    assert_eq!(
+        geom.hit_test(0.0, -(geom.inner_radius - 0.01), 6),
+        HitResult::CenterHub
+    );
     // Exact R_inner is on the slice ring, not the hub.
-    assert_eq!(geom.hit_test(0.0, -geom.inner_radius, 6), HitResult::Slice(0));
+    assert_eq!(
+        geom.hit_test(0.0, -geom.inner_radius, 6),
+        HitResult::Slice(0)
+    );
 }
 
 #[test]
 fn outer_boundary_and_hover_margin() {
     let geom = RadialGeometry::default();
     // Exact R_outer is inside the ring.
-    assert_eq!(geom.hit_test(0.0, -geom.outer_radius, 6), HitResult::Slice(0));
+    assert_eq!(
+        geom.hit_test(0.0, -geom.outer_radius, 6),
+        HitResult::Slice(0)
+    );
     // Exact R_outer + hover_margin is still inside the hover margin.
     let max_r = geom.outer_radius + geom.hover_margin;
     assert_eq!(geom.hit_test(0.0, -max_r, 6), HitResult::Slice(0));
@@ -63,7 +72,10 @@ fn boundary_angles_zero_360_and_tiny_negative_wrap_cleanly() {
     assert_eq!(geom.hit_test(-1e-4, -r, 6), HitResult::Slice(5));
     // Extremely tiny negative dx where rem_euclid(TAU) can round to TAU in f32:
     let res = geom.hit_test(-1e-12, -r, 6);
-    assert!(matches!(res, HitResult::Slice(idx) if idx < 6), "got {res:?}");
+    assert!(
+        matches!(res, HitResult::Slice(idx) if idx < 6),
+        "got {res:?}"
+    );
 
     // Sweep 360 angles around the circle for various slice counts.
     for slice_count in [1usize, 3, 5, 6, 8, 9] {
@@ -73,7 +85,9 @@ fn boundary_angles_zero_360_and_tiny_negative_wrap_cleanly() {
             let dx = r * rad.sin();
             let dy = -r * rad.cos();
             match geom.hit_test(dx, dy, slice_count) {
-                HitResult::Slice(idx) => assert!(idx < slice_count, "idx {idx} >= {slice_count} at {deg}°"),
+                HitResult::Slice(idx) => {
+                    assert!(idx < slice_count, "idx {idx} >= {slice_count} at {deg}°")
+                }
                 other => panic!("expected Slice at {deg}° (r={r}), got {other:?}"),
             }
         }

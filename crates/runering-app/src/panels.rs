@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rune::{Color, El, TextEdit, Tx, canvas, col, el, row, text, text_input};
+use rune::{canvas, col, el, row, text, text_input, Color, El, TextEdit, Tx};
 use runering_core::{
     ClipboardHistory, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig, ToolId,
 };
@@ -10,11 +10,10 @@ use runering_workers::updater::ReleaseInfo;
 use runering_workers::{AiPackId, AiPackRegistry};
 
 use crate::apple_theme::{
-    CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
-    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SEGMENT_THUMB, RADIUS_SHEET, RADIUS_TRACK,
-    SEGMENT_TRACK_BG, SHEET_BG, SPECULAR_RIM, SYSTEM_BLUE, SYSTEM_GREEN, SYSTEM_ORANGE,
-    SYSTEM_RED, active_segment_fill, badge, body, body_semibold, caption, on_accent_label,
-    section_label, subtitle, title,
+    active_segment_fill, badge, body, body_semibold, caption, on_accent_label, section_label,
+    subtitle, title, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY,
+    RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL, RADIUS_SEGMENT_THUMB, RADIUS_SHEET, RADIUS_TRACK,
+    SEGMENT_TRACK_BG, SHEET_BG, SPECULAR_RIM, SYSTEM_BLUE, SYSTEM_GREEN, SYSTEM_ORANGE, SYSTEM_RED,
 };
 use crate::dispatch::ToolParams;
 use crate::radial::look_renderer::slice_icon_shape;
@@ -300,11 +299,7 @@ pub fn render_clipboard_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, ClipboardPanelAction::ToggleWatch, tx)
                 })
-                .child(
-                    el().size(6.0, 6.0)
-                        .radius(RADIUS_PILL)
-                        .fill(watch_color),
-                )
+                .child(el().size(6.0, 6.0).radius(RADIUS_PILL).fill(watch_color))
                 .child(
                     text(if watching { "Watching" } else { "Paused" })
                         .font(caption())
@@ -328,11 +323,7 @@ pub fn render_clipboard_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, ClipboardPanelAction::Capture, tx)
                 })
-                .child(
-                    text("Capture")
-                        .font(badge())
-                        .color(on_accent_label(accent)),
-                ),
+                .child(text("Capture").font(badge()).color(on_accent_label(accent))),
         )
         .child(
             row()
@@ -348,11 +339,7 @@ pub fn render_clipboard_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, ClipboardPanelAction::Close, tx)
                 })
-                .child(
-                    text("Close")
-                        .font(caption())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
     let mut list = col().key("clipboard-list").w_full().grow(1.0).gap(7.0);
@@ -378,16 +365,8 @@ pub fn render_clipboard_panel<S: 'static>(
             let pinned = entry.pinned;
             let preview = truncate_preview(&entry.content, 30);
 
-            let row_fill = if pinned {
-                accent.alpha(0.10)
-            } else {
-                CARD_BG
-            };
-            let row_border = if pinned {
-                accent.alpha(0.36)
-            } else {
-                HAIRLINE
-            };
+            let row_fill = if pinned { accent.alpha(0.10) } else { CARD_BG };
+            let row_border = if pinned { accent.alpha(0.36) } else { HAIRLINE };
 
             let item_row = row()
                 .key(format!("clip-row-{entry_id}"))
@@ -411,20 +390,16 @@ pub fn render_clipboard_panel<S: 'static>(
                         } else {
                             CONTROL_BG
                         })
-                        .child(
-                            text(entry.kind.tag())
-                                .font(badge())
-                                .color(if pinned { accent } else { LABEL_SECONDARY }),
-                        ),
+                        .child(text(entry.kind.tag()).font(badge()).color(if pinned {
+                            accent
+                        } else {
+                            LABEL_SECONDARY
+                        })),
                 )
                 .child(
                     col()
                         .grow(1.0)
-                        .child(
-                            text(preview)
-                                .font(body())
-                                .color(LABEL_PRIMARY),
-                        ),
+                        .child(text(preview).font(body()).color(LABEL_PRIMARY)),
                 )
                 .child(
                     row()
@@ -440,14 +415,7 @@ pub fn render_clipboard_panel<S: 'static>(
                         } else {
                             CONTROL_BG
                         })
-                        .border(
-                            1.0,
-                            if pinned {
-                                accent.alpha(0.55)
-                            } else {
-                                HAIRLINE
-                            },
-                        )
+                        .border(1.0, if pinned { accent.alpha(0.55) } else { HAIRLINE })
                         .on_press(move |s: &mut S, tx: &mut Tx| {
                             on_action(s, ClipboardPanelAction::TogglePin(entry_id), tx)
                         })
@@ -471,11 +439,7 @@ pub fn render_clipboard_panel<S: 'static>(
                         .on_press(move |s: &mut S, tx: &mut Tx| {
                             on_action(s, ClipboardPanelAction::Copy(entry_id), tx)
                         })
-                        .child(
-                            text("Copy")
-                                .font(badge())
-                                .color(LABEL_PRIMARY),
-                        ),
+                        .child(text("Copy").font(badge()).color(LABEL_PRIMARY)),
                 );
 
             list = list.child(item_row);
@@ -559,11 +523,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, SettingsPanelAction::OpenAiPacks, tx)
                 })
-                .child(
-                    text("AI Packs")
-                        .font(caption())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("AI Packs").font(caption()).color(LABEL_PRIMARY)),
         )
         .child(
             row()
@@ -579,11 +539,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, SettingsPanelAction::OpenSliceEditor, tx)
                 })
-                .child(
-                    text("Edit Slices")
-                        .font(caption())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("Edit Slices").font(caption()).color(LABEL_PRIMARY)),
         )
         .child(
             row()
@@ -599,11 +555,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, SettingsPanelAction::Close, tx)
                 })
-                .child(
-                    text("Close")
-                        .font(caption())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
     let preview_banner = row()
@@ -656,7 +608,11 @@ pub fn render_settings_panel<S: 'static>(
             .child(
                 text(style.name())
                     .font(if active { badge() } else { caption() })
-                    .color(if active { LABEL_PRIMARY } else { LABEL_SECONDARY }),
+                    .color(if active {
+                        LABEL_PRIMARY
+                    } else {
+                        LABEL_SECONDARY
+                    }),
             );
         if active {
             seg = seg
@@ -695,7 +651,11 @@ pub fn render_settings_panel<S: 'static>(
             .child(
                 text(material.name())
                     .font(if active { badge() } else { caption() })
-                    .color(if active { LABEL_PRIMARY } else { LABEL_SECONDARY }),
+                    .color(if active {
+                        LABEL_PRIMARY
+                    } else {
+                        LABEL_SECONDARY
+                    }),
             );
         if active {
             seg = seg
@@ -732,7 +692,11 @@ pub fn render_settings_panel<S: 'static>(
             .child(
                 text(label)
                     .font(if active { badge() } else { caption() })
-                    .color(if active { LABEL_PRIMARY } else { LABEL_SECONDARY }),
+                    .color(if active {
+                        LABEL_PRIMARY
+                    } else {
+                        LABEL_SECONDARY
+                    }),
             );
         if active {
             seg = seg
@@ -781,11 +745,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, SettingsPanelAction::SaveCustomShortcut, tx)
                 })
-                .child(
-                    text("Save")
-                        .font(badge())
-                        .color(on_accent_label(accent)),
-                ),
+                .child(text("Save").font(badge()).color(on_accent_label(accent))),
         )
         .child(
             row()
@@ -801,11 +761,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, SettingsPanelAction::CopyHyprlandBind, tx)
                 })
-                .child(
-                    text("Copy Bind")
-                        .font(badge())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("Copy Bind").font(badge()).color(LABEL_PRIMARY)),
         );
 
     // Grouped UPDATES card
@@ -896,11 +852,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, SettingsPanelAction::CheckForUpdates, tx)
                 })
-                .child(
-                    text("Check")
-                        .font(badge())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("Check").font(badge()).color(LABEL_PRIMARY)),
         );
 
     match update_state {
@@ -1016,11 +968,7 @@ pub fn render_settings_panel<S: 'static>(
                     col()
                         .w_full()
                         .gap(5.0)
-                        .child(
-                            text("STYLE")
-                                .font(section_label())
-                                .color(LABEL_SECONDARY),
-                        )
+                        .child(text("STYLE").font(section_label()).color(LABEL_SECONDARY))
                         .child(style_track),
                 )
                 .child(
@@ -1050,11 +998,7 @@ pub fn render_settings_panel<S: 'static>(
                     col()
                         .w_full()
                         .gap(5.0)
-                        .child(
-                            text("UPDATES")
-                                .font(section_label())
-                                .color(LABEL_SECONDARY),
-                        )
+                        .child(text("UPDATES").font(section_label()).color(LABEL_SECONDARY))
                         .child(updates_card),
                 )
                 .child(el().grow(1.0))
@@ -1159,14 +1103,8 @@ pub fn render_tool_params_panel<S: 'static>(
                 .radius(RADIUS_PILL)
                 .fill(CONTROL_BG)
                 .border(1.0, SPECULAR_RIM)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, ToolParamsAction::Cancel, tx)
-                })
-                .child(
-                    text("Close")
-                        .font(caption())
-                        .color(LABEL_PRIMARY),
-                ),
+                .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, ToolParamsAction::Cancel, tx))
+                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
     let body_el = match &tp.params {
@@ -1215,11 +1153,7 @@ pub fn render_tool_params_panel<S: 'static>(
                         .w_full()
                         .center_y()
                         .gap(8.0)
-                        .child(
-                            el().size(8.0, 8.0)
-                                .radius(RADIUS_PILL)
-                                .fill(accent),
-                        )
+                        .child(el().size(8.0, 8.0).radius(RADIUS_PILL).fill(accent))
                         .child(
                             text(estimate_text)
                                 .key("tool-params-estimate-value")
@@ -1518,11 +1452,9 @@ pub fn render_tool_params_panel<S: 'static>(
                 .child(input_box)
         }
 
-        ToolParams::Default | ToolParams::FileDest { .. } => col().w_full().child(
-            text("Ready to execute")
-                .font(body())
-                .color(LABEL_SECONDARY),
-        ),
+        ToolParams::Default | ToolParams::FileDest { .. } => col()
+            .w_full()
+            .child(text("Ready to execute").font(body()).color(LABEL_SECONDARY)),
     };
 
     let actions = row()
@@ -1540,14 +1472,8 @@ pub fn render_tool_params_panel<S: 'static>(
                 .radius(RADIUS_CONTROL)
                 .fill(CONTROL_BG)
                 .border(1.0, SPECULAR_RIM)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, ToolParamsAction::Cancel, tx)
-                })
-                .child(
-                    text("Cancel")
-                        .font(body_semibold())
-                        .color(LABEL_PRIMARY),
-                ),
+                .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, ToolParamsAction::Cancel, tx))
+                .child(text("Cancel").font(body_semibold()).color(LABEL_PRIMARY)),
         )
         .child(
             row()
@@ -1559,9 +1485,7 @@ pub fn render_tool_params_panel<S: 'static>(
                 .center()
                 .radius(RADIUS_CONTROL)
                 .fill(accent)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, ToolParamsAction::Run, tx)
-                })
+                .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, ToolParamsAction::Run, tx))
                 .child(
                     text("Run")
                         .font(body_semibold())
@@ -1657,11 +1581,7 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .fill(CONTROL_BG)
                 .border(1.0, HAIRLINE)
                 .on_press(move |s: &mut S| on_action(s, SliceEditorAction::BackToSettings))
-                .child(
-                    text("Settings")
-                        .font(caption())
-                        .color(LABEL_SECONDARY),
-                ),
+                .child(text("Settings").font(caption()).color(LABEL_SECONDARY)),
         )
         .child(
             row()
@@ -1675,11 +1595,7 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .fill(CONTROL_BG)
                 .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S| on_action(s, SliceEditorAction::Close))
-                .child(
-                    text("Close")
-                        .font(caption())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
     // macOS Recessed Segmented Control for ring categories
@@ -1761,11 +1677,9 @@ pub fn render_slice_editor_panel<S: 'static>(
                         .size(16.0, 16.0),
                 )
                 .child(
-                    col().grow(1.0).child(
-                        text(label_preview)
-                            .font(body())
-                            .color(LABEL_PRIMARY),
-                    ),
+                    col()
+                        .grow(1.0)
+                        .child(text(label_preview).font(body()).color(LABEL_PRIMARY)),
                 )
                 .child(
                     row()
@@ -1775,14 +1689,25 @@ pub fn render_slice_editor_panel<S: 'static>(
                         .size(22.0, 20.0)
                         .center()
                         .radius(6.0)
-                        .fill(if can_up { CONTROL_BG } else { Color::WHITE.alpha(0.03) })
-                        .border(1.0, if can_up { HAIRLINE } else { Color::WHITE.alpha(0.04) })
+                        .fill(if can_up {
+                            CONTROL_BG
+                        } else {
+                            Color::WHITE.alpha(0.03)
+                        })
+                        .border(
+                            1.0,
+                            if can_up {
+                                HAIRLINE
+                            } else {
+                                Color::WHITE.alpha(0.04)
+                            },
+                        )
                         .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveUp(idx)))
-                        .child(
-                            text("↑")
-                                .font(badge())
-                                .color(if can_up { LABEL_PRIMARY } else { LABEL_TERTIARY }),
-                        ),
+                        .child(text("↑").font(badge()).color(if can_up {
+                            LABEL_PRIMARY
+                        } else {
+                            LABEL_TERTIARY
+                        })),
                 )
                 .child(
                     row()
@@ -1792,14 +1717,25 @@ pub fn render_slice_editor_panel<S: 'static>(
                         .size(22.0, 20.0)
                         .center()
                         .radius(6.0)
-                        .fill(if can_down { CONTROL_BG } else { Color::WHITE.alpha(0.03) })
-                        .border(1.0, if can_down { HAIRLINE } else { Color::WHITE.alpha(0.04) })
+                        .fill(if can_down {
+                            CONTROL_BG
+                        } else {
+                            Color::WHITE.alpha(0.03)
+                        })
+                        .border(
+                            1.0,
+                            if can_down {
+                                HAIRLINE
+                            } else {
+                                Color::WHITE.alpha(0.04)
+                            },
+                        )
                         .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveDown(idx)))
-                        .child(
-                            text("↓")
-                                .font(badge())
-                                .color(if can_down { LABEL_PRIMARY } else { LABEL_TERTIARY }),
-                        ),
+                        .child(text("↓").font(badge()).color(if can_down {
+                            LABEL_PRIMARY
+                        } else {
+                            LABEL_TERTIARY
+                        })),
                 )
                 .child(
                     row()
@@ -1812,11 +1748,7 @@ pub fn render_slice_editor_panel<S: 'static>(
                         .fill(SYSTEM_RED.alpha(0.14))
                         .border(1.0, SYSTEM_RED.alpha(0.36))
                         .on_press(move |s: &mut S| on_action(s, SliceEditorAction::Remove(idx)))
-                        .child(
-                            text("×")
-                                .font(badge())
-                                .color(SYSTEM_RED),
-                        ),
+                        .child(text("×").font(badge()).color(SYSTEM_RED)),
                 );
 
             list_col = list_col.child(item_row);
@@ -1826,11 +1758,7 @@ pub fn render_slice_editor_panel<S: 'static>(
     let label_box = col()
         .grow(0.42)
         .gap(4.0)
-        .child(
-            text("LABEL")
-                .font(section_label())
-                .color(LABEL_SECONDARY),
-        )
+        .child(text("LABEL").font(section_label()).color(LABEL_SECONDARY))
         .child(
             el().key("se-label-box")
                 .w_full()
@@ -1936,11 +1864,7 @@ pub fn render_slice_editor_panel<S: 'static>(
             col()
                 .w_full()
                 .gap(4.0)
-                .child(
-                    text("ICON")
-                        .font(section_label())
-                        .color(LABEL_SECONDARY),
-                )
+                .child(text("ICON").font(section_label()).color(LABEL_SECONDARY))
                 .child(icon_row),
         )
         .child(
@@ -2076,11 +2000,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .fill(CONTROL_BG)
                 .border(1.0, HAIRLINE)
                 .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::BackToSettings))
-                .child(
-                    text("Settings")
-                        .font(caption())
-                        .color(LABEL_SECONDARY),
-                ),
+                .child(text("Settings").font(caption()).color(LABEL_SECONDARY)),
         )
         .child(
             row()
@@ -2094,11 +2014,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .fill(CONTROL_BG)
                 .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Close))
-                .child(
-                    text("Close")
-                        .font(caption())
-                        .color(LABEL_PRIMARY),
-                ),
+                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
     let mut list = col().key("ai-packs-list").w_full().grow(1.0).gap(9.0);
@@ -2149,11 +2065,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .fill(SYSTEM_RED.alpha(0.14))
                 .border(1.0, SYSTEM_RED.alpha(0.38))
                 .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Remove(id)))
-                .child(
-                    text("Remove")
-                        .font(badge())
-                        .color(SYSTEM_RED),
-                )
+                .child(text("Remove").font(badge()).color(SYSTEM_RED))
         } else if is_downloading {
             row()
                 .key(format!("ai-pack-downloading-{slug}"))
@@ -2163,11 +2075,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .radius(RADIUS_CONTROL)
                 .fill(accent.alpha(0.14))
                 .border(1.0, accent.alpha(0.36))
-                .child(
-                    text("Downloading…")
-                        .font(badge())
-                        .color(accent),
-                )
+                .child(text("Downloading…").font(badge()).color(accent))
         } else {
             row()
                 .key(format!("ai-pack-download-{slug}"))
@@ -2186,11 +2094,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                 )
         };
 
-        let icon_color = if is_installed {
-            SYSTEM_GREEN
-        } else {
-            accent
-        };
+        let icon_color = if is_installed { SYSTEM_GREEN } else { accent };
 
         let card = col()
             .key(format!("ai-pack-card-{slug}"))
@@ -2238,9 +2142,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                                     .center_y()
                                     .gap(6.0)
                                     .child(
-                                        text(spec.name)
-                                            .font(body_semibold())
-                                            .color(LABEL_PRIMARY),
+                                        text(spec.name).font(body_semibold()).color(LABEL_PRIMARY),
                                     )
                                     .child(
                                         row()
@@ -2278,11 +2180,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                             .radius(RADIUS_PILL)
                             .fill(status_fill)
                             .border(1.0, status_border)
-                            .child(
-                                text(status_label)
-                                    .font(badge())
-                                    .color(status_color),
-                            ),
+                            .child(text(status_label).font(badge()).color(status_color)),
                     )
                     .child(
                         text(spec.model_filename)
@@ -2294,10 +2192,11 @@ pub fn render_ai_packs_panel<S: 'static>(
         list = list.child(card);
     }
 
-    let footer = text("Built-in offline pipelines run immediately · Optional packs enhance accuracy")
-        .key("ai-packs-footer")
-        .font(caption())
-        .color(LABEL_TERTIARY);
+    let footer =
+        text("Built-in offline pipelines run immediately · Optional packs enhance accuracy")
+            .key("ai-packs-footer")
+            .font(caption())
+            .color(LABEL_TERTIARY);
 
     el().key("ai-packs-panel-frame")
         .w_full()

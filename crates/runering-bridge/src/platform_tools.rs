@@ -132,7 +132,10 @@ pub fn screenshot_command_candidates(target_os: &str, output_path: &Path) -> Vec
             CommandSpec::new("gnome-screenshot", ["-a", "-f", full_path.as_str()]),
             CommandSpec::new("spectacle", ["-r", "-b", "-o", full_path.as_str()]),
         ],
-        "macos" => vec![CommandSpec::new("screencapture", ["-i", full_path.as_str()])],
+        "macos" => vec![CommandSpec::new(
+            "screencapture",
+            ["-i", full_path.as_str()],
+        )],
         "windows" => vec![CommandSpec::new("explorer", ["ms-screenclip:"])],
         _ => Vec::new(),
     }

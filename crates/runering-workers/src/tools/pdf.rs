@@ -96,7 +96,9 @@ pub fn merge_pdfs(inputs: &[PathBuf], undo: &UndoStore) -> Result<JobOutcome, Wo
     for (page_id, page_obj) in ordered_pages {
         let mut page_dict = page_obj.as_dict()?.to_owned();
         page_dict.set("Parent", Object::Reference(pages_id));
-        merged.objects.insert(page_id, Object::Dictionary(page_dict));
+        merged
+            .objects
+            .insert(page_id, Object::Dictionary(page_dict));
         kids.push(Object::Reference(page_id));
     }
 

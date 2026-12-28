@@ -58,11 +58,7 @@ pub fn convert_image(
     })?;
 
     Ok(JobOutcome {
-        summary: format!(
-            "Converted to {} ({} bytes)",
-            target.label(),
-            bytes.len()
-        ),
+        summary: format!("Converted to {} ({} bytes)", target.label(), bytes.len()),
         primary_output: Some(out_path),
         undo_id: Some(undo_id),
     })
@@ -331,9 +327,7 @@ pub fn create_collage(
         )));
     }
     if columns == 0 {
-        return Err(WorkerError::InvalidInput(
-            "columns must be > 0".into(),
-        ));
+        return Err(WorkerError::InvalidInput("columns must be > 0".into()));
     }
 
     let mut images = Vec::with_capacity(inputs.len());
@@ -361,11 +355,20 @@ pub fn create_collage(
 
     let canvas_w = eff_cols
         .checked_mul(cell_w)
-        .and_then(|w| eff_cols.checked_add(1).and_then(|g| g.checked_mul(gap)).and_then(|gp| w.checked_add(gp)))
+        .and_then(|w| {
+            eff_cols
+                .checked_add(1)
+                .and_then(|g| g.checked_mul(gap))
+                .and_then(|gp| w.checked_add(gp))
+        })
         .ok_or_else(|| WorkerError::InvalidInput("collage canvas width overflows u32".into()))?;
     let canvas_h = rows
         .checked_mul(cell_h)
-        .and_then(|h| rows.checked_add(1).and_then(|g| g.checked_mul(gap)).and_then(|gp| h.checked_add(gp)))
+        .and_then(|h| {
+            rows.checked_add(1)
+                .and_then(|g| g.checked_mul(gap))
+                .and_then(|gp| h.checked_add(gp))
+        })
         .ok_or_else(|| WorkerError::InvalidInput("collage canvas height overflows u32".into()))?;
 
     let mut canvas = RgbaImage::from_pixel(canvas_w, canvas_h, image::Rgba([18, 18, 22, 255]));
@@ -403,15 +406,19 @@ pub fn create_collage(
     })
 }
 
-fn cover_fit_rgba(img: &DynamicImage, target_w: u32, target_h: u32) -> Result<RgbaImage, WorkerError> {
+fn cover_fit_rgba(
+    img: &DynamicImage,
+    target_w: u32,
+    target_h: u32,
+) -> Result<RgbaImage, WorkerError> {
     let rgba = img.to_rgba8();
     let (src_w, src_h) = (rgba.width(), rgba.height());
     if src_w == target_w && src_h == target_h {
         return Ok(rgba);
     }
 
-    let scale = (f64::from(target_w) / f64::from(src_w))
-        .max(f64::from(target_h) / f64::from(src_h));
+    let scale =
+        (f64::from(target_w) / f64::from(src_w)).max(f64::from(target_h) / f64::from(src_h));
     let scaled_w = ((f64::from(src_w) * scale).round() as u32).max(target_w);
     let scaled_h = ((f64::from(src_h) * scale).round() as u32).max(target_h);
 

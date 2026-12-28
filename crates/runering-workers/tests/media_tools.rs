@@ -5,9 +5,8 @@ use std::process::Command;
 use tempfile::tempdir;
 
 use runering_workers::tools::media::{
-    change_media_speed, compress_video, convert_audio, crop_video, extract_audio,
-    join_media_clips, remove_audio, save_video_frames, trim_media, video_to_gif, AudioFormat,
-    FfmpegRunner,
+    change_media_speed, compress_video, convert_audio, crop_video, extract_audio, join_media_clips,
+    remove_audio, save_video_frames, trim_media, video_to_gif, AudioFormat, FfmpegRunner,
 };
 use runering_workers::{UndoStore, WorkerError};
 
@@ -89,7 +88,11 @@ fn missing_ffmpeg_binary_returns_command_failed() {
         runner.crop_video(&dummy_video, 80, 60, 0, 0, &undo),
     ] {
         match res {
-            Err(WorkerError::CommandFailed { cmd, status, stderr }) => {
+            Err(WorkerError::CommandFailed {
+                cmd,
+                status,
+                stderr,
+            }) => {
                 assert_eq!(cmd, "nonexistent-ffmpeg-bin");
                 assert_eq!(status, None);
                 assert!(stderr.contains("not found"));

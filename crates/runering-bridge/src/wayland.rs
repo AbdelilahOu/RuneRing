@@ -6,8 +6,8 @@ use std::thread::{self, JoinHandle};
 
 use serde::Deserialize;
 
-pub use crate::ipc::SummonIpc;
 use crate::drag_peek::{DragPeekMonitor, DragPeekSample, DragPeekSupport};
+pub use crate::ipc::SummonIpc;
 use crate::{BridgeError, CursorPos, PlatformCapabilities, ShellBridge};
 
 /// Default single-instance Unix domain socket path: `$XDG_RUNTIME_DIR/runering.sock`,

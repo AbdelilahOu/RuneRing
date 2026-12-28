@@ -1,17 +1,17 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use rune::shape::{FillRule, Gradient as ShapeGradient, LineCap, Path, Shape};
-use rune::{BackdropBlur, Color, El, TextStyle, Tx, canvas, col, effect, el, row, text};
+use rune::{canvas, col, effect, el, row, text, BackdropBlur, Color, El, TextStyle, Tx};
 use rune_fx::{FxFrame, FxLayer, FxOptions, FxRenderer};
 use rune_light::{Glass, GlassSettings};
 use runering_core::{
-    AccentColor, LIQUID_BULGE_PX, LookConfig, OverlayPhase, RadialGeometry, RingCategory,
-    RingMaterial, RingStyle, SliceAction,
+    AccentColor, LookConfig, OverlayPhase, RadialGeometry, RingCategory, RingMaterial, RingStyle,
+    SliceAction, LIQUID_BULGE_PX,
 };
 
 use crate::apple_theme::{
-    CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, OBSIDIAN_DEEP, OBSIDIAN_ELEVATED,
-    OBSIDIAN_MID, RADIUS_PILL, SHEET_BG, SPECULAR_RIM, badge, on_accent_label,
+    badge, on_accent_label, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, OBSIDIAN_DEEP,
+    OBSIDIAN_ELEVATED, OBSIDIAN_MID, RADIUS_PILL, SHEET_BG, SPECULAR_RIM,
 };
 
 /// Default logical square canvas size for the radial overlay.
@@ -175,9 +175,11 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 color,
             )
             .stroke([[9.0, 5.0], [11.0, 7.0]], 1.3, color.alpha(0.8)),
-        "move" => s
-            .stroke([[3.0, 8.0], [13.0, 8.0]], w, color)
-            .stroke([[9.0, 4.0], [13.0, 8.0], [9.0, 12.0]], w, color),
+        "move" => s.stroke([[3.0, 8.0], [13.0, 8.0]], w, color).stroke(
+            [[9.0, 4.0], [13.0, 8.0], [9.0, 12.0]],
+            w,
+            color,
+        ),
         "copy" => s
             .stroke_with(
                 [[5.5, 5.5], [13.0, 5.5], [13.0, 13.0], [5.5, 13.0]],
@@ -186,7 +188,11 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke([[3.0, 10.5], [3.0, 3.0], [10.5, 3.0]], 1.4, color.alpha(0.7)),
+            .stroke(
+                [[3.0, 10.5], [3.0, 3.0], [10.5, 3.0]],
+                1.4,
+                color.alpha(0.7),
+            ),
         "clipboard" => s
             .stroke_with(
                 [[4.0, 4.0], [12.0, 4.0], [12.0, 13.5], [4.0, 13.5]],
@@ -202,7 +208,14 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
             .rounded_rect([2.5, 10.5, 3.0, 3.0], 1.5, color.alpha(0.75)),
         "settings" => s
             .stroke_with(
-                [[8.0, 3.0], [12.5, 5.5], [12.5, 10.5], [8.0, 13.0], [3.5, 10.5], [3.5, 5.5]],
+                [
+                    [8.0, 3.0],
+                    [12.5, 5.5],
+                    [12.5, 10.5],
+                    [8.0, 13.0],
+                    [3.5, 10.5],
+                    [3.5, 5.5],
+                ],
                 true,
                 1.5,
                 LineCap::Round,
@@ -249,7 +262,17 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke([[3.5, 11.5], [6.8, 7.8], [9.2, 10.2], [11.2, 8.2], [13.0, 11.5]], 1.4, color)
+            .stroke(
+                [
+                    [3.5, 11.5],
+                    [6.8, 7.8],
+                    [9.2, 10.2],
+                    [11.2, 8.2],
+                    [13.0, 11.5],
+                ],
+                1.4,
+                color,
+            )
             .rounded_rect([4.5, 4.8, 2.2, 2.2], 1.1, color),
         "pdf-text" => s
             .stroke_with(
@@ -276,7 +299,11 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke([[6.5, 5.8], [10.5, 8.0], [6.5, 10.2], [6.5, 5.8]], 1.4, color),
+            .stroke(
+                [[6.5, 5.8], [10.5, 8.0], [6.5, 10.2], [6.5, 5.8]],
+                1.4,
+                color,
+            ),
         "audio" => s
             .stroke([[3.0, 9.5], [3.0, 6.5]], w, color.alpha(0.75))
             .stroke([[6.3, 12.0], [6.3, 4.0]], w, color)
@@ -310,21 +337,20 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
             )
             .stroke([[4.5, 6.0], [7.2, 8.2], [4.5, 10.4]], w, color)
             .stroke([[8.2, 10.4], [11.5, 10.4]], w, color),
-        "folder" => s
-            .stroke_with(
-                [
-                    [2.5, 4.0],
-                    [6.5, 4.0],
-                    [7.8, 5.5],
-                    [13.5, 5.5],
-                    [13.5, 12.5],
-                    [2.5, 12.5],
-                ],
-                true,
-                1.45,
-                LineCap::Round,
-                color,
-            ),
+        "folder" => s.stroke_with(
+            [
+                [2.5, 4.0],
+                [6.5, 4.0],
+                [7.8, 5.5],
+                [13.5, 5.5],
+                [13.5, 12.5],
+                [2.5, 12.5],
+            ],
+            true,
+            1.45,
+            LineCap::Round,
+            color,
+        ),
         "link" => s
             .stroke([[6.5, 9.5], [9.5, 6.5]], w, color)
             .stroke(
@@ -357,13 +383,33 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
         ),
         "cutout" => s
             // Framing corner ticks representing removed background
-            .stroke([[2.5, 5.2], [2.5, 2.5], [5.2, 2.5]], 1.35, color.alpha(0.65))
-            .stroke([[10.8, 2.5], [13.5, 2.5], [13.5, 5.2]], 1.35, color.alpha(0.65))
-            .stroke([[2.5, 10.8], [2.5, 13.5], [5.2, 13.5]], 1.35, color.alpha(0.65))
-            .stroke([[10.8, 13.5], [13.5, 13.5], [13.5, 10.8]], 1.35, color.alpha(0.65))
+            .stroke(
+                [[2.5, 5.2], [2.5, 2.5], [5.2, 2.5]],
+                1.35,
+                color.alpha(0.65),
+            )
+            .stroke(
+                [[10.8, 2.5], [13.5, 2.5], [13.5, 5.2]],
+                1.35,
+                color.alpha(0.65),
+            )
+            .stroke(
+                [[2.5, 10.8], [2.5, 13.5], [5.2, 13.5]],
+                1.35,
+                color.alpha(0.65),
+            )
+            .stroke(
+                [[10.8, 13.5], [13.5, 13.5], [13.5, 10.8]],
+                1.35,
+                color.alpha(0.65),
+            )
             // Centered isolated subject silhouette (head + shoulders)
             .rounded_rect([6.2, 4.4, 3.6, 3.6], 1.8, color)
-            .stroke([[4.6, 12.2], [5.8, 9.6], [10.2, 9.6], [11.4, 12.2]], w, color),
+            .stroke(
+                [[4.6, 12.2], [5.8, 9.6], [10.2, 9.6], [11.4, 12.2]],
+                w,
+                color,
+            ),
         "shield" => s
             .stroke_with(
                 [
@@ -383,9 +429,21 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
         "ocr" => s
             // Viewfinder scan brackets
             .stroke([[2.5, 5.5], [2.5, 2.5], [5.5, 2.5]], 1.4, color.alpha(0.75))
-            .stroke([[10.5, 2.5], [13.5, 2.5], [13.5, 5.5]], 1.4, color.alpha(0.75))
-            .stroke([[2.5, 10.5], [2.5, 13.5], [5.5, 13.5]], 1.4, color.alpha(0.75))
-            .stroke([[10.5, 13.5], [13.5, 13.5], [13.5, 10.5]], 1.4, color.alpha(0.75))
+            .stroke(
+                [[10.5, 2.5], [13.5, 2.5], [13.5, 5.5]],
+                1.4,
+                color.alpha(0.75),
+            )
+            .stroke(
+                [[2.5, 10.5], [2.5, 13.5], [5.5, 13.5]],
+                1.4,
+                color.alpha(0.75),
+            )
+            .stroke(
+                [[10.5, 13.5], [13.5, 13.5], [13.5, 10.5]],
+                1.4,
+                color.alpha(0.75),
+            )
             // Recognized text lines + horizontal scan beam
             .stroke([[5.2, 6.2], [10.8, 6.2]], 1.45, color)
             .stroke([[5.2, 9.8], [9.4, 9.8]], 1.45, color)
@@ -447,7 +505,10 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         inner_t + (1.0 - inner_t) * 0.55,
                         Color::srgb(0x232325).alpha(mat_alpha),
                     ),
-                    (1.0, Color::srgb(0x161618).alpha((mat_alpha + 0.04).min(0.96))),
+                    (
+                        1.0,
+                        Color::srgb(0x161618).alpha((mat_alpha + 0.04).min(0.96)),
+                    ),
                 ],
             );
             shape = shape.fill_path_gradient_with(&body_path, FillRule::EvenOdd, body_grad);
@@ -466,7 +527,13 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     center[0] + (geo.outer_radius - 1.2) * c,
                     center[1] + (geo.outer_radius - 1.2) * s,
                 ];
-                shape = shape.segment(p0, p1, 0.75, LineCap::Butt, Color::WHITE.alpha(0.09 * alpha));
+                shape = shape.segment(
+                    p0,
+                    p1,
+                    0.75,
+                    LineCap::Butt,
+                    Color::WHITE.alpha(0.09 * alpha),
+                );
             }
 
             // Luminous hovered wedge strictly clipped inside the wheel contour.
@@ -495,7 +562,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                             (1.0, accent.alpha(0.10 * alpha)),
                         ],
                     );
-                    shape = shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, wedge_grad);
+                    shape =
+                        shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, wedge_grad);
 
                     // Crisp inner specular highlight arc across the outer band of the active wedge.
                     let sheen_wedge = geo.sector_wedge_polygon(
@@ -587,7 +655,10 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
             let hub_path = push_closed_contour(Path::new(), &hub);
             let hub_grad = ShapeGradient::radial(
-                [center[0] - geo.inner_radius * 0.22, center[1] - geo.inner_radius * 0.22],
+                [
+                    center[0] - geo.inner_radius * 0.22,
+                    center[1] - geo.inner_radius * 0.22,
+                ],
                 (geo.inner_radius * 1.35).max(4.0),
                 [
                     (0.0, OBSIDIAN_MID.alpha(0.96 * alpha)),
@@ -679,10 +750,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                                     a: (mat_alpha + 0.12).min(0.95),
                                 },
                             ),
-                            (
-                                1.0,
-                                OBSIDIAN_MID.alpha((mat_alpha + 0.10).min(0.95)),
-                            ),
+                            (1.0, OBSIDIAN_MID.alpha((mat_alpha + 0.10).min(0.95))),
                         ],
                     );
                     shape = shape.fill_path_gradient_with(&orb_path, FillRule::EvenOdd, orb_grad);
@@ -809,7 +877,10 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         inner_t + (1.0 - inner_t) * 0.45,
                         OBSIDIAN_MID.alpha(glass_alpha),
                     ),
-                    (1.0, Color::srgb(0x222224).alpha((glass_alpha + 0.04).min(0.92))),
+                    (
+                        1.0,
+                        Color::srgb(0x222224).alpha((glass_alpha + 0.04).min(0.92)),
+                    ),
                 ],
             );
             shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
@@ -828,7 +899,13 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     center[0] + (geo.outer_radius - 1.5) * c,
                     center[1] + (geo.outer_radius - 1.5) * s,
                 ];
-                shape = shape.segment(p0, p1, 0.75, LineCap::Butt, Color::WHITE.alpha(0.09 * alpha));
+                shape = shape.segment(
+                    p0,
+                    p1,
+                    0.75,
+                    LineCap::Butt,
+                    Color::WHITE.alpha(0.09 * alpha),
+                );
             }
 
             // Glossy accent active sector with directional glass sheen highlight.
@@ -862,7 +939,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                             (1.0, accent.alpha(0.18 * alpha)),
                         ],
                     );
-                    shape = shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, active_grad);
+                    shape =
+                        shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, active_grad);
 
                     // Directional glass sheen highlight across the upper arc of the active sector.
                     let sheen = geo.sector_wedge_polygon(
@@ -883,7 +961,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                             (1.0, Color::TRANSPARENT),
                         ],
                     );
-                    shape = shape.fill_path_gradient_with(&sheen_path, FillRule::EvenOdd, sheen_grad);
+                    shape =
+                        shape.fill_path_gradient_with(&sheen_path, FillRule::EvenOdd, sheen_grad);
 
                     let hi_arc = geo.arc_polyline(
                         center,
@@ -933,7 +1012,10 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             let hub_fill = geo.circle_polygon(center, geo.inner_radius, 64);
             let hub_path = push_closed_contour(Path::new(), &hub_fill);
             let hub_grad = ShapeGradient::radial(
-                [center[0] - geo.inner_radius * 0.2, center[1] - geo.inner_radius * 0.2],
+                [
+                    center[0] - geo.inner_radius * 0.2,
+                    center[1] - geo.inner_radius * 0.2,
+                ],
                 (geo.inner_radius * 1.3).max(4.0),
                 [
                     (0.0, Color::srgb(0x242426).alpha(0.90 * alpha)),
@@ -952,21 +1034,23 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
 
         RingStyle::Liquid => {
             // Divider-free neutral obsidian wheel with organic Gaussian bulge (+14px, 128 segments) — ZERO outer halo!
-            let outer_liquid =
-                geo.liquid_outer_polygon(center, p.bulge_angle, p.bulge, n, 128);
+            let outer_liquid = geo.liquid_outer_polygon(center, p.bulge_angle, p.bulge, n, 128);
             let inner_circle = geo.circle_polygon(center, geo.inner_radius, 64);
 
             let liquid_path = push_closed_contour(
                 push_closed_contour(Path::new(), &outer_liquid),
                 &inner_circle,
             );
-            let inner_t = (geo.inner_radius / (geo.outer_radius + LIQUID_BULGE_PX).max(1.0))
-                .clamp(0.1, 0.85);
+            let inner_t =
+                (geo.inner_radius / (geo.outer_radius + LIQUID_BULGE_PX).max(1.0)).clamp(0.1, 0.85);
             let base_grad = ShapeGradient::radial(
                 center,
                 (geo.outer_radius + LIQUID_BULGE_PX * p.bloom).max(8.0),
                 [
-                    (inner_t, Color::srgb(0x222224).alpha((mat_alpha + 0.08).min(0.95))),
+                    (
+                        inner_t,
+                        Color::srgb(0x222224).alpha((mat_alpha + 0.08).min(0.95)),
+                    ),
                     (1.0, OBSIDIAN_DEEP.alpha((mat_alpha + 0.10).min(0.96))),
                 ],
             );
@@ -1005,11 +1089,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 shape = shape.fill_path_gradient_with(&liquid_path, FillRule::EvenOdd, spec_grad);
 
                 // Crisp glossy liquid specular arc tracing the exact `liquid_outer_polygon` contour.
-                let sigma = if n > 0 {
-                    (TAU / n as f32) * 0.72
-                } else {
-                    0.55
-                };
+                let sigma = if n > 0 { (TAU / n as f32) * 0.72 } else { 0.55 };
                 let amp = LIQUID_BULGE_PX * b_strength;
                 let crest: Vec<[f32; 2]> = (-16..=16)
                     .map(|k| {
@@ -1067,7 +1147,10 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             let hub = geo.circle_polygon(center, geo.inner_radius - 1.2, 60);
             let hub_path = push_closed_contour(Path::new(), &hub);
             let hub_grad = ShapeGradient::radial(
-                [center[0] - geo.inner_radius * 0.2, center[1] - geo.inner_radius * 0.2],
+                [
+                    center[0] - geo.inner_radius * 0.2,
+                    center[1] - geo.inner_radius * 0.2,
+                ],
                 (geo.inner_radius * 1.3).max(4.0),
                 [
                     (0.0, OBSIDIAN_MID.alpha(0.95 * alpha)),
@@ -1075,13 +1158,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
-            shape = shape.stroke_with(
-                hub,
-                true,
-                1.2,
-                LineCap::Round,
-                accent.alpha(0.44 * alpha),
-            );
+            shape = shape.stroke_with(hub, true, 1.2, LineCap::Round, accent.alpha(0.44 * alpha));
         }
 
         RingStyle::Mono => {
@@ -1139,7 +1216,13 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 let r1 = geo.outer_radius - 0.5 * p.bloom;
                 let p0 = [center[0] + r0 * cos, center[1] + r0 * sin];
                 let p1 = [center[0] + r1 * cos, center[1] + r1 * sin];
-                shape = shape.segment(p0, p1, 2.2, LineCap::Round, LABEL_PRIMARY.alpha(0.96 * alpha));
+                shape = shape.segment(
+                    p0,
+                    p1,
+                    2.2,
+                    LineCap::Round,
+                    LABEL_PRIMARY.alpha(0.96 * alpha),
+                );
 
                 // Precision rim arc framing the tick.
                 let rim_arc = geo.arc_polyline(
@@ -1207,9 +1290,7 @@ pub fn build_radial_wheel_el<S: 'static>(
         CANVAS_SIZE
     };
 
-    let mut root = el()
-        .key("radial-wheel-canvas")
-        .size(CANVAS_SIZE, total_h);
+    let mut root = el().key("radial-wheel-canvas").size(CANVAS_SIZE, total_h);
 
     // 1. GPU `rune-fx` underlay slot (kept wired for RadialCompositor, emits zero outer bleed).
     root = root.child(
@@ -1234,8 +1315,7 @@ pub fn build_radial_wheel_el<S: 'static>(
         };
         let d = backdrop_r * 2.0;
         root = root.child(
-            el()
-                .key("material-backdrop")
+            el().key("material-backdrop")
                 .absolute(center[0] - backdrop_r, center[1] - backdrop_r)
                 .size(d, d)
                 .radius(backdrop_r)
@@ -1297,7 +1377,11 @@ pub fn build_radial_wheel_el<S: 'static>(
                 LABEL_SECONDARY.alpha(0.72 * content_alpha)
             };
             let label_size = if p.look.style == RingStyle::Solar {
-                if is_hovered { 9.5 } else { 8.8 }
+                if is_hovered {
+                    9.5
+                } else {
+                    8.8
+                }
             } else if is_hovered {
                 10.5
             } else {
@@ -1329,7 +1413,9 @@ pub fn build_radial_wheel_el<S: 'static>(
             format!("{n} actions")
         };
         let (hub_title, hub_sub) = match p.phase {
-            OverlayPhase::DropTargetActive => ("Drop Files".to_owned(), p.category.name().to_owned()),
+            OverlayPhase::DropTargetActive => {
+                ("Drop Files".to_owned(), p.category.name().to_owned())
+            }
             OverlayPhase::Executing(id) => (format!("Job #{id}"), "Running".to_owned()),
             OverlayPhase::ToastFeedback(_) => (
                 "Done".to_owned(),
@@ -1442,11 +1528,7 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .on_press(move |s: &mut S, tx: &mut Tx| {
                         on_toast(s, ToastAction::Reveal(undo_id), tx)
                     })
-                    .child(
-                        text("Reveal")
-                            .font(badge())
-                            .color(LABEL_PRIMARY),
-                    ),
+                    .child(text("Reveal").font(badge()).color(LABEL_PRIMARY)),
             );
         }
 
@@ -1464,11 +1546,7 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .on_press(move |s: &mut S, tx: &mut Tx| {
                         on_toast(s, ToastAction::Undo(undo_id), tx)
                     })
-                    .child(
-                        text("Undo")
-                            .font(badge())
-                            .color(on_accent_label(accent)),
-                    ),
+                    .child(text("Undo").font(badge()).color(on_accent_label(accent))),
             );
         }
 
@@ -1488,14 +1566,29 @@ pub fn render_ring_style<S: 'static>(
 
 /// Trait implemented by app state so [`RadialCompositor`] can sample GPU FX parameters.
 pub trait RadialFxState {
-    fn radial_fx_snapshot(&self, now: f64) -> (RadialGeometry, [f32; 2], LookConfig, f32, f32, Option<f32>, bool);
+    fn radial_fx_snapshot(
+        &self,
+        now: f64,
+    ) -> (
+        RadialGeometry,
+        [f32; 2],
+        LookConfig,
+        f32,
+        f32,
+        Option<f32>,
+        bool,
+    );
 }
 
 /// GPU compositor wiring `rune-fx` glow/aura layers into `El::effect` slots
 /// while preserving transparent canvas output for both live overlays and headless `--snap`/`--strip`.
 #[derive(Default)]
 pub struct RadialCompositor {
-    fx: Option<(rune::compose::DeviceKey, rune::wgpu::TextureFormat, FxRenderer)>,
+    fx: Option<(
+        rune::compose::DeviceKey,
+        rune::wgpu::TextureFormat,
+        FxRenderer,
+    )>,
     animating: bool,
 }
 

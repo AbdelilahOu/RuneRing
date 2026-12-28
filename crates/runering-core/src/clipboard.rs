@@ -289,10 +289,7 @@ impl<'a> JsonParser<'a> {
                 "expected '{}' at byte {}, found '{}'",
                 expected as char, self.pos, b as char
             )),
-            None => Err(format!(
-                "unexpected EOF waiting for '{}'",
-                expected as char
-            )),
+            None => Err(format!("unexpected EOF waiting for '{}'", expected as char)),
         }
     }
 
@@ -374,8 +371,7 @@ impl<'a> JsonParser<'a> {
                                 return Err("invalid low surrogate".to_owned());
                             }
                             let combined = 0x10000
-                                + (((u32::from(code) - 0xD800) << 10)
-                                    | (u32::from(low) - 0xDC00));
+                                + (((u32::from(code) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
                             let ch = char::from_u32(combined)
                                 .ok_or_else(|| "invalid unicode scalar".to_owned())?;
                             out.push(ch);
