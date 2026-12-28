@@ -9,9 +9,10 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use dispatch::ToolParams;
 use panels::{
-    ActivePanel, ClipboardPanelAction, SettingsPanelAction, render_clipboard_panel,
-    render_settings_panel,
+    ActivePanel, ClipboardPanelAction, SettingsPanelAction, ToolParamsAction, ToolParamsState,
+    render_clipboard_panel, render_settings_panel, render_tool_params_panel,
 };
 use shelf::{FileShelfState, ShelfPanelAction, render_file_shelf_panel};
 use radial::look_renderer::RadialFxState;
@@ -21,20 +22,20 @@ use radial::{
 };
 use rune::machine::{Attempt, Effects, Seq};
 use rune::{
-    App, AppSpec, Color, Cx, DisplayTarget, DoublePress, El, Key, KeyEvent, KeyPolicy,
-    OverlayHandle, OverlayInput, OverlayLevel, OverlayOptions, OverlaySpec, ShortcutModifier,
-    Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, el,
+    App, AppSpec, ClipboardContent, Color, Cx, DisplayTarget, DoublePress, El, FileDialogOptions,
+    Key, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput, OverlayLevel, OverlayOptions,
+    OverlaySpec, ShortcutModifier, TextEdit, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, el,
 };
 use rune_motion::{Animated, Spring};
 use runering_bridge::{
-    CursorPos, HyprlandCursorProvider, ShellBridge, SummonIpc, SummonRequest, WaylandBridge,
+    CursorPos, HyprlandCursorProvider, SummonIpc, SummonRequest, default_bridge,
 };
 use runering_core::{
     AccentColor, ClipboardHistory, ClipboardKind, LookConfig, OverlayEvent, OverlayPhase,
     RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction, SliceKind,
-    ToolId, load_rings_config, route_files, step_overlay_phase,
+    ToolId, load_rings_config, route_files, save_rings_config, step_overlay_phase,
 };
-use runering_workers::{JobId, JobStatus, UndoStore, WorkerPool};
+use runering_workers::{JobId, JobOutcome, JobStatus, UndoStore, WorkerPool};
 
 #[derive(Default)]
 struct OverlayHandles {
@@ -60,6 +61,7 @@ struct AppState {
     look: LookConfig,
     category: RingCategory,
     active_panel: ActivePanel,
+    tool_params: Option<ToolParamsState>,
     clipboard: ClipboardHistory,
     shelf: FileShelfState,
     files: Vec<PathBuf>,
@@ -75,28 +77,108 @@ struct AppState {
     workers: Arc<WorkerPool>,
     undo_store: Arc<UndoStore>,
     job_inbox: Arc<Mutex<Vec<(JobId, JobStatus)>>>,
+    clipboard_copy_inbox: Arc<Mutex<Vec<String>>>,
+    estimate_inbox: Arc<Mutex<Vec<(u64, Result<u64, String>)>>>,
+    cursor_ipc_enabled: bool,
+    persist_enabled: bool,
+}
+
+fn default_config_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.is_empty() {
+                return PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("RuneRing");
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.is_empty() {
+                return PathBuf::from(appdata).join("RuneRing");
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg).join("runering");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.is_empty() {
+                return PathBuf::from(home).join(".config").join("runering");
+            }
+        }
+    }
+    std::env::temp_dir().join("runering-config")
+}
+
+fn default_data_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.is_empty() {
+                return PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("RuneRing");
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.is_empty() {
+                return PathBuf::from(appdata).join("RuneRing");
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            if !xdg.is_empty() {
+                return PathBuf::from(xdg).join("runering");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.is_empty() {
+                return PathBuf::from(home)
+                    .join(".local")
+                    .join("share")
+                    .join("runering");
+            }
+        }
+    }
+    std::env::temp_dir().join("runering-data")
 }
 
 fn default_undo_db_path() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("runering").join("undo.sqlite");
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.is_empty() {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("runering")
-                .join("undo.sqlite");
-        }
-    }
-    std::env::temp_dir().join("runering-undo.sqlite")
+    default_data_dir().join("undo.sqlite")
+}
+
+fn default_clipboard_path() -> PathBuf {
+    default_data_dir().join("clipboard.json")
+}
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn is_persistence_allowed() -> bool {
+    !cfg!(test) && !is_headless_invocation(&std::env::args().collect::<Vec<_>>())
 }
 
 fn open_default_undo_store() -> Arc<UndoStore> {
-    if is_headless_invocation(&std::env::args().collect::<Vec<_>>()) {
+    if !is_persistence_allowed() {
         return Arc::new(UndoStore::open_in_memory().expect("in-memory undo store"));
     }
     let path = default_undo_db_path();
@@ -105,14 +187,29 @@ fn open_default_undo_store() -> Arc<UndoStore> {
     Arc::new(store)
 }
 
+fn load_initial_clipboard_history(persist_enabled: bool) -> ClipboardHistory {
+    if !persist_enabled {
+        return sample_clipboard_history();
+    }
+    let path = default_clipboard_path();
+    if path.exists() {
+        let (history, _warn) = ClipboardHistory::load_json(&path, 50);
+        history
+    } else {
+        ClipboardHistory::new(50)
+    }
+}
+
 impl Default for AppState {
     fn default() -> Self {
+        let persist_enabled = is_persistence_allowed();
         let (config, config_warning) = load_default_rings_config();
         let look = LookConfig {
             accent: AccentColor::Amber,
             ..config.look
         };
         let slices_len = config.slices_for(RingCategory::Images).len();
+        let cursor_ipc_enabled = default_bridge().capabilities().cursor_ipc;
         Self {
             phase: OverlayPhase::HoveringSlice(1),
             seq: Seq::new(),
@@ -122,7 +219,8 @@ impl Default for AppState {
             look,
             category: RingCategory::Images,
             active_panel: ActivePanel::None,
-            clipboard: sample_clipboard_history(),
+            tool_params: None,
+            clipboard: load_initial_clipboard_history(persist_enabled),
             shelf: FileShelfState::default(),
             files: Vec::new(),
             last_cursor: None,
@@ -137,25 +235,16 @@ impl Default for AppState {
             workers: Arc::new(WorkerPool::default_pool()),
             undo_store: open_default_undo_store(),
             job_inbox: Arc::default(),
+            clipboard_copy_inbox: Arc::default(),
+            estimate_inbox: Arc::default(),
+            cursor_ipc_enabled,
+            persist_enabled,
         }
     }
 }
 
 fn default_rings_config_path() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("runering").join("rings.toml");
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.is_empty() {
-            return PathBuf::from(home)
-                .join(".config")
-                .join("runering")
-                .join("rings.toml");
-        }
-    }
-    PathBuf::from("rings.toml")
+    default_config_dir().join("rings.toml")
 }
 
 fn load_default_rings_config() -> (RingsConfig, Option<String>) {
@@ -299,6 +388,7 @@ impl AppState {
         self.files = req.paths;
         self.last_cursor = req.cursor;
         self.active_panel = ActivePanel::None;
+        self.tool_params = None;
         self.category = route_files(&self.files);
         self.transition(OverlayEvent::Summon, tx);
     }
@@ -306,44 +396,165 @@ impl AppState {
     fn handle_dropped_files(&mut self, files: &[PathBuf], tx: Option<&mut Tx>) {
         self.files = files.to_vec();
         self.active_panel = ActivePanel::None;
+        self.tool_params = None;
         self.category = route_files(&self.files);
         self.transition(OverlayEvent::DropCommitted, tx);
     }
 
     fn dismiss(&mut self, tx: Option<&mut Tx>) {
         self.active_panel = ActivePanel::None;
+        self.tool_params = None;
         self.transition(OverlayEvent::Dismiss, tx);
     }
 
-    fn trigger_slice(&mut self, idx: usize, tx: Option<&mut Tx>) {
-        let Some(slice) = self.active_slices().get(idx).cloned() else {
+    fn persist_rings_config_async(&mut self) {
+        self.config.look = self.look;
+        if !self.persist_enabled {
+            return;
+        }
+        let cfg = self.config.clone();
+        let path = default_rings_config_path();
+        self.workers.submit(
+            move || {
+                let _ = save_rings_config(&path, &cfg);
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn persist_clipboard_async(&self) {
+        if !self.persist_enabled {
+            return;
+        }
+        let history = self.clipboard.clone();
+        let path = default_clipboard_path();
+        self.workers.submit(
+            move || {
+                let _ = history.save_json(&path);
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn request_os_clipboard_capture(tx: Option<&mut Tx>) {
+        if let Some(tx_ref) = tx {
+            tx_ref.read_clipboard(|state: &mut AppState, content: &ClipboardContent, _tx| {
+                state.ingest_os_clipboard(content);
+            });
+        }
+    }
+
+    fn ingest_os_clipboard(&mut self, content: &ClipboardContent) {
+        let entry = if let Some(first_file) = content.files().first() {
+            let kind = if route_files(&[first_file.clone()]) == RingCategory::Images {
+                ClipboardKind::ImagePath
+            } else {
+                ClipboardKind::FilePath
+            };
+            Some((kind, first_file.display().to_string()))
+        } else if let Some(url) = content.url().filter(|u| !u.trim().is_empty()) {
+            Some((ClipboardKind::Link, url.to_owned()))
+        } else {
+            let raw = content.text();
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let kind = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                    ClipboardKind::Link
+                } else {
+                    ClipboardKind::Text
+                };
+                Some((kind, raw.to_owned()))
+            }
+        };
+
+        if let Some((kind, text)) = entry {
+            self.clipboard.push(kind, text.clone(), unix_now_secs());
+            self.persist_clipboard_async();
+            self.toast_message = format!("Captured: {text}");
+        }
+    }
+
+    fn request_compress_estimate(&mut self, quality: u8) {
+        let Some(input) = self.files.first().cloned() else {
+            if let Some(tp) = &mut self.tool_params {
+                tp.estimating = false;
+                tp.estimated_bytes = None;
+            }
             return;
         };
-        match slice.kind {
-            SliceKind::BuiltIn(ToolId::StarterClipboard) => {
-                self.active_panel = if self.active_panel == ActivePanel::Clipboard {
-                    ActivePanel::None
-                } else {
-                    ActivePanel::Clipboard
-                };
-                return;
-            }
-            SliceKind::BuiltIn(ToolId::StarterSettings) => {
-                self.active_panel = if self.active_panel == ActivePanel::Settings {
-                    ActivePanel::None
-                } else {
-                    ActivePanel::Settings
-                };
-                return;
-            }
-            SliceKind::BuiltIn(ToolId::FilePinToShelf) => {
-                self.shelf.pin_files(&self.files);
-                self.active_panel = ActivePanel::Shelf;
-                return;
-            }
-            _ => {}
-        }
+        let Some(tp) = &mut self.tool_params else {
+            return;
+        };
+        tp.estimate_seq = tp.estimate_seq.saturating_add(1);
+        let seq = tp.estimate_seq;
+        tp.estimating = true;
 
+        let inbox = self.estimate_inbox.clone();
+        let handles = self.handles.clone();
+        self.workers.submit(
+            move || {
+                let res = runering_workers::tools::images::estimate_compressed_size(&input, quality)
+                    .map_err(|e| e.to_string());
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push((seq, res));
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_estimate_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn drain_estimate_results(&mut self) -> bool {
+        let results: Vec<(u64, Result<u64, String>)> = match self.estimate_inbox.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return false,
+        };
+        if results.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(tp) = &mut self.tool_params {
+            for (seq, res) in results {
+                if seq == tp.estimate_seq {
+                    tp.estimating = false;
+                    tp.estimated_bytes = res.ok();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn submit_slice_job(
+        &mut self,
+        idx: usize,
+        slice: SliceAction,
+        params: ToolParams,
+        tx: Option<&mut Tx>,
+    ) {
         self.hovered_slice = Some(idx);
         self.bulge_angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
         self.toast_message = format!("Running {}…", slice.label);
@@ -352,10 +563,19 @@ impl AppState {
         let kind = slice.kind.clone();
         let undo = self.undo_store.clone();
         let inbox = self.job_inbox.clone();
+        let copy_inbox = self.clipboard_copy_inbox.clone();
         let handles = self.handles.clone();
 
         let job_id = self.workers.submit(
-            move || dispatch::execute_slice(&kind, &inputs, &undo),
+            move || {
+                let outcome = dispatch::execute_slice_with_params(&kind, &inputs, &params, &undo)?;
+                if let Some(copy_text) = dispatch::clipboard_text_for_outcome(&kind, &inputs, &outcome) {
+                    if let Ok(mut guard) = copy_inbox.lock() {
+                        guard.push(copy_text);
+                    }
+                }
+                Ok(outcome)
+            },
             move |id, status| {
                 if let Ok(mut guard) = inbox.lock() {
                     guard.push((id, status));
@@ -372,13 +592,116 @@ impl AppState {
         self.transition(OverlayEvent::StartExecution(job_id), tx);
     }
 
+    fn trigger_slice(&mut self, idx: usize, tx: Option<&mut Tx>) {
+        let Some(slice) = self.active_slices().get(idx).cloned() else {
+            return;
+        };
+        match slice.kind {
+            SliceKind::BuiltIn(ToolId::StarterClipboard) => {
+                let opening = self.active_panel != ActivePanel::Clipboard;
+                self.active_panel = if opening {
+                    ActivePanel::Clipboard
+                } else {
+                    ActivePanel::None
+                };
+                if opening {
+                    Self::request_os_clipboard_capture(tx);
+                }
+                return;
+            }
+            SliceKind::BuiltIn(ToolId::StarterSettings) => {
+                self.active_panel = if self.active_panel == ActivePanel::Settings {
+                    ActivePanel::None
+                } else {
+                    ActivePanel::Settings
+                };
+                return;
+            }
+            SliceKind::BuiltIn(ToolId::FilePinToShelf) => {
+                self.shelf.pin_files(&self.files);
+                self.active_panel = ActivePanel::Shelf;
+                return;
+            }
+            SliceKind::BuiltIn(tool @ (ToolId::FileMove | ToolId::FileCopy)) => {
+                if let Some(tx_ref) = tx {
+                    let title = if tool == ToolId::FileMove {
+                        "Move files to folder"
+                    } else {
+                        "Copy files to folder"
+                    };
+                    let mut opts = FileDialogOptions::new();
+                    opts.title = title.to_owned();
+                    opts.directory = self
+                        .files
+                        .first()
+                        .and_then(|p| p.parent())
+                        .map(PathBuf::from);
+                    let slice_clone = slice.clone();
+                    tx_ref.open_folder(opts, move |state: &mut AppState, result, tx| {
+                        match result {
+                            Ok(Some(folder)) => {
+                                state.submit_slice_job(
+                                    idx,
+                                    slice_clone,
+                                    ToolParams::FileDest { dest_dir: folder },
+                                    Some(tx),
+                                );
+                            }
+                            Ok(None) => {
+                                state.toast_message = "Folder selection cancelled".to_owned();
+                            }
+                            Err(err) => {
+                                state.toast_message = format!("Folder dialog failed: {err}");
+                            }
+                        }
+                    });
+                    return;
+                }
+            }
+            SliceKind::BuiltIn(tool) => {
+                if let Some(default_params) = dispatch::default_params_for_tool(tool, &self.files) {
+                    let mut tp = ToolParamsState::new(idx, tool, slice.label.clone(), default_params);
+                    if let ToolParams::ImageCompress { quality } = tp.params {
+                        tp.original_bytes = self
+                            .files
+                            .first()
+                            .and_then(|p| std::fs::metadata(p).ok())
+                            .map(|m| m.len());
+                        self.tool_params = Some(tp);
+                        self.active_panel = ActivePanel::ToolParams;
+                        self.request_compress_estimate(quality);
+                    } else {
+                        self.tool_params = Some(tp);
+                        self.active_panel = ActivePanel::ToolParams;
+                    }
+                    return;
+                }
+            }
+            _ => {}
+        }
+
+        self.submit_slice_job(idx, slice, ToolParams::Default, tx);
+    }
+
     fn drain_job_completions(&mut self, mut tx: Option<&mut Tx>) -> bool {
+        let mut changed = false;
+        let pending_copies: Vec<String> = match self.clipboard_copy_inbox.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => Vec::new(),
+        };
+        for text in pending_copies {
+            if let Some(tx_ref) = tx.as_deref_mut() {
+                tx_ref.copy(text);
+            }
+            changed = true;
+        }
+
         let completed: Vec<(JobId, JobStatus)> = match self.job_inbox.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
-            Err(_) => return false,
+            Err(_) => return changed,
         };
         if completed.is_empty() {
-            return false;
+            return changed;
         }
         for (_job_id, status) in completed {
             match status {
@@ -484,16 +807,25 @@ impl AppState {
         }
     }
 
-    fn handle_clipboard_action(&mut self, action: ClipboardPanelAction) {
+    fn handle_clipboard_action(&mut self, action: ClipboardPanelAction, tx: Option<&mut Tx>) {
         match action {
             ClipboardPanelAction::TogglePin(id) => {
                 self.clipboard.toggle_pin(id);
+                self.persist_clipboard_async();
             }
             ClipboardPanelAction::Copy(id) => {
                 if let Some(entry) = self.clipboard.entries().iter().find(|e| e.id == id).cloned() {
-                    self.clipboard.push(entry.kind, entry.content.clone(), self.now as u64);
+                    if let Some(tx_ref) = tx {
+                        tx_ref.copy(entry.content.clone());
+                    }
+                    self.clipboard
+                        .push(entry.kind, entry.content.clone(), unix_now_secs());
+                    self.persist_clipboard_async();
                     self.toast_message = format!("Copied: {}", entry.content);
                 }
+            }
+            ClipboardPanelAction::Capture => {
+                Self::request_os_clipboard_capture(tx);
             }
             ClipboardPanelAction::Close => {
                 self.active_panel = ActivePanel::None;
@@ -505,15 +837,92 @@ impl AppState {
         match action {
             SettingsPanelAction::SetStyle(style) => {
                 self.look.style = style;
+                self.persist_rings_config_async();
             }
             SettingsPanelAction::SetMaterial(material) => {
                 self.look.material = material;
+                self.persist_rings_config_async();
             }
             SettingsPanelAction::SetAccent(accent) => {
                 self.look.accent = accent;
+                self.persist_rings_config_async();
             }
             SettingsPanelAction::Close => {
                 self.active_panel = ActivePanel::None;
+            }
+        }
+    }
+
+    fn handle_tool_params_action(&mut self, action: ToolParamsAction, tx: Option<&mut Tx>) {
+        match action {
+            ToolParamsAction::SetQuality(quality) => {
+                if let Some(tp) = &mut self.tool_params {
+                    tp.params = ToolParams::ImageCompress { quality };
+                }
+                self.request_compress_estimate(quality);
+            }
+            ToolParamsAction::SetResize(width, height) => {
+                if let Some(tp) = &mut self.tool_params {
+                    tp.params = ToolParams::ImageResize { width, height };
+                }
+            }
+            ToolParamsAction::SetImageFormat(target) => {
+                if let Some(tp) = &mut self.tool_params {
+                    tp.params = ToolParams::ImageConvert { target };
+                }
+            }
+            ToolParamsAction::SetVideoCrf(crf) => {
+                if let Some(tp) = &mut self.tool_params {
+                    tp.params = ToolParams::VideoCompress { crf };
+                }
+            }
+            ToolParamsAction::SetTrimDuration(duration_secs) => {
+                if let Some(tp) = &mut self.tool_params {
+                    tp.params = ToolParams::MediaTrim {
+                        start_secs: 0.0,
+                        duration_secs,
+                    };
+                }
+            }
+            ToolParamsAction::SetSpeed(factor) => {
+                if let Some(tp) = &mut self.tool_params {
+                    tp.params = ToolParams::MediaSpeed { factor };
+                }
+            }
+            ToolParamsAction::SetAudioFormat(format) => {
+                if let Some(tp) = &mut self.tool_params {
+                    tp.params = ToolParams::AudioFormat { format };
+                }
+            }
+            ToolParamsAction::Cancel => {
+                self.active_panel = ActivePanel::None;
+                self.tool_params = None;
+            }
+            ToolParamsAction::Run => {
+                let Some(tp) = self.tool_params.take() else {
+                    self.active_panel = ActivePanel::None;
+                    return;
+                };
+                self.active_panel = ActivePanel::None;
+                let params = if tp.tool == ToolId::FileRename {
+                    ToolParams::FileRename {
+                        new_name: tp.rename_edit.text.clone(),
+                    }
+                } else {
+                    tp.params
+                };
+                let slice = self
+                    .active_slices()
+                    .get(tp.slice_idx)
+                    .cloned()
+                    .unwrap_or_else(|| SliceAction {
+                        id: "tool-params-exec".to_owned(),
+                        label: tp.label,
+                        icon: String::new(),
+                        kind: SliceKind::BuiltIn(tp.tool),
+                        hotkey_digit: None,
+                    });
+                self.submit_slice_job(tp.slice_idx, slice, params, tx);
             }
         }
     }
@@ -534,14 +943,17 @@ impl AppState {
 
     fn cycle_style(&mut self) {
         self.look.style = self.look.style.next();
+        self.persist_rings_config_async();
     }
 
     fn cycle_material(&mut self) {
         self.look.material = self.look.material.next();
+        self.persist_rings_config_async();
     }
 
     fn cycle_accent(&mut self) {
         self.look.accent = self.look.accent.next();
+        self.persist_rings_config_async();
     }
 
     fn current_bloom(&self) -> f32 {
@@ -578,40 +990,61 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape => {
             if s.active_panel != ActivePanel::None {
                 s.active_panel = ActivePanel::None;
+                s.tool_params = None;
             } else {
                 s.dismiss(Some(tx));
             }
             true
         }
-        Key::Text(ch) => match ch.as_str() {
-            "s" | "S" => {
-                s.cycle_style();
-                true
+        Key::Enter if s.active_panel == ActivePanel::ToolParams => {
+            let is_rename = s
+                .tool_params
+                .as_ref()
+                .is_some_and(|tp| tp.tool == ToolId::FileRename);
+            if !is_rename {
+                s.handle_tool_params_action(ToolParamsAction::Run, Some(tx));
+                return true;
             }
-            "m" | "M" => {
-                s.cycle_material();
-                true
+            false
+        }
+        Key::Text(ch) => {
+            let typing_rename = s.active_panel == ActivePanel::ToolParams
+                && s.tool_params
+                    .as_ref()
+                    .is_some_and(|tp| tp.tool == ToolId::FileRename);
+            if typing_rename {
+                return false;
             }
-            "a" | "A" => {
-                s.cycle_accent();
-                true
-            }
-            " " => {
-                s.transition(OverlayEvent::Summon, Some(tx));
-                true
-            }
-            d if d.len() == 1 => {
-                if let Some(digit) = d.chars().next().and_then(|c| c.to_digit(10)) {
-                    let idx = digit.saturating_sub(1) as usize;
-                    if digit >= 1 && idx < s.active_slices().len() {
-                        s.trigger_slice(idx, Some(tx));
-                        return true;
-                    }
+            match ch.as_str() {
+                "s" | "S" => {
+                    s.cycle_style();
+                    true
                 }
-                false
+                "m" | "M" => {
+                    s.cycle_material();
+                    true
+                }
+                "a" | "A" => {
+                    s.cycle_accent();
+                    true
+                }
+                " " => {
+                    s.transition(OverlayEvent::Summon, Some(tx));
+                    true
+                }
+                d if d.len() == 1 => {
+                    if let Some(digit) = d.chars().next().and_then(|c| c.to_digit(10)) {
+                        let idx = digit.saturating_sub(1) as usize;
+                        if digit >= 1 && idx < s.active_slices().len() {
+                            s.trigger_slice(idx, Some(tx));
+                            return true;
+                        }
+                    }
+                    false
+                }
+                _ => false,
             }
-            _ => false,
-        },
+        }
         _ => false,
     }
 }
@@ -620,6 +1053,9 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     s.now = now;
     let mut changed = !s.bloom.is_settled(now) || !s.bulge.is_settled(now);
     if s.drain_job_completions(Some(tx)) {
+        changed = true;
+    }
+    if s.drain_estimate_results() {
         changed = true;
     }
     if matches!(s.phase, OverlayPhase::Executing(_)) {
@@ -636,23 +1072,25 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn on_global_summon(s: &mut AppState, tx: &mut Tx) {
-    let handles = s.handles.clone();
-    let files = s.files.clone();
-    HyprlandCursorProvider::new().query_cursor_async(move |cursor| {
-        if let Ok(guard) = handles.lock() {
-            if let Some(ring) = &guard.ring {
-                ring.update(move |state, tx| {
-                    state.summon_with(
-                        SummonRequest {
-                            paths: files,
-                            cursor,
-                        },
-                        Some(tx),
-                    );
-                });
+    if s.cursor_ipc_enabled {
+        let handles = s.handles.clone();
+        let files = s.files.clone();
+        HyprlandCursorProvider::new().query_cursor_async(move |cursor| {
+            if let Ok(guard) = handles.lock() {
+                if let Some(ring) = &guard.ring {
+                    ring.update(move |state, tx| {
+                        state.summon_with(
+                            SummonRequest {
+                                paths: files,
+                                cursor,
+                            },
+                            Some(tx),
+                        );
+                    });
+                }
             }
-        }
-    });
+        });
+    }
     s.summon_with(
         SummonRequest {
             paths: s.files.clone(),
@@ -662,12 +1100,35 @@ fn on_global_summon(s: &mut AppState, tx: &mut Tx) {
     );
 }
 
+fn tool_params_input_hint(files: &[PathBuf]) -> String {
+    match files.len() {
+        0 => "No file selected".to_owned(),
+        1 => files[0]
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| files[0].display().to_string()),
+        n => format!("{n} files selected"),
+    }
+}
+
+fn get_rename_edit_mut(state: &mut AppState) -> &mut TextEdit {
+    state
+        .tool_params
+        .as_mut()
+        .map(|tp| &mut tp.rename_edit)
+        .expect("rename_edit requested while ToolParams inactive")
+}
+
 fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
     match s.active_panel {
         ActivePanel::Clipboard => {
-            let panel = render_clipboard_panel(&s.clipboard, s.look, |state: &mut AppState, act| {
-                state.handle_clipboard_action(act);
-            });
+            let panel = render_clipboard_panel(
+                &s.clipboard,
+                s.look,
+                |state: &mut AppState, act, tx| {
+                    state.handle_clipboard_action(act, Some(tx));
+                },
+            );
             return el()
                 .key("runering-root")
                 .w_full()
@@ -706,6 +1167,27 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                 .fill(Color::TRANSPARENT)
                 .child(panel);
         }
+        ActivePanel::ToolParams => {
+            if let Some(tp) = &s.tool_params {
+                let hint = tool_params_input_hint(&s.files);
+                let panel = render_tool_params_panel(
+                    tp,
+                    &hint,
+                    s.look,
+                    get_rename_edit_mut,
+                    |state: &mut AppState, act, tx| {
+                        state.handle_tool_params_action(act, Some(tx));
+                    },
+                );
+                return el()
+                    .key("runering-root")
+                    .w_full()
+                    .h_full()
+                    .center()
+                    .fill(Color::TRANSPARENT)
+                    .child(panel);
+            }
+        }
         ActivePanel::None => {}
     }
 
@@ -733,7 +1215,7 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             bulge_angle: s.bulge_angle,
             toast,
         },
-        |state: &mut AppState, action| state.handle_toast_action(action, None),
+        |state: &mut AppState, action, tx| state.handle_toast_action(action, Some(tx)),
     );
 
     el().key("runering-root")
@@ -989,6 +1471,28 @@ fn app_spec() -> AppSpec<AppState> {
                 ]);
                 s.active_panel = ActivePanel::Shelf;
             }),
+            ("tool-params", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Images,
+                    None,
+                );
+                s.files = vec![PathBuf::from("/home/abdelilah/Pictures/vacation_sunset.png")];
+                let mut tp = ToolParamsState::new(
+                    1,
+                    ToolId::ImageCompress,
+                    "Compress".to_owned(),
+                    ToolParams::ImageCompress { quality: 85 },
+                );
+                tp.original_bytes = Some(346_112);
+                tp.estimated_bytes = Some(145_408);
+                tp.estimating = false;
+                s.tool_params = Some(tp);
+                s.active_panel = ActivePanel::ToolParams;
+            }),
         ],
         on_key: Some(on_key),
         poll: Some(poll),
@@ -1057,7 +1561,7 @@ fn parse_summon_args(args: &[String]) -> Option<Vec<PathBuf>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let bridge = WaylandBridge::new();
+    let bridge = default_bridge();
 
     // Single-instance CLI summon client mode: `runering-app --summon <paths...>`
     if let Some(paths) = parse_summon_args(&args) {
@@ -1451,6 +1955,180 @@ mod tests {
         assert_eq!(
             rt.state.shelf.last_drag_outcome,
             Some(rune::DragOutcome::Cancelled)
+        );
+    }
+
+    #[test]
+    fn tool_params_panel_opens_estimates_and_executes_rename() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("draft.txt");
+        std::fs::write(&file, b"runering ux polish").expect("write draft.txt");
+
+        let mut state = AppState {
+            undo_store: Arc::new(UndoStore::open_in_memory().expect("in-memory undo")),
+            ..AppState::default()
+        };
+        state.summon_with(
+            SummonRequest {
+                paths: vec![file.clone()],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Files);
+
+        // Trigger FileRename slice -> opens ToolParams panel pre-filled with "draft.txt".
+        let rename_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| matches!(s.kind, SliceKind::BuiltIn(ToolId::FileRename)))
+            .expect("FileRename slice in Files ring");
+        state.trigger_slice(rename_idx, None);
+        assert_eq!(state.active_panel, ActivePanel::ToolParams);
+        let tp = state.tool_params.as_mut().expect("tool_params active");
+        assert_eq!(tp.tool, ToolId::FileRename);
+        assert_eq!(tp.rename_edit.text, "draft.txt");
+
+        // Update rename target and run via ToolParamsAction::Run.
+        tp.rename_edit.text = "final.txt".to_owned();
+        state.handle_tool_params_action(ToolParamsAction::Run, None);
+        assert_eq!(state.active_panel, ActivePanel::None);
+        assert!(matches!(state.phase, OverlayPhase::Executing(_)));
+
+        for _ in 0..100 {
+            if state.drain_job_completions(None) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let renamed = dir.path().join("final.txt");
+        assert!(renamed.exists(), "renamed file should exist");
+        assert!(!file.exists(), "original filename should be moved");
+    }
+
+    #[test]
+    fn tool_params_image_compress_quality_change_updates_estimate_and_runs() {
+        // Minimal valid 1x1 RGBA PNG.
+        const ONE_BY_ONE_PNG: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99,
+            0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let dir = tempfile::tempdir().expect("tempdir");
+        let img_path = dir.path().join("pixel.png");
+        std::fs::write(&img_path, ONE_BY_ONE_PNG).expect("write pixel.png");
+
+        let mut state = AppState {
+            undo_store: Arc::new(UndoStore::open_in_memory().expect("in-memory undo")),
+            ..AppState::default()
+        };
+        state.summon_with(
+            SummonRequest {
+                paths: vec![img_path.clone()],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Images);
+
+        let compress_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| matches!(s.kind, SliceKind::BuiltIn(ToolId::ImageCompress)))
+            .expect("ImageCompress slice");
+        state.trigger_slice(compress_idx, None);
+        assert_eq!(state.active_panel, ActivePanel::ToolParams);
+
+        // Change quality preset to 60 and wait for background estimate.
+        state.handle_tool_params_action(ToolParamsAction::SetQuality(60), None);
+        for _ in 0..100 {
+            if state.drain_estimate_results() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let tp = state.tool_params.as_ref().expect("tool_params active");
+        assert_eq!(tp.params, ToolParams::ImageCompress { quality: 60 });
+        assert!(
+            tp.estimated_bytes.is_some_and(|b| b > 0),
+            "expected positive estimated compressed size"
+        );
+
+        // Execute compression and verify output is created.
+        state.handle_tool_params_action(ToolParamsAction::Run, None);
+        for _ in 0..100 {
+            if state.drain_job_completions(None) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let out = state.last_output.clone().expect("compressed output path");
+        assert!(out.exists(), "compressed sibling image should exist");
+    }
+
+    #[test]
+    fn clipboard_copy_and_toast_reveal_use_rune_tx_cross_platform() {
+        let mut state = AppState::default();
+        state.active_panel = ActivePanel::Clipboard;
+        state.clipboard = sample_clipboard_history();
+        let target_entry = state.clipboard.entries()[0].clone();
+
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (420.0, 420.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
+        rt.frame(0.0);
+
+        let copy_key = format!("clip-copy-{}", target_entry.id);
+        let (x, y) = rt.find(&copy_key).expect("clip-copy button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        assert!(
+            rt.state.toast_message.contains(&target_entry.content),
+            "expected toast_message to mention copied content, got {}",
+            rt.state.toast_message
+        );
+
+        // Verify ingest_os_clipboard classifies links and inserts at front.
+        let clip_content = ClipboardContent::new("https://runering.dev/ux-polish");
+        rt.state.ingest_os_clipboard(&clip_content);
+        assert_eq!(
+            rt.state.clipboard.entries()[0].content,
+            "https://runering.dev/ux-polish"
+        );
+        assert_eq!(rt.state.clipboard.entries()[0].kind, ClipboardKind::Link);
+
+        // Verify Toast Reveal button invokes Tx::reveal_path cleanly.
+        rt.update(|s, _| {
+            s.active_panel = ActivePanel::None;
+            s.phase = OverlayPhase::ToastFeedback(7);
+            s.last_output = Some(PathBuf::from("/tmp/runering-output.png"));
+            s.toast_message = "Compressed · -58%".to_owned();
+        });
+        rt.frame(2.0 / 60.0);
+
+        let (rx, ry) = rt.find("toast-reveal-btn").expect("toast-reveal-btn");
+        rt.pointer_down(rx, ry);
+        rt.pointer_up(rx, ry);
+        rt.frame(3.0 / 60.0);
+
+        let reqs = rt.take_path_requests();
+        assert_eq!(
+            reqs,
+            vec![rune::PathRequest {
+                path: PathBuf::from("/tmp/runering-output.png"),
+                action: rune::PathAction::Reveal,
+            }]
         );
     }
 }

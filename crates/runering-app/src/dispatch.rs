@@ -5,14 +5,128 @@ use runering_core::{FolderMode, SliceKind, ToolId};
 use runering_workers::tools::{files, images, media, pdf};
 use runering_workers::{JobOutcome, UndoStore, WorkerError};
 
-/// Executes a triggered radial slice off the UI thread.
+/// User-selected parameters for inline-configurable built-in tools.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ToolParams {
+    #[default]
+    Default,
+    ImageCompress {
+        quality: u8,
+    },
+    ImageResize {
+        width: u32,
+        height: u32,
+    },
+    ImageConvert {
+        target: images::ImageFormatTarget,
+    },
+    VideoCompress {
+        crf: u8,
+    },
+    MediaTrim {
+        start_secs: f32,
+        duration_secs: f32,
+    },
+    MediaSpeed {
+        factor: f32,
+    },
+    AudioFormat {
+        format: media::AudioFormat,
+    },
+    FileDest {
+        dest_dir: PathBuf,
+    },
+    FileRename {
+        new_name: String,
+    },
+}
+
+fn default_convert_target(input: Option<&PathBuf>) -> images::ImageFormatTarget {
+    match input
+        .and_then(|p| p.extension())
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => images::ImageFormatTarget::Webp,
+        _ => images::ImageFormatTarget::Png,
+    }
+}
+
+/// Returns default inline parameters for tools that present the `ToolParams` panel.
+pub fn default_params_for_tool(tool: ToolId, inputs: &[PathBuf]) -> Option<ToolParams> {
+    match tool {
+        ToolId::ImageCompress => Some(ToolParams::ImageCompress { quality: 85 }),
+        ToolId::ImageResize => Some(ToolParams::ImageResize {
+            width: 1280,
+            height: 720,
+        }),
+        ToolId::ImageConvert => Some(ToolParams::ImageConvert {
+            target: default_convert_target(inputs.first()),
+        }),
+        ToolId::VideoCompress => Some(ToolParams::VideoCompress { crf: 28 }),
+        ToolId::VideoTrim | ToolId::AudioTrim => Some(ToolParams::MediaTrim {
+            start_secs: 0.0,
+            duration_secs: 10.0,
+        }),
+        ToolId::VideoChangeSpeed | ToolId::AudioChangeSpeed => {
+            Some(ToolParams::MediaSpeed { factor: 1.5 })
+        }
+        ToolId::VideoExtractAudio => Some(ToolParams::AudioFormat {
+            format: media::AudioFormat::M4a,
+        }),
+        ToolId::AudioConvert => Some(ToolParams::AudioFormat {
+            format: media::AudioFormat::Mp3,
+        }),
+        ToolId::FileRename => {
+            let current = inputs
+                .first()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("renamed.txt")
+                .to_owned();
+            Some(ToolParams::FileRename { new_name: current })
+        }
+        _ => None,
+    }
+}
+
+/// Returns the text that should be copied to the OS clipboard when `kind` completes, if any.
+pub fn clipboard_text_for_outcome(
+    kind: &SliceKind,
+    inputs: &[PathBuf],
+    outcome: &JobOutcome,
+) -> Option<String> {
+    match kind {
+        SliceKind::BuiltIn(ToolId::FileCopyPath) if !inputs.is_empty() => {
+            Some(files::format_copy_paths(inputs))
+        }
+        SliceKind::BuiltIn(ToolId::ImageQrDecode) => {
+            outcome.summary.strip_prefix("QR: ").map(str::to_owned)
+        }
+        _ => None,
+    }
+}
+
+/// Executes a triggered radial slice off the UI thread using default tool parameters.
+#[allow(dead_code)]
 pub fn execute_slice(
     kind: &SliceKind,
     inputs: &[PathBuf],
     undo: &UndoStore,
 ) -> Result<JobOutcome, WorkerError> {
+    execute_slice_with_params(kind, inputs, &ToolParams::Default, undo)
+}
+
+/// Executes a triggered radial slice off the UI thread with explicit [`ToolParams`].
+pub fn execute_slice_with_params(
+    kind: &SliceKind,
+    inputs: &[PathBuf],
+    params: &ToolParams,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
     match kind {
-        SliceKind::BuiltIn(tool) => execute_builtin(*tool, inputs, undo),
+        SliceKind::BuiltIn(tool) => execute_builtin(*tool, inputs, params, undo),
         SliceKind::ShellCommand { cmd, args } => {
             let first = require_first(inputs, "Shell command")?;
             files::run_shell_slice(cmd, args, first)
@@ -82,29 +196,33 @@ fn require_first<'a>(inputs: &'a [PathBuf], label: &str) -> Result<&'a PathBuf, 
 fn execute_builtin(
     tool: ToolId,
     inputs: &[PathBuf],
+    params: &ToolParams,
     undo: &UndoStore,
 ) -> Result<JobOutcome, WorkerError> {
     match tool {
         ToolId::ImageConvert => {
             let input = require_first(inputs, "Convert")?;
-            let target = match input
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase())
-                .as_deref()
-            {
-                Some("png") => images::ImageFormatTarget::Webp,
-                _ => images::ImageFormatTarget::Png,
+            let target = match params {
+                ToolParams::ImageConvert { target } => *target,
+                _ => default_convert_target(Some(input)),
             };
             images::convert_image(input, target, undo)
         }
         ToolId::ImageCompress => {
             let input = require_first(inputs, "Compress")?;
-            images::compress_image(input, 82, undo)
+            let quality = match params {
+                ToolParams::ImageCompress { quality } => *quality,
+                _ => 82,
+            };
+            images::compress_image(input, quality, undo)
         }
         ToolId::ImageResize => {
             let input = require_first(inputs, "Resize")?;
-            images::resize_image(input, 1280, 720, undo)
+            let (width, height) = match params {
+                ToolParams::ImageResize { width, height } => (*width, *height),
+                _ => (1280, 720),
+            };
+            images::resize_image(input, width, height, undo)
         }
         ToolId::ImageCrop => {
             let input = require_first(inputs, "Crop")?;
@@ -140,30 +258,43 @@ fn execute_builtin(
         }
         ToolId::FileCopy => {
             let input = require_first(inputs, "Copy")?;
-            let dest = input
-                .parent()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."));
+            let dest = match params {
+                ToolParams::FileDest { dest_dir } => dest_dir.clone(),
+                _ => input
+                    .parent()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(".")),
+            };
             files::copy_with_undo(inputs, &dest, undo)
         }
         ToolId::FileMove => {
             let input = require_first(inputs, "Move")?;
-            let dest = input
-                .parent()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."));
+            let dest = match params {
+                ToolParams::FileDest { dest_dir } => dest_dir.clone(),
+                _ => input
+                    .parent()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(".")),
+            };
             files::move_with_undo(inputs, &dest, undo)
         }
         ToolId::FileRename => {
             let input = require_first(inputs, "Rename")?;
-            let stem = input
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("file");
-            let ext = input.extension().and_then(|e| e.to_str());
-            let new_name = match ext {
-                Some(e) if !e.is_empty() => format!("{stem}_renamed.{e}"),
-                _ => format!("{stem}_renamed"),
+            let new_name = match params {
+                ToolParams::FileRename { new_name } if !new_name.trim().is_empty() => {
+                    new_name.trim().to_owned()
+                }
+                _ => {
+                    let stem = input
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("file");
+                    let ext = input.extension().and_then(|e| e.to_str());
+                    match ext {
+                        Some(e) if !e.is_empty() => format!("{stem}_renamed.{e}"),
+                        _ => format!("{stem}_renamed"),
+                    }
+                }
             };
             files::rename_file(input, &new_name, undo)
         }
@@ -197,11 +328,22 @@ fn execute_builtin(
         }
         ToolId::VideoCompress => {
             let input = require_first(inputs, "Video Compress")?;
-            media::compress_video(input, 28, undo)
+            let crf = match params {
+                ToolParams::VideoCompress { crf } => *crf,
+                _ => 28,
+            };
+            media::compress_video(input, crf, undo)
         }
         ToolId::VideoTrim => {
             let input = require_first(inputs, "Video Trim")?;
-            media::trim_media(input, 0.0, 10.0, undo)
+            let (start, dur) = match params {
+                ToolParams::MediaTrim {
+                    start_secs,
+                    duration_secs,
+                } => (*start_secs, *duration_secs),
+                _ => (0.0, 10.0),
+            };
+            media::trim_media(input, start, dur, undo)
         }
         ToolId::VideoToGif => {
             let input = require_first(inputs, "Video To GIF")?;
@@ -209,23 +351,46 @@ fn execute_builtin(
         }
         ToolId::VideoExtractAudio => {
             let input = require_first(inputs, "Extract Audio")?;
-            media::extract_audio(input, media::AudioFormat::M4a, undo)
+            let fmt = match params {
+                ToolParams::AudioFormat { format } => *format,
+                _ => media::AudioFormat::M4a,
+            };
+            media::extract_audio(input, fmt, undo)
         }
         ToolId::VideoChangeSpeed => {
             let input = require_first(inputs, "Video Speed")?;
-            media::change_media_speed(input, 1.5, undo)
+            let factor = match params {
+                ToolParams::MediaSpeed { factor } => *factor,
+                _ => 1.5,
+            };
+            media::change_media_speed(input, factor, undo)
         }
         ToolId::AudioConvert => {
             let input = require_first(inputs, "Audio Convert")?;
-            media::convert_audio(input, media::AudioFormat::Mp3, undo)
+            let fmt = match params {
+                ToolParams::AudioFormat { format } => *format,
+                _ => media::AudioFormat::Mp3,
+            };
+            media::convert_audio(input, fmt, undo)
         }
         ToolId::AudioTrim => {
             let input = require_first(inputs, "Audio Trim")?;
-            media::trim_media(input, 0.0, 10.0, undo)
+            let (start, dur) = match params {
+                ToolParams::MediaTrim {
+                    start_secs,
+                    duration_secs,
+                } => (*start_secs, *duration_secs),
+                _ => (0.0, 10.0),
+            };
+            media::trim_media(input, start, dur, undo)
         }
         ToolId::AudioChangeSpeed => {
             let input = require_first(inputs, "Audio Speed")?;
-            media::change_media_speed(input, 1.5, undo)
+            let factor = match params {
+                ToolParams::MediaSpeed { factor } => *factor,
+                _ => 1.5,
+            };
+            media::change_media_speed(input, factor, undo)
         }
         ToolId::StarterScreenshot => run_starter_screenshot(),
         ToolId::StarterColorPicker => run_starter_color_picker(),
