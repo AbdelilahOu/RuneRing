@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use dispatch::ToolParams;
 use panels::{
-    ActivePanel, ClipboardPanelAction, SettingsPanelAction, ToolParamsAction, ToolParamsState,
-    render_clipboard_panel, render_settings_panel, render_tool_params_panel,
+    ActivePanel, ClipboardPanelAction, SLICE_ICON_PRESETS, SettingsPanelAction, SliceEditorAction,
+    SliceEditorState, ToolParamsAction, ToolParamsState, render_clipboard_panel,
+    render_settings_panel, render_slice_editor_panel, render_tool_params_panel,
 };
 use shelf::{FileShelfState, ShelfPanelAction, render_file_shelf_panel};
 use radial::look_renderer::RadialFxState;
@@ -61,8 +62,11 @@ struct AppState {
     look: LookConfig,
     category: RingCategory,
     active_panel: ActivePanel,
+    slice_editor: SliceEditorState,
     tool_params: Option<ToolParamsState>,
     clipboard: ClipboardHistory,
+    clipboard_watch_enabled: bool,
+    next_clipboard_poll: f64,
     shelf: FileShelfState,
     files: Vec<PathBuf>,
     last_cursor: Option<CursorPos>,
@@ -81,6 +85,7 @@ struct AppState {
     estimate_inbox: Arc<Mutex<Vec<(u64, Result<u64, String>)>>>,
     cursor_ipc_enabled: bool,
     persist_enabled: bool,
+    headless: bool,
 }
 
 fn default_config_dir() -> PathBuf {
@@ -203,6 +208,7 @@ fn load_initial_clipboard_history(persist_enabled: bool) -> ClipboardHistory {
 impl Default for AppState {
     fn default() -> Self {
         let persist_enabled = is_persistence_allowed();
+        let headless = !persist_enabled;
         let (config, config_warning) = load_default_rings_config();
         let look = LookConfig {
             accent: AccentColor::Amber,
@@ -219,8 +225,11 @@ impl Default for AppState {
             look,
             category: RingCategory::Images,
             active_panel: ActivePanel::None,
+            slice_editor: SliceEditorState::default(),
             tool_params: None,
             clipboard: load_initial_clipboard_history(persist_enabled),
+            clipboard_watch_enabled: !headless,
+            next_clipboard_poll: 0.0,
             shelf: FileShelfState::default(),
             files: Vec::new(),
             last_cursor: None,
@@ -239,6 +248,7 @@ impl Default for AppState {
             estimate_inbox: Arc::default(),
             cursor_ipc_enabled,
             persist_enabled,
+            headless,
         }
     }
 }
@@ -455,6 +465,14 @@ impl AppState {
     }
 
     fn ingest_os_clipboard(&mut self, content: &ClipboardContent) {
+        self.ingest_os_clipboard_inner(content, true);
+    }
+
+    fn ingest_os_clipboard_background(&mut self, content: &ClipboardContent) {
+        self.ingest_os_clipboard_inner(content, false);
+    }
+
+    fn ingest_os_clipboard_inner(&mut self, content: &ClipboardContent, announce: bool) {
         let entry = if let Some(first_file) = content.files().first() {
             let kind = if route_files(&[first_file.clone()]) == RingCategory::Images {
                 ClipboardKind::ImagePath
@@ -480,9 +498,18 @@ impl AppState {
         };
 
         if let Some((kind, text)) = entry {
-            self.clipboard.push(kind, text.clone(), unix_now_secs());
-            self.persist_clipboard_async();
-            self.toast_message = format!("Captured: {text}");
+            let already_latest = self
+                .clipboard
+                .entries()
+                .first()
+                .is_some_and(|e| e.content == text && e.kind == kind);
+            if !already_latest {
+                self.clipboard.push(kind, text.clone(), unix_now_secs());
+                self.persist_clipboard_async();
+            }
+            if announce {
+                self.toast_message = format!("Captured: {text}");
+            }
         }
     }
 
@@ -824,6 +851,15 @@ impl AppState {
                     self.toast_message = format!("Copied: {}", entry.content);
                 }
             }
+            ClipboardPanelAction::ToggleWatch => {
+                self.clipboard_watch_enabled = !self.clipboard_watch_enabled;
+                if self.clipboard_watch_enabled {
+                    self.next_clipboard_poll = 0.0;
+                    if let Some(tx_ref) = tx {
+                        tx_ref.wake_at(self.now);
+                    }
+                }
+            }
             ClipboardPanelAction::Capture => {
                 Self::request_os_clipboard_capture(tx);
             }
@@ -847,7 +883,82 @@ impl AppState {
                 self.look.accent = accent;
                 self.persist_rings_config_async();
             }
+            SettingsPanelAction::OpenSliceEditor => {
+                self.active_panel = ActivePanel::SliceEditor;
+            }
             SettingsPanelAction::Close => {
+                self.active_panel = ActivePanel::None;
+            }
+        }
+    }
+
+    fn handle_slice_editor_action(&mut self, action: SliceEditorAction) {
+        let cat = self.slice_editor.category;
+        match action {
+            SliceEditorAction::SelectCategory(next_cat) => {
+                self.slice_editor.category = next_cat;
+            }
+            SliceEditorAction::MoveUp(idx) => {
+                if idx > 0 && self.config.move_slice(cat, idx, idx - 1) {
+                    self.persist_rings_config_async();
+                }
+            }
+            SliceEditorAction::MoveDown(idx) => {
+                let len = self.config.slices_for(cat).len();
+                if idx + 1 < len && self.config.move_slice(cat, idx, idx + 1) {
+                    self.persist_rings_config_async();
+                }
+            }
+            SliceEditorAction::Remove(idx) => {
+                if self.config.remove_slice(cat, idx) {
+                    self.persist_rings_config_async();
+                }
+            }
+            SliceEditorAction::SelectIcon(icon_idx) => {
+                if icon_idx < SLICE_ICON_PRESETS.len() {
+                    self.slice_editor.selected_icon = icon_idx;
+                }
+            }
+            SliceEditorAction::AddAndSave => {
+                let label = self.slice_editor.label_edit.text.trim().to_owned();
+                let raw_cmd = self.slice_editor.cmd_edit.text.trim().to_owned();
+                if label.is_empty() || raw_cmd.is_empty() {
+                    self.toast_message = "Enter both label and command".to_owned();
+                    return;
+                }
+                let mut parts = raw_cmd.split_whitespace();
+                let Some(cmd) = parts.next().map(str::to_owned) else {
+                    return;
+                };
+                let args: Vec<String> = parts.map(str::to_owned).collect();
+                let icon = SLICE_ICON_PRESETS
+                    .get(self.slice_editor.selected_icon)
+                    .copied()
+                    .unwrap_or("terminal")
+                    .to_owned();
+                let slug: String = label
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect();
+                let id = format!("custom-{slug}-{}", self.config.slices_for(cat).len() + 1);
+                let slice = SliceAction {
+                    id,
+                    label: label.clone(),
+                    icon,
+                    kind: SliceKind::ShellCommand { cmd, args },
+                    hotkey_digit: None,
+                };
+                self.config.add_slice(cat, slice);
+                self.slice_editor.label_edit = TextEdit::new("");
+                self.slice_editor.cmd_edit = TextEdit::new("");
+                self.persist_rings_config_async();
+                self.toast_message = format!("Added slice '{label}'");
+            }
+            SliceEditorAction::BackToSettings => {
+                self.active_panel = ActivePanel::Settings;
+            }
+            SliceEditorAction::Close => {
                 self.active_panel = ActivePanel::None;
             }
         }
@@ -1008,11 +1119,12 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             false
         }
         Key::Text(ch) => {
-            let typing_rename = s.active_panel == ActivePanel::ToolParams
-                && s.tool_params
-                    .as_ref()
-                    .is_some_and(|tp| tp.tool == ToolId::FileRename);
-            if typing_rename {
+            let typing_text_input = s.active_panel == ActivePanel::SliceEditor
+                || (s.active_panel == ActivePanel::ToolParams
+                    && s.tool_params
+                        .as_ref()
+                        .is_some_and(|tp| tp.tool == ToolId::FileRename));
+            if typing_text_input {
                 return false;
             }
             match ch.as_str() {
@@ -1057,6 +1169,13 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     }
     if s.drain_estimate_results() {
         changed = true;
+    }
+    if s.clipboard_watch_enabled && !s.headless && now >= s.next_clipboard_poll {
+        s.next_clipboard_poll = now + 2.0;
+        tx.wake_at(s.next_clipboard_poll);
+        tx.read_clipboard(|state: &mut AppState, content: &ClipboardContent, _tx| {
+            state.ingest_os_clipboard_background(content);
+        });
     }
     if matches!(s.phase, OverlayPhase::Executing(_)) {
         changed = true;
@@ -1119,11 +1238,20 @@ fn get_rename_edit_mut(state: &mut AppState) -> &mut TextEdit {
         .expect("rename_edit requested while ToolParams inactive")
 }
 
+fn get_slice_label_edit_mut(state: &mut AppState) -> &mut TextEdit {
+    &mut state.slice_editor.label_edit
+}
+
+fn get_slice_cmd_edit_mut(state: &mut AppState) -> &mut TextEdit {
+    &mut state.slice_editor.cmd_edit
+}
+
 fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
     match s.active_panel {
         ActivePanel::Clipboard => {
             let panel = render_clipboard_panel(
                 &s.clipboard,
+                s.clipboard_watch_enabled,
                 s.look,
                 |state: &mut AppState, act, tx| {
                     state.handle_clipboard_action(act, Some(tx));
@@ -1141,6 +1269,25 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             let panel = render_settings_panel(s.look, |state: &mut AppState, act| {
                 state.handle_settings_action(act);
             });
+            return el()
+                .key("runering-root")
+                .w_full()
+                .h_full()
+                .center()
+                .fill(Color::TRANSPARENT)
+                .child(panel);
+        }
+        ActivePanel::SliceEditor => {
+            let panel = render_slice_editor_panel(
+                &s.config,
+                &s.slice_editor,
+                s.look,
+                get_slice_label_edit_mut,
+                get_slice_cmd_edit_mut,
+                |state: &mut AppState, act| {
+                    state.handle_slice_editor_action(act);
+                },
+            );
             return el()
                 .key("runering-root")
                 .w_full()
@@ -1441,6 +1588,7 @@ fn app_spec() -> AppSpec<AppState> {
                     None,
                 );
                 s.clipboard = sample_clipboard_history();
+                s.clipboard_watch_enabled = true;
                 s.active_panel = ActivePanel::Clipboard;
             }),
             ("settings", |s| {
@@ -1453,6 +1601,23 @@ fn app_spec() -> AppSpec<AppState> {
                     None,
                 );
                 s.active_panel = ActivePanel::Settings;
+            }),
+            ("slice-editor", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Files,
+                    None,
+                );
+                s.slice_editor = SliceEditorState {
+                    category: RingCategory::Files,
+                    label_edit: TextEdit::new("Open in Code"),
+                    cmd_edit: TextEdit::new("code {path}"),
+                    selected_icon: 0,
+                };
+                s.active_panel = ActivePanel::SliceEditor;
             }),
             ("shelf", |s| {
                 configure_scene(
@@ -2130,5 +2295,74 @@ mod tests {
                 action: rune::PathAction::Reveal,
             }]
         );
+    }
+
+    #[test]
+    fn slice_editor_opens_from_settings_and_mutates_slices() {
+        let mut state = AppState::default();
+        state.active_panel = ActivePanel::Settings;
+        state.handle_settings_action(SettingsPanelAction::OpenSliceEditor);
+        assert_eq!(state.active_panel, ActivePanel::SliceEditor);
+
+        state.handle_slice_editor_action(SliceEditorAction::SelectCategory(RingCategory::Files));
+        let initial_len = state.config.slices_for(RingCategory::Files).len();
+
+        state.slice_editor.label_edit = TextEdit::new("Open Code");
+        state.slice_editor.cmd_edit = TextEdit::new("code {path}");
+        state.handle_slice_editor_action(SliceEditorAction::SelectIcon(2)); // "link"
+        state.handle_slice_editor_action(SliceEditorAction::AddAndSave);
+
+        let slices = state.config.slices_for(RingCategory::Files);
+        assert_eq!(slices.len(), initial_len + 1);
+        let added = slices.last().expect("added slice");
+        assert_eq!(added.label, "Open Code");
+        assert_eq!(added.icon, "link");
+        assert_eq!(
+            added.kind,
+            SliceKind::ShellCommand {
+                cmd: "code".to_owned(),
+                args: vec!["{path}".to_owned()],
+            }
+        );
+
+        // Move added slice up one slot and then remove it.
+        state.handle_slice_editor_action(SliceEditorAction::MoveUp(initial_len));
+        assert_eq!(
+            state.config.slices_for(RingCategory::Files)[initial_len - 1].label,
+            "Open Code"
+        );
+        state.handle_slice_editor_action(SliceEditorAction::Remove(initial_len - 1));
+        assert_eq!(
+            state.config.slices_for(RingCategory::Files).len(),
+            initial_len
+        );
+    }
+
+    #[test]
+    fn clipboard_watch_toggle_and_poll_scheduling() {
+        let mut state = AppState::default();
+        assert!(!state.clipboard_watch_enabled, "disabled in headless/test by default");
+
+        state.handle_clipboard_action(ClipboardPanelAction::ToggleWatch, None);
+        assert!(state.clipboard_watch_enabled);
+
+        // In live mode (headless = false), poll schedules next_clipboard_poll = now + 2.0.
+        state.headless = false;
+        let mut tx = Tx::default();
+        poll(&mut state, 10.0, &mut tx);
+        assert!((state.next_clipboard_poll - 12.0).abs() < f64::EPSILON);
+
+        // Background ingest deduplicates without overwriting toast_message.
+        state.toast_message = "Existing toast".to_owned();
+        let before_len = state.clipboard.entries().len();
+        let clip = ClipboardContent::new("auto-watched-entry");
+        state.ingest_os_clipboard_background(&clip);
+        assert_eq!(state.clipboard.entries().len(), before_len + 1);
+        assert_eq!(state.clipboard.entries()[0].content, "auto-watched-entry");
+        assert_eq!(state.toast_message, "Existing toast");
+
+        // Ingesting identical content again is a no-op.
+        state.ingest_os_clipboard_background(&clip);
+        assert_eq!(state.clipboard.entries().len(), before_len + 1);
     }
 }

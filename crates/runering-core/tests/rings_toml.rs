@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use runering_core::{
     AccentColor, FolderMode, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
-    SliceKind, ToolId, expand_shell_template, load_rings_config, load_rings_config_str,
-    save_rings_config,
+    SliceAction, SliceKind, ToolId, expand_shell_template, load_rings_config,
+    load_rings_config_str, save_rings_config,
 };
 
 #[test]
@@ -193,6 +193,57 @@ fn save_and_load_rings_config_round_trips_look_and_all_six_rings() {
         assert_eq!(loaded.rings.len(), 6);
         assert_eq!(loaded, cfg);
     }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn add_remove_and_move_slice_mutations_round_trip_through_rings_toml() {
+    let mut cfg = RingsConfig::builtin_defaults();
+    let initial_len = cfg.slices_for(RingCategory::Files).len();
+
+    let custom = SliceAction {
+        id: "custom-code".to_owned(),
+        label: "Open in Code".to_owned(),
+        icon: "terminal".to_owned(),
+        kind: SliceKind::ShellCommand {
+            cmd: "code".to_owned(),
+            args: vec!["{path}".to_owned()],
+        },
+        hotkey_digit: None,
+    };
+
+    cfg.add_slice(RingCategory::Files, custom.clone());
+    assert_eq!(cfg.slices_for(RingCategory::Files).len(), initial_len + 1);
+    assert_eq!(cfg.slices_for(RingCategory::Files).last(), Some(&custom));
+
+    // Move custom slice to the front (index 0).
+    assert!(cfg.move_slice(RingCategory::Files, initial_len, 0));
+    assert_eq!(cfg.slices_for(RingCategory::Files)[0], custom);
+
+    // Out-of-bounds move/remove return false safely.
+    assert!(!cfg.move_slice(RingCategory::Files, 99, 0));
+    assert!(!cfg.move_slice(RingCategory::Files, 0, 99));
+    assert!(!cfg.remove_slice(RingCategory::Files, 99));
+
+    // Persist and reload from disk to verify full TOML round-trip.
+    let base = std::env::temp_dir().join(format!(
+        "runering-slice-mutate-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let path = base.join("rings.toml");
+    save_rings_config(&path, &cfg).expect("save_rings_config should succeed");
+
+    let (loaded, warn) = load_rings_config(&path);
+    assert!(warn.is_none(), "unexpected warning: {warn:?}");
+    assert_eq!(loaded.slices_for(RingCategory::Files)[0], custom);
+
+    // Remove the custom slice and verify length returns to initial_len.
+    assert!(cfg.remove_slice(RingCategory::Files, 0));
+    assert_eq!(cfg.slices_for(RingCategory::Files).len(), initial_len);
 
     let _ = std::fs::remove_dir_all(&base);
 }

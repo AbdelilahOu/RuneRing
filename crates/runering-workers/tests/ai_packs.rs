@@ -1,0 +1,57 @@
+use std::fs;
+
+use runering_workers::{AiPackId, AiPackRegistry, WorkerError};
+use tempfile::tempdir;
+
+#[test]
+fn catalog_lists_all_three_modular_ai_packs() {
+    let catalog = AiPackRegistry::catalog();
+    assert_eq!(catalog.len(), 3);
+    assert!(catalog.iter().any(|s| s.id == AiPackId::BackgroundRemoval));
+    assert!(catalog.iter().any(|s| s.id == AiPackId::PdfOcr));
+    assert!(catalog.iter().any(|s| s.id == AiPackId::ShareSafelyPii));
+
+    for spec in catalog {
+        assert!(!spec.name.is_empty());
+        assert!(!spec.model_filename.is_empty());
+        assert!(spec.approx_mb > 0);
+        assert!(spec.download_url.starts_with("https://"));
+    }
+}
+
+#[test]
+fn missing_pack_returns_clear_error_with_name_and_url() {
+    let dir = tempdir().unwrap();
+    let registry = AiPackRegistry::new(dir.path());
+
+    assert!(!registry.is_installed(AiPackId::BackgroundRemoval));
+    let err = registry
+        .require_installed(AiPackId::BackgroundRemoval)
+        .unwrap_err();
+    match err {
+        WorkerError::InvalidInput(msg) => {
+            let spec = AiPackRegistry::spec(AiPackId::BackgroundRemoval);
+            assert!(msg.contains(spec.name), "expected pack name in: {msg}");
+            assert!(
+                msg.contains(spec.download_url),
+                "expected download URL in: {msg}"
+            );
+        }
+        other => panic!("expected InvalidInput, got {other:?}"),
+    }
+}
+
+#[test]
+fn installed_pack_is_detected_and_returns_model_path() {
+    let dir = tempdir().unwrap();
+    let registry = AiPackRegistry::new(dir.path());
+
+    let expected_path = registry.model_path(AiPackId::PdfOcr);
+    assert!(!registry.is_installed(AiPackId::PdfOcr));
+
+    fs::write(&expected_path, b"onnx-model-placeholder").unwrap();
+    assert!(registry.is_installed(AiPackId::PdfOcr));
+
+    let resolved = registry.require_installed(AiPackId::PdfOcr).unwrap();
+    assert_eq!(resolved, expected_path);
+}

@@ -4,8 +4,8 @@ use std::path::Path;
 use image::{GrayImage, Luma, Rgb, RgbImage, Rgba, RgbaImage};
 use qrcode::QrCode;
 use runering_workers::tools::images::{
-    compress_image, convert_image, crop_image, decode_qr, estimate_compressed_size, resize_image,
-    ImageFormatTarget,
+    add_background, compress_image, convert_image, crop_image, decode_qr,
+    estimate_compressed_size, redact_image, resize_image, ImageFormatTarget,
 };
 use runering_workers::{UndoStore, WorkerError};
 use tempfile::tempdir;
@@ -174,4 +174,96 @@ fn decode_qr_reads_generated_qr_png() {
 
     let payloads = decode_qr(&qr_path).unwrap();
     assert_eq!(payloads, vec![expected.to_string()]);
+}
+
+#[test]
+fn redact_image_blurs_target_region_preserves_rest_and_supports_undo() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("secret.png");
+
+    // High-contrast checkerboard inside the image so Gaussian blur unmistakably changes pixels.
+    let img = RgbaImage::from_fn(64, 64, |x, y| {
+        if (x + y) % 2 == 0 {
+            Rgba([255, 0, 0, 255])
+        } else {
+            Rgba([0, 0, 255, 255])
+        }
+    });
+    img.save(&input).unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+
+    // Invalid bounds & invalid sigma rejected
+    assert!(matches!(
+        redact_image(&input, 0, 0, 0, 10, 4.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        redact_image(&input, 50, 50, 20, 20, 4.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        redact_image(&input, 10, 10, 20, 20, 0.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        redact_image(&input, 10, 10, 20, 20, -2.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+
+    let outcome = redact_image(&input, 16, 16, 24, 24, 4.0, &undo).unwrap();
+    let out = outcome.primary_output.expect("redacted output path");
+    assert!(out.exists());
+    assert!(out
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .contains("_redacted"));
+
+    let redacted = image::open(&out).unwrap().to_rgba8();
+    assert_eq!((redacted.width(), redacted.height()), (64, 64));
+
+    // Unredacted corner pixels must stay identical to the original image.
+    assert_eq!(*redacted.get_pixel(0, 0), *img.get_pixel(0, 0));
+    assert_eq!(*redacted.get_pixel(5, 5), *img.get_pixel(5, 5));
+    assert_eq!(*redacted.get_pixel(63, 63), *img.get_pixel(63, 63));
+
+    // Pixels inside the redacted region must have been blurred (mixed red + blue).
+    let center_before = *img.get_pixel(28, 28);
+    let center_after = *redacted.get_pixel(28, 28);
+    assert_ne!(center_before, center_after);
+
+    undo.revert(outcome.undo_id.unwrap()).unwrap();
+    assert!(!out.exists());
+    assert!(input.exists());
+}
+
+#[test]
+fn add_background_pads_dimensions_colors_corners_and_supports_undo() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("sticker.png");
+    let fg = RgbaImage::from_pixel(40, 24, Rgba([20, 200, 100, 255]));
+    fg.save(&input).unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+
+    let bg = [18, 24, 38, 255];
+    let outcome = add_background(&input, bg, 12, &undo).unwrap();
+    let out = outcome.primary_output.expect("framed output path");
+    assert!(out.exists());
+    assert!(out
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .contains("_framed.png"));
+
+    let framed = image::open(&out).unwrap().to_rgba8();
+    assert_eq!((framed.width(), framed.height()), (64, 48));
+    // Corners must have the exact background color.
+    assert_eq!(*framed.get_pixel(0, 0), Rgba(bg));
+    assert_eq!(*framed.get_pixel(63, 47), Rgba(bg));
+    // Centered foreground pixel must remain intact.
+    assert_eq!(*framed.get_pixel(12, 12), Rgba([20, 200, 100, 255]));
+
+    undo.revert(outcome.undo_id.unwrap()).unwrap();
+    assert!(!out.exists());
+    assert!(input.exists());
 }
