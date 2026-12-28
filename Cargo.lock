@@ -632,16 +632,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
-name = "radial-overlay"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-fx",
- "rune-light",
- "rune-motion",
-]
-
-[[package]]
 name = "radium"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1488,6 +1478,8 @@ dependencies = [
  "rune-motion",
  "runering-bridge",
  "runering-core",
+ "runering-workers",
+ "tempfile",
 ]
 
 [[package]]

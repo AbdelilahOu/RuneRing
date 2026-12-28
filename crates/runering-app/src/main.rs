@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod dispatch;
 mod radial;
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
@@ -26,6 +27,7 @@ use runering_core::{
     RingMaterial, RingStyle, RingsConfig, SliceAction, load_rings_config, route_files,
     step_overlay_phase,
 };
+use runering_workers::{JobId, JobStatus, UndoStore, WorkerPool};
 
 #[derive(Default)]
 struct OverlayHandles {
@@ -53,13 +55,44 @@ struct AppState {
     files: Vec<PathBuf>,
     last_cursor: Option<CursorPos>,
     hovered_slice: Option<usize>,
-    next_job_id: u64,
+    last_output: Option<PathBuf>,
     toast_message: String,
     now: f64,
     bloom: Animated<f32>,
     bulge: Animated<f32>,
     bulge_angle: Option<f32>,
     handles: Arc<Mutex<OverlayHandles>>,
+    workers: Arc<WorkerPool>,
+    undo_store: Arc<UndoStore>,
+    job_inbox: Arc<Mutex<Vec<(JobId, JobStatus)>>>,
+}
+
+fn default_undo_db_path() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("runering").join("undo.sqlite");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("runering")
+                .join("undo.sqlite");
+        }
+    }
+    std::env::temp_dir().join("runering-undo.sqlite")
+}
+
+fn open_default_undo_store() -> Arc<UndoStore> {
+    if is_headless_invocation(&std::env::args().collect::<Vec<_>>()) {
+        return Arc::new(UndoStore::open_in_memory().expect("in-memory undo store"));
+    }
+    let path = default_undo_db_path();
+    let store = UndoStore::open(&path)
+        .unwrap_or_else(|_| UndoStore::open_in_memory().expect("fallback undo store"));
+    Arc::new(store)
 }
 
 impl Default for AppState {
@@ -81,13 +114,16 @@ impl Default for AppState {
             files: Vec::new(),
             last_cursor: None,
             hovered_slice: Some(1),
-            next_job_id: 1,
+            last_output: None,
             toast_message: "Saved photo_compressed.jpg".to_owned(),
             now: 0.0,
             bloom: Animated::new(1.0),
             bulge: Animated::new(1.0),
             bulge_angle: RadialGeometry::sector_mid_angle(1, slices_len),
             handles: Arc::default(),
+            workers: Arc::new(WorkerPool::default_pool()),
+            undo_store: open_default_undo_store(),
+            job_inbox: Arc::default(),
         }
     }
 }
@@ -241,24 +277,142 @@ impl AppState {
         let Some(slice) = self.active_slices().get(idx).cloned() else {
             return;
         };
-        let job_id = self.next_job_id;
-        self.next_job_id = self.next_job_id.wrapping_add(1);
         self.hovered_slice = Some(idx);
         self.bulge_angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
-        self.toast_message = format!("{} · {} file(s)", slice.label, self.files.len());
-        self.transition(OverlayEvent::StartExecution(job_id), None);
-        self.transition(OverlayEvent::FinishExecution { undo_id: job_id }, tx);
+        self.toast_message = format!("Running {}…", slice.label);
+
+        let inputs = self.files.clone();
+        let kind = slice.kind.clone();
+        let undo = self.undo_store.clone();
+        let inbox = self.job_inbox.clone();
+        let handles = self.handles.clone();
+
+        let job_id = self.workers.submit(
+            move || dispatch::execute_slice(&kind, &inputs, &undo),
+            move |id, status| {
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push((id, status));
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, tx| {
+                            state.drain_job_completions(Some(tx));
+                        });
+                    }
+                }
+            },
+        );
+        self.transition(OverlayEvent::StartExecution(job_id), tx);
     }
 
-    fn handle_toast_action(&mut self, action: ToastAction) {
+    fn drain_job_completions(&mut self, mut tx: Option<&mut Tx>) -> bool {
+        let completed: Vec<(JobId, JobStatus)> = match self.job_inbox.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return false,
+        };
+        if completed.is_empty() {
+            return false;
+        }
+        for (_job_id, status) in completed {
+            match status {
+                JobStatus::Running { .. } => {}
+                JobStatus::Completed {
+                    summary,
+                    primary_output,
+                    undo_id,
+                } => {
+                    self.toast_message = summary;
+                    self.last_output = primary_output;
+                    self.transition(
+                        OverlayEvent::FinishExecution {
+                            undo_id: undo_id.unwrap_or(0),
+                        },
+                        tx.as_deref_mut(),
+                    );
+                }
+                JobStatus::Failed(err) => {
+                    self.toast_message = format!("Error: {err}");
+                    self.transition(
+                        OverlayEvent::FinishExecution { undo_id: 0 },
+                        tx.as_deref_mut(),
+                    );
+                }
+            }
+        }
+        true
+    }
+
+    fn handle_toast_action(&mut self, action: ToastAction, tx: Option<&mut Tx>) {
         match action {
-            ToastAction::Reveal(id) => {
-                self.toast_message = format!("Revealed output #{id}");
+            ToastAction::Reveal(_) => {
+                if let Some(path) = self.last_output.clone() {
+                    if let Some(tx_ref) = tx {
+                        match tx_ref.reveal_path(&path) {
+                            Ok(()) => {
+                                self.toast_message = format!(
+                                    "Revealed {}",
+                                    path.file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("output")
+                                );
+                            }
+                            Err(err) => {
+                                self.toast_message = format!("Reveal failed: {err}");
+                            }
+                        }
+                    } else {
+                        self.toast_message = format!("Revealed {}", path.display());
+                    }
+                } else {
+                    self.toast_message = "No output file to reveal".to_owned();
+                }
             }
             ToastAction::Undo(id) => {
-                self.toast_message = format!("Undid action #{id}");
+                if id == 0 {
+                    self.toast_message = "Nothing to undo".to_owned();
+                    self.toast_attempt = None;
+                    self.transition(OverlayEvent::Summon, tx);
+                    return;
+                }
+                let undo = self.undo_store.clone();
+                let inbox = self.job_inbox.clone();
+                let handles = self.handles.clone();
+                let job_id = self.workers.submit(
+                    move || {
+                        let report = undo.revert(id)?;
+                        let summary = if report.already_missing.is_empty() {
+                            format!(
+                                "Undid ({} removed, {} restored)",
+                                report.deleted_outputs.len(),
+                                report.restored_moves.len()
+                            )
+                        } else {
+                            format!(
+                                "Undid ({} already missing)",
+                                report.already_missing.len()
+                            )
+                        };
+                        Ok(runering_workers::JobOutcome {
+                            summary,
+                            primary_output: None,
+                            undo_id: None,
+                        })
+                    },
+                    move |jid, status| {
+                        if let Ok(mut guard) = inbox.lock() {
+                            guard.push((jid, status));
+                        }
+                        if let Ok(guard) = handles.lock() {
+                            if let Some(ring) = &guard.ring {
+                                ring.update(|state, tx| {
+                            state.drain_job_completions(Some(tx));
+                        });
+                            }
+                        }
+                    },
+                );
                 self.toast_attempt = None;
-                self.transition(OverlayEvent::Summon, None);
+                self.transition(OverlayEvent::StartExecution(job_id), tx);
             }
         }
     }
@@ -346,6 +500,12 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     s.now = now;
     let mut changed = !s.bloom.is_settled(now) || !s.bulge.is_settled(now);
+    if s.drain_job_completions(Some(tx)) {
+        changed = true;
+    }
+    if matches!(s.phase, OverlayPhase::Executing(_)) {
+        changed = true;
+    }
     if let Some((attempt, due)) = s.toast_attempt {
         if now >= due && s.seq.current() == attempt && matches!(s.phase, OverlayPhase::ToastFeedback(_)) {
             s.toast_attempt = None;
@@ -408,7 +568,7 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             bulge_angle: s.bulge_angle,
             toast,
         },
-        |state: &mut AppState, action| state.handle_toast_action(action),
+        |state: &mut AppState, action| state.handle_toast_action(action, None),
     );
 
     el().key("runering-root")
@@ -858,28 +1018,63 @@ mod tests {
     }
 
     #[test]
-    fn digit_key_triggers_toast_and_undo_recovers() {
-        let mut state = AppState::default();
-        state.phase = OverlayPhase::Summoned;
-        state.category = RingCategory::Images;
+    fn end_to_end_zip_and_undo_runs_off_ui_thread() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, b"hello runering").expect("write notes.txt");
 
-        let handled = on_key(
-            &mut state,
-            &KeyEvent {
-                key: Key::Text("2".into()),
-                mods: Mods::default(),
+        let mut state = AppState {
+            undo_store: Arc::new(UndoStore::open_in_memory().expect("in-memory undo")),
+            ..AppState::default()
+        };
+        state.summon_with(
+            SummonRequest {
+                paths: vec![file.clone()],
+                cursor: None,
             },
-            &mut Tx::default(),
+            None,
         );
-        assert!(handled);
+        assert_eq!(state.category, RingCategory::Files);
+
+        // Find the Zip slice in Files Ring and trigger it.
+        let zip_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| matches!(s.kind, runering_core::SliceKind::BuiltIn(runering_core::ToolId::FileZip)))
+            .expect("Zip slice in Files ring");
+
+        state.trigger_slice(zip_idx, None);
+        assert!(matches!(state.phase, OverlayPhase::Executing(_)));
+
+        // Wait for background worker completion.
+        for _ in 0..100 {
+            if state.drain_job_completions(None) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
         let OverlayPhase::ToastFeedback(undo_id) = state.phase else {
             panic!("expected ToastFeedback, got {:?}", state.phase);
         };
+        assert!(undo_id > 0, "zip should record a real UndoId");
+        let zip_path = state.last_output.clone().expect("primary zip output");
+        assert!(zip_path.exists(), "zip archive should exist on disk");
 
-        state.handle_toast_action(ToastAction::Reveal(undo_id));
+        // Trigger Reveal and then Undo (off-UI-thread).
+        state.handle_toast_action(ToastAction::Reveal(undo_id), None);
         assert!(state.toast_message.contains("Revealed"));
 
-        state.handle_toast_action(ToastAction::Undo(undo_id));
-        assert_eq!(state.phase, OverlayPhase::Summoned);
+        state.handle_toast_action(ToastAction::Undo(undo_id), None);
+        for _ in 0..100 {
+            if state.drain_job_completions(None) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !zip_path.exists(),
+            "undo should delete the created zip archive"
+        );
     }
 }

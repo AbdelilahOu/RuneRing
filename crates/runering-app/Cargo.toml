@@ -11,3 +11,7 @@ rune-light = { workspace = true }
 rune-motion = { workspace = true }
 runering-core = { path = "../runering-core" }
 runering-bridge = { path = "../runering-bridge" }
+runering-workers = { path = "../runering-workers" }
+
+[dev-dependencies]
+tempfile = "3"
