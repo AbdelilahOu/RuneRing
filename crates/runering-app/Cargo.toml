@@ -1,0 +1,10 @@
+[package]
+name = "runering-app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+rune.workspace = true
+runering-core = { path = "../runering-core" }
+runering-bridge = { path = "../runering-bridge" }

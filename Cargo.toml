@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/runering-core",
+    "crates/runering-bridge",
+    "crates/runering-app",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "0d37cf922cfc" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
