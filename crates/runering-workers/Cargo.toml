@@ -14,6 +14,7 @@ fast_image_resize = "5"
 oxipng = { version = "9", default-features = false, features = ["parallel"] }
 rqrr = "0.9"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+lopdf = "0.34"
 
 [dev-dependencies]
 tempfile = "3"
