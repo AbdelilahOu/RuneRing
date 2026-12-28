@@ -1,7 +1,10 @@
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::WorkerError;
 use crate::runner::JobOutcome;
@@ -381,6 +384,222 @@ impl FfmpegRunner {
             undo_id: Some(undo_id),
         })
     }
+
+    /// Removes the audio track from `input` (`-an -c:v copy`) into a non-destructive `_muted.<ext>`.
+    pub fn remove_audio(
+        &self,
+        input: &Path,
+        undo: &UndoStore,
+    ) -> Result<JobOutcome, WorkerError> {
+        ensure_input_exists(input)?;
+
+        let ext = input
+            .extension()
+            .and_then(OsStr::to_str)
+            .filter(|e| !e.is_empty())
+            .unwrap_or("mp4");
+        let output_path = unique_sibling_path(input, "_muted", ext);
+        let args = os_args(&[
+            "-y".as_ref(),
+            "-i".as_ref(),
+            input.as_os_str(),
+            "-an".as_ref(),
+            "-c:v".as_ref(),
+            "copy".as_ref(),
+            output_path.as_os_str(),
+        ]);
+
+        self.run(&args)?;
+
+        let undo_id = undo.record(&UndoEntry {
+            action: "Remove audio track".into(),
+            created_outputs: vec![output_path.clone()],
+            moved_pairs: vec![],
+        })?;
+
+        Ok(JobOutcome {
+            summary: "Removed audio track".into(),
+            primary_output: Some(output_path),
+            undo_id: Some(undo_id),
+        })
+    }
+
+    /// Extracts PNG frames from `input` at `fps` frames per second into a sibling `<stem>_frames/`
+    /// folder (`frame_%04d.png`) and records all created PNGs (and folder) in `undo`.
+    pub fn save_video_frames(
+        &self,
+        input: &Path,
+        fps: f32,
+        undo: &UndoStore,
+    ) -> Result<JobOutcome, WorkerError> {
+        if !fps.is_finite() || fps <= 0.0 {
+            return Err(WorkerError::InvalidInput(format!(
+                "fps must be finite and > 0.0 (got {fps})"
+            )));
+        }
+        ensure_input_exists(input)?;
+
+        let frames_dir = unique_sibling_path(input, "_frames", "");
+        fs::create_dir_all(&frames_dir)?;
+
+        let pattern = frames_dir.join("frame_%04d.png");
+        let filter = format!("fps={fps}");
+        let args = os_args(&[
+            "-y".as_ref(),
+            "-i".as_ref(),
+            input.as_os_str(),
+            "-vf".as_ref(),
+            filter.as_ref(),
+            pattern.as_os_str(),
+        ]);
+
+        if let Err(err) = self.run(&args) {
+            let _ = fs::remove_dir_all(&frames_dir);
+            return Err(err);
+        }
+
+        let mut created_pngs: Vec<PathBuf> = fs::read_dir(&frames_dir)?
+            .filter_map(|e| e.ok().map(|entry| entry.path()))
+            .filter(|p| {
+                p.extension()
+                    .and_then(OsStr::to_str)
+                    .map(|e| e.eq_ignore_ascii_case("png"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        created_pngs.sort();
+
+        let frame_count = created_pngs.len();
+        let mut created_outputs = created_pngs;
+        created_outputs.push(frames_dir.clone());
+
+        let undo_id = undo.record(&UndoEntry {
+            action: format!("Save video frames ({frame_count} PNGs at {fps} fps)"),
+            created_outputs,
+            moved_pairs: vec![],
+        })?;
+
+        Ok(JobOutcome {
+            summary: format!("Saved {frame_count} frame(s) to {}", frames_dir.display()),
+            primary_output: Some(frames_dir),
+            undo_id: Some(undo_id),
+        })
+    }
+
+    /// Concatenates `inputs` (at least 2 clips) via FFmpeg's concat demuxer (`-c copy`) into a
+    /// non-destructive sibling `_joined.<ext>`, cleaning up the temporary concat list file.
+    pub fn join_media_clips(
+        &self,
+        inputs: &[PathBuf],
+        undo: &UndoStore,
+    ) -> Result<JobOutcome, WorkerError> {
+        if inputs.len() < 2 {
+            return Err(WorkerError::InvalidInput(format!(
+                "join_media_clips requires at least 2 clips (got {})",
+                inputs.len()
+            )));
+        }
+        for path in inputs {
+            ensure_input_exists(path)?;
+        }
+
+        let ext = inputs[0]
+            .extension()
+            .and_then(OsStr::to_str)
+            .filter(|e| !e.is_empty())
+            .unwrap_or("mp4");
+        let output_path = unique_sibling_path(&inputs[0], "_joined", ext);
+
+        let mut list_content = String::new();
+        for path in inputs {
+            let abs = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            let escaped = abs.to_string_lossy().replace('\'', "'\\''");
+            list_content.push_str(&format!("file '{escaped}'\n"));
+        }
+
+        let list_path = unique_temp_concat_list();
+        fs::write(&list_path, &list_content)?;
+
+        let args = os_args(&[
+            "-y".as_ref(),
+            "-f".as_ref(),
+            "concat".as_ref(),
+            "-safe".as_ref(),
+            "0".as_ref(),
+            "-i".as_ref(),
+            list_path.as_os_str(),
+            "-c".as_ref(),
+            "copy".as_ref(),
+            output_path.as_os_str(),
+        ]);
+
+        let run_result = self.run(&args);
+        let _ = fs::remove_file(&list_path);
+        run_result?;
+
+        let undo_id = undo.record(&UndoEntry {
+            action: format!("Join {} media clips", inputs.len()),
+            created_outputs: vec![output_path.clone()],
+            moved_pairs: vec![],
+        })?;
+
+        Ok(JobOutcome {
+            summary: format!("Joined {} clip(s)", inputs.len()),
+            primary_output: Some(output_path),
+            undo_id: Some(undo_id),
+        })
+    }
+
+    /// Crops `input` video to `(width, height)` starting at `(x, y)` via `-vf crop=w:h:x:y`
+    /// into a non-destructive sibling `_cropped.<ext>`.
+    pub fn crop_video(
+        &self,
+        input: &Path,
+        width: u32,
+        height: u32,
+        x: u32,
+        y: u32,
+        undo: &UndoStore,
+    ) -> Result<JobOutcome, WorkerError> {
+        if width == 0 || height == 0 {
+            return Err(WorkerError::InvalidInput(format!(
+                "crop dimensions must be non-zero (got {width}x{height})"
+            )));
+        }
+        ensure_input_exists(input)?;
+
+        let ext = input
+            .extension()
+            .and_then(OsStr::to_str)
+            .filter(|e| !e.is_empty())
+            .unwrap_or("mp4");
+        let output_path = unique_sibling_path(input, "_cropped", ext);
+        let filter = format!("crop={width}:{height}:{x}:{y}");
+        let args = os_args(&[
+            "-y".as_ref(),
+            "-i".as_ref(),
+            input.as_os_str(),
+            "-vf".as_ref(),
+            filter.as_ref(),
+            "-c:a".as_ref(),
+            "copy".as_ref(),
+            output_path.as_os_str(),
+        ]);
+
+        self.run(&args)?;
+
+        let undo_id = undo.record(&UndoEntry {
+            action: format!("Crop video to {width}x{height} at ({x},{y})"),
+            created_outputs: vec![output_path.clone()],
+            moved_pairs: vec![],
+        })?;
+
+        Ok(JobOutcome {
+            summary: format!("Cropped video to {width}x{height}"),
+            primary_output: Some(output_path),
+            undo_id: Some(undo_id),
+        })
+    }
 }
 
 /// Compresses `input` video using the default `ffmpeg` binary on `PATH`.
@@ -433,6 +652,53 @@ pub fn change_media_speed(
     undo: &UndoStore,
 ) -> Result<JobOutcome, WorkerError> {
     FfmpegRunner::new().change_media_speed(input, factor, undo)
+}
+
+/// Removes the audio track from `input` using the default `ffmpeg` binary on `PATH`.
+pub fn remove_audio(input: &Path, undo: &UndoStore) -> Result<JobOutcome, WorkerError> {
+    FfmpegRunner::new().remove_audio(input, undo)
+}
+
+/// Extracts PNG frames from `input` at `fps` using the default `ffmpeg` binary on `PATH`.
+pub fn save_video_frames(
+    input: &Path,
+    fps: f32,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    FfmpegRunner::new().save_video_frames(input, fps, undo)
+}
+
+/// Joins `inputs` clips using the default `ffmpeg` binary on `PATH`.
+pub fn join_media_clips(
+    inputs: &[PathBuf],
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    FfmpegRunner::new().join_media_clips(inputs, undo)
+}
+
+/// Crops `input` video to `(width, height)` at `(x, y)` using the default `ffmpeg` binary on `PATH`.
+pub fn crop_video(
+    input: &Path,
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    FfmpegRunner::new().crop_video(input, width, height, x, y, undo)
+}
+
+fn unique_temp_concat_list() -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "runering-concat-{}-{nanos}-{seq}.txt",
+        std::process::id()
+    ))
 }
 
 fn ensure_input_exists(input: &Path) -> Result<(), WorkerError> {

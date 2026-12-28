@@ -4,7 +4,7 @@ use std::path::Path;
 use image::{GrayImage, Luma, Rgb, RgbImage, Rgba, RgbaImage};
 use qrcode::QrCode;
 use runering_workers::tools::images::{
-    add_background, compress_image, convert_image, crop_image, decode_qr,
+    add_background, compress_image, convert_image, create_collage, crop_image, decode_qr,
     estimate_compressed_size, redact_image, resize_image, ImageFormatTarget,
 };
 use runering_workers::{UndoStore, WorkerError};
@@ -266,4 +266,69 @@ fn add_background_pads_dimensions_colors_corners_and_supports_undo() {
     undo.revert(outcome.undo_id.unwrap()).unwrap();
     assert!(!out.exists());
     assert!(input.exists());
+}
+
+#[test]
+fn create_collage_validates_inputs_computes_grid_dimensions_and_supports_undo() {
+    let dir = tempdir().unwrap();
+    let img1 = dir.path().join("a.png");
+    let img2 = dir.path().join("b.png");
+    let img3 = dir.path().join("c.png");
+    let img4 = dir.path().join("d.png");
+
+    RgbaImage::from_pixel(40, 30, Rgba([220, 40, 40, 255]))
+        .save(&img1)
+        .unwrap();
+    RgbaImage::from_pixel(40, 30, Rgba([40, 220, 40, 255]))
+        .save(&img2)
+        .unwrap();
+    RgbaImage::from_pixel(80, 60, Rgba([40, 40, 220, 255]))
+        .save(&img3)
+        .unwrap();
+    RgbaImage::from_pixel(40, 30, Rgba([220, 220, 40, 255]))
+        .save(&img4)
+        .unwrap();
+
+    let undo = UndoStore::open_in_memory().unwrap();
+
+    // Rejects < 2 inputs and columns == 0.
+    assert!(matches!(
+        create_collage(&[], 2, 8, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        create_collage(std::slice::from_ref(&img1), 2, 8, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        create_collage(&[img1.clone(), img2.clone()], 0, 8, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+
+    // 4 images in 2 columns with 8px gap -> cell size 40x30:
+    // width = 2*40 + 3*8 = 104, height = 2*30 + 3*8 = 84.
+    let inputs = vec![img1.clone(), img2.clone(), img3.clone(), img4.clone()];
+    let outcome = create_collage(&inputs, 2, 8, &undo).unwrap();
+    let out = outcome.primary_output.expect("collage output path");
+    assert!(out.exists());
+    assert!(out
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("_collage.png"));
+
+    let collage = image::open(&out).unwrap().to_rgba8();
+    assert_eq!((collage.width(), collage.height()), (104, 84));
+    // Outer margin should be dark background.
+    assert_eq!(*collage.get_pixel(0, 0), Rgba([18, 18, 22, 255]));
+    // Top-left tile starts at (8, 8).
+    assert_eq!(*collage.get_pixel(12, 12), Rgba([220, 40, 40, 255]));
+    // Top-right tile starts at (8 + 40 + 8 = 56, 8).
+    assert_eq!(*collage.get_pixel(60, 12), Rgba([40, 220, 40, 255]));
+    // Bottom-right tile starts at (56, 8 + 30 + 8 = 46).
+    assert_eq!(*collage.get_pixel(60, 50), Rgba([220, 220, 40, 255]));
+
+    undo.revert(outcome.undo_id.unwrap()).unwrap();
+    assert!(!out.exists());
+    assert!(img1.exists());
 }
