@@ -1,4 +1,6 @@
+pub mod ipc;
 pub mod macos;
+pub mod platform_tools;
 pub mod wayland;
 pub mod windows;
 
@@ -7,10 +9,14 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub use ipc::SummonIpc;
 pub use macos::MacOsBridge;
+pub use platform_tools::{
+    color_picker_command_candidates, config_dir, data_dir, screenshot_command_candidates,
+    CommandSpec,
+};
 pub use wayland::{
-    default_runtime_socket_path, parse_hyprctl_cursorpos, HyprlandCursorProvider, SummonIpc,
-    WaylandBridge,
+    default_runtime_socket_path, parse_hyprctl_cursorpos, HyprlandCursorProvider, WaylandBridge,
 };
 pub use windows::WindowsBridge;
 

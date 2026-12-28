@@ -1,4 +1,3 @@
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -77,8 +76,11 @@ fn unix_socket_ipc_round_trip() {
     assert!(!sock.exists(), "socket file should be cleaned up on drop");
 }
 
+#[cfg(unix)]
 #[test]
 fn stale_unix_socket_is_detected_and_recovered() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
     let sock = unique_socket_path("stale");
     // Simulate a previous process that bound the socket and crashed without unlinking it.
     {
@@ -88,7 +90,7 @@ fn stale_unix_socket_is_detected_and_recovered() {
     // Guard against parallel test threads calling fork()+exec() while `_dead_listener` was open,
     // which can briefly keep the listening fd alive until the sibling child finishes exec().
     for _ in 0..20 {
-        if std::os::unix::net::UnixStream::connect(&sock).is_err() {
+        if UnixStream::connect(&sock).is_err() {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -96,6 +98,32 @@ fn stale_unix_socket_is_detected_and_recovered() {
 
     // SummonIpc::bind must detect ConnectionRefused, unlink the stale socket, and bind cleanly.
     let server = SummonIpc::bind(&sock).expect("recover stale socket");
+    let req = SummonRequest {
+        paths: vec![PathBuf::from("/tmp/recovered.pdf")],
+        cursor: None,
+    };
+    SummonIpc::send(&sock, &req).expect("send after stale recovery");
+
+    let mut received = None;
+    for _ in 0..50 {
+        if let Some(msg) = server.try_recv().expect("try_recv") {
+            received = Some(msg);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(received, Some(req));
+}
+
+#[cfg(windows)]
+#[test]
+fn stale_port_file_is_detected_and_recovered() {
+    let sock = unique_socket_path("stale");
+    // Simulate a crashed process that left behind a port file pointing to an unused port.
+    std::fs::write(&sock, "1").expect("write stale port file");
+    assert!(sock.exists(), "stale port file should exist");
+
+    let server = SummonIpc::bind(&sock).expect("recover stale port file");
     let req = SummonRequest {
         paths: vec![PathBuf::from("/tmp/recovered.pdf")],
         cursor: None,
