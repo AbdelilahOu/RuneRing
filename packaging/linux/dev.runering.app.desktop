@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=RuneRing
+GenericName=Radial File & Utility Launcher
+Comment=GPU-accelerated radial menu and floating file shelf
+Exec=runering-app
+Icon=runering
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=radial;launcher;files;drop;convert;pdf;media;
+StartupNotify=false

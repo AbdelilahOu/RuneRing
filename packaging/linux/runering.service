@@ -1,0 +1,13 @@
+[Unit]
+Description=RuneRing radial launcher and file shelf
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/runering-app
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

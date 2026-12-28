@@ -1,0 +1,32 @@
+# Maintainer: RuneRing Contributors
+pkgname=runering
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="GPU-accelerated radial launcher and floating file shelf"
+arch=('x86_64' 'aarch64')
+url="https://github.com/anomalyco/RuneRing"
+license=('MIT' 'Apache-2.0')
+depends=('gcc-libs' 'glibc' 'wayland' 'libxkbcommon' 'vulkan-icd-loader')
+makedepends=('cargo' 'git')
+optdepends=(
+    'ffmpeg: video and audio transcoding actions'
+    'poppler: PDF page rendering via pdftoppm'
+    'hyprpicker: Wayland screen color picker'
+    'grim: Wayland screenshot capture'
+    'slurp: Wayland region selection for screenshots'
+)
+source=()
+sha256sums=()
+
+build() {
+    cd "$startdir/../.."
+    export RUSTUP_TOOLCHAIN=stable
+    cargo build --release --frozen -p runering-app
+}
+
+package() {
+    cd "$startdir/../.."
+    install -Dm755 target/release/runering-app "$pkgdir/usr/bin/runering-app"
+    install -Dm644 packaging/linux/dev.runering.app.desktop "$pkgdir/usr/share/applications/dev.runering.app.desktop"
+    install -Dm644 packaging/linux/runering.service "$pkgdir/usr/lib/systemd/user/runering.service"
+}

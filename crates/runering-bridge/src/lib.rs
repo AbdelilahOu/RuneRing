@@ -1,14 +1,18 @@
+pub mod macos;
 pub mod wayland;
+pub mod windows;
 
 use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub use macos::MacOsBridge;
 pub use wayland::{
     default_runtime_socket_path, parse_hyprctl_cursorpos, HyprlandCursorProvider, SummonIpc,
     WaylandBridge,
 };
+pub use windows::WindowsBridge;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CursorPos {
@@ -78,4 +82,23 @@ pub trait ShellBridge: Send + Sync {
     fn capabilities(&self) -> PlatformCapabilities;
     fn query_cursor(&self) -> Result<Option<CursorPos>, BridgeError>;
     fn default_socket_path(&self) -> PathBuf;
+}
+
+/// Returns the default [`ShellBridge`] implementation for the current target OS:
+/// - [`WaylandBridge`] on Linux and other Unix targets
+/// - [`MacOsBridge`] on macOS
+/// - [`WindowsBridge`] on Windows
+pub fn default_bridge() -> Box<dyn ShellBridge> {
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(MacOsBridge::new())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(WindowsBridge::new())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Box::new(WaylandBridge::new())
+    }
 }
