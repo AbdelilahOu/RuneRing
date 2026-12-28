@@ -107,6 +107,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "radial-overlay"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-fx",
+ "rune-light",
+ "rune-motion",
+]
+
+[[package]]
 name = "raw-window-handle"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -300,6 +310,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-fx"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=0d37cf922cfc#0d37cf922cfcb891d4fad74a70f79cd95b99cd72"
+dependencies = [
+ "bytemuck",
+ "rune-gpu",
+ "rune-motion",
+ "rune-staging",
+]
+
+[[package]]
 name = "rune-gpu"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=0d37cf922cfc#0d37cf922cfcb891d4fad74a70f79cd95b99cd72"
@@ -402,6 +423,16 @@ source = "git+https://github.com/anomalyco/rune?rev=0d37cf922cfc#0d37cf922cfcb89
 name = "rune-layout"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=0d37cf922cfc#0d37cf922cfcb891d4fad74a70f79cd95b99cd72"
+
+[[package]]
+name = "rune-light"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=0d37cf922cfc#0d37cf922cfcb891d4fad74a70f79cd95b99cd72"
+dependencies = [
+ "bytemuck",
+ "rune-gpu",
+ "rune-staging",
+]
 
 [[package]]
 name = "rune-media-av"

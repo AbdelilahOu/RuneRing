@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "0d37cf922cfc", features = ["keys-overlay"] }
-rune-fx = { git = "https://github.com/anomalyco/rune", rev = "0d37cf922cfc" }
-rune-light = { git = "https://github.com/anomalyco/rune", rev = "0d37cf922cfc" }
-rune-motion = { git = "https://github.com/anomalyco/rune", rev = "0d37cf922cfc" }
+rune = { workspace = true, features = ["keys-overlay"] }
+rune-fx = { workspace = true }
+rune-light = { workspace = true }
+rune-motion = { workspace = true }
