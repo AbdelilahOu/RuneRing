@@ -39,7 +39,14 @@ fn clockwise_cardinal_slices_from_twelve_oclock() {
     // 12 o'clock (0°) -> 0
     assert_eq!(geom.hit_test(0.0, -r, 4), HitResult::Slice(0));
     // 1:30 (45°) -> 0
-    assert_eq!(geom.hit_test(r * 0.7071, -r * 0.7071, 4), HitResult::Slice(0));
+    assert_eq!(
+        geom.hit_test(
+            r * std::f32::consts::FRAC_1_SQRT_2,
+            -r * std::f32::consts::FRAC_1_SQRT_2,
+            4
+        ),
+        HitResult::Slice(0)
+    );
     // 3 o'clock (90°) -> 1
     assert_eq!(geom.hit_test(r, 0.0, 4), HitResult::Slice(1));
     // 6 o'clock (180°) -> 2

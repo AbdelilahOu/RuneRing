@@ -894,12 +894,14 @@ pub fn build_fx_layers(
 
     match look.style {
         RingStyle::Ring => {
-            let mut ring_glow = GlowParams::default();
-            ring_glow.style = GlowStyle::Soft;
-            ring_glow.color = accent_rgb;
-            ring_glow.radius = 22.0 * bloom;
-            ring_glow.intensity = 0.42 * alpha;
-            ring_glow.occlusion = 0.0;
+            let ring_glow = GlowParams {
+                style: GlowStyle::Soft,
+                color: accent_rgb,
+                radius: 22.0 * bloom,
+                intensity: 0.42 * alpha,
+                occlusion: 0.0,
+                ..Default::default()
+            };
             let mut l = Fx::glow(ring_glow)
                 .on(FxShape::circle(center[0], center[1], sgeo.outer_radius - 2.0));
             l.time = time;
@@ -908,12 +910,14 @@ pub fn build_fx_layers(
         }
         RingStyle::Solar => {
             let hub_r = solar_hub_radius(sgeo);
-            let mut hub_glow = GlowParams::default();
-            hub_glow.style = GlowStyle::Soft;
-            hub_glow.color = accent_rgb;
-            hub_glow.radius = 18.0 * bloom;
-            hub_glow.intensity = 0.34 * alpha;
-            hub_glow.occlusion = 0.0;
+            let hub_glow = GlowParams {
+                style: GlowStyle::Soft,
+                color: accent_rgb,
+                radius: 18.0 * bloom,
+                intensity: 0.34 * alpha,
+                occlusion: 0.0,
+                ..Default::default()
+            };
             let mut hl = Fx::glow(hub_glow).on(FxShape::circle(center[0], center[1], hub_r));
             hl.time = time;
             hl.opacity = alpha;
@@ -925,12 +929,14 @@ pub fn build_fx_layers(
                 let ox = center[0] + orbit_r * cos;
                 let oy = center[1] + orbit_r * sin;
 
-                let mut orb_glow = GlowParams::default();
-                orb_glow.style = GlowStyle::Soft;
-                orb_glow.color = accent_rgb;
-                orb_glow.radius = 26.0 * bloom;
-                orb_glow.intensity = (0.68 * bulge.clamp(0.25, 1.2)) * alpha;
-                orb_glow.occlusion = 0.0;
+                let orb_glow = GlowParams {
+                    style: GlowStyle::Soft,
+                    color: accent_rgb,
+                    radius: 26.0 * bloom,
+                    intensity: (0.68 * bulge.clamp(0.25, 1.2)) * alpha,
+                    occlusion: 0.0,
+                    ..Default::default()
+                };
                 let mut ol = Fx::glow(orb_glow).on(FxShape::circle(ox, oy, 20.0 * bloom));
                 ol.time = time;
                 ol.opacity = alpha;
@@ -938,29 +944,33 @@ pub fn build_fx_layers(
             }
         }
         RingStyle::Glass => {
-            let mut aura = GlowParams::default();
-            aura.style = GlowStyle::Aura;
-            aura.color = accent_rgb;
-            aura.core = white_rgb;
-            aura.third = ice_rgb;
-            aura.radius = 16.0 * bloom;
-            aura.intensity = 0.52 * alpha;
-            aura.rim_width = 1.1;
-            aura.occlusion = 0.0;
+            let aura = GlowParams {
+                style: GlowStyle::Aura,
+                color: accent_rgb,
+                core: white_rgb,
+                third: ice_rgb,
+                radius: 16.0 * bloom,
+                intensity: 0.52 * alpha,
+                rim_width: 1.1,
+                occlusion: 0.0,
+                ..Default::default()
+            };
             let mut l =
                 Fx::glow(aura).on(FxShape::circle(center[0], center[1], sgeo.outer_radius));
             l.time = time;
             l.opacity = alpha;
             underlay.push(l);
 
-            let mut hub_glow = GlowParams::default();
-            hub_glow.style = GlowStyle::Neon;
-            hub_glow.color = white_rgb;
-            hub_glow.core = white_rgb;
-            hub_glow.radius = 10.0 * bloom;
-            hub_glow.intensity = 0.42 * alpha;
-            hub_glow.hot = 0.75;
-            hub_glow.occlusion = 0.0;
+            let hub_glow = GlowParams {
+                style: GlowStyle::Neon,
+                color: white_rgb,
+                core: white_rgb,
+                radius: 10.0 * bloom,
+                intensity: 0.42 * alpha,
+                hot: 0.75,
+                occlusion: 0.0,
+                ..Default::default()
+            };
             let mut hl =
                 Fx::glow(hub_glow).on(FxShape::circle(center[0], center[1], sgeo.inner_radius));
             hl.time = time;
@@ -968,15 +978,17 @@ pub fn build_fx_layers(
             highlight.push(hl);
         }
         RingStyle::Liquid => {
-            let mut base_glow = GlowParams::default();
-            base_glow.style = GlowStyle::Aura;
-            base_glow.color = accent_rgb;
-            base_glow.core = white_rgb;
-            base_glow.third = accent_rgb;
-            base_glow.radius = 22.0 * bloom;
-            base_glow.intensity = 0.58 * alpha;
-            base_glow.rim_width = 1.2;
-            base_glow.occlusion = 0.0;
+            let base_glow = GlowParams {
+                style: GlowStyle::Aura,
+                color: accent_rgb,
+                core: white_rgb,
+                third: accent_rgb,
+                radius: 22.0 * bloom,
+                intensity: 0.58 * alpha,
+                rim_width: 1.2,
+                occlusion: 0.0,
+                ..Default::default()
+            };
             let mut l = Fx::glow(base_glow)
                 .on(FxShape::circle(center[0], center[1], sgeo.outer_radius + 2.0));
             l.time = time;
@@ -989,12 +1001,14 @@ pub fn build_fx_layers(
                 let bx = center[0] + r * cos;
                 let by = center[1] + r * sin;
 
-                let mut drop_glow = GlowParams::default();
-                drop_glow.style = GlowStyle::Soft;
-                drop_glow.color = accent_rgb;
-                drop_glow.radius = 30.0 * bloom;
-                drop_glow.intensity = (0.72 * bulge.clamp(0.25, 1.2)) * alpha;
-                drop_glow.occlusion = 0.0;
+                let drop_glow = GlowParams {
+                    style: GlowStyle::Soft,
+                    color: accent_rgb,
+                    radius: 30.0 * bloom,
+                    intensity: (0.72 * bulge.clamp(0.25, 1.2)) * alpha,
+                    occlusion: 0.0,
+                    ..Default::default()
+                };
                 let mut dl = Fx::glow(drop_glow).on(FxShape::circle(bx, by, 14.0 * bloom));
                 dl.time = time;
                 dl.opacity = alpha;
@@ -1007,12 +1021,14 @@ pub fn build_fx_layers(
                 let tx = center[0] + sgeo.outer_radius * cos;
                 let ty = center[1] + sgeo.outer_radius * sin;
 
-                let mut tick_glow = GlowParams::default();
-                tick_glow.style = GlowStyle::Soft;
-                tick_glow.color = accent_rgb;
-                tick_glow.radius = 14.0 * bloom;
-                tick_glow.intensity = 0.36 * alpha;
-                tick_glow.occlusion = 0.0;
+                let tick_glow = GlowParams {
+                    style: GlowStyle::Soft,
+                    color: accent_rgb,
+                    radius: 14.0 * bloom,
+                    intensity: 0.36 * alpha,
+                    occlusion: 0.0,
+                    ..Default::default()
+                };
                 let mut tl = Fx::glow(tick_glow).on(FxShape::circle(tx, ty, 5.0 * bloom));
                 tl.time = time;
                 tl.opacity = alpha;
@@ -1296,18 +1312,10 @@ pub trait RadialFxState {
 
 /// GPU compositor wiring `rune-fx` glow/aura layers into `El::effect` slots
 /// while preserving transparent canvas output for both live overlays and headless `--snap`/`--strip`.
+#[derive(Default)]
 pub struct RadialCompositor {
     fx: Option<(rune::compose::DeviceKey, rune::wgpu::TextureFormat, FxRenderer)>,
     animating: bool,
-}
-
-impl Default for RadialCompositor {
-    fn default() -> Self {
-        Self {
-            fx: None,
-            animating: false,
-        }
-    }
 }
 
 impl<S: RadialFxState + 'static> rune::compose::Compositor<S> for RadialCompositor {

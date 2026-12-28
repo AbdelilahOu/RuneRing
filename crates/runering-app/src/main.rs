@@ -38,6 +38,8 @@ use runering_core::{
 };
 use runering_workers::{JobId, JobOutcome, JobStatus, UndoStore, WorkerPool};
 
+type EstimateInbox = Arc<Mutex<Vec<(u64, Result<u64, String>)>>>;
+
 #[derive(Default)]
 struct OverlayHandles {
     ring: Option<OverlayHandle<AppState>>,
@@ -82,7 +84,7 @@ struct AppState {
     undo_store: Arc<UndoStore>,
     job_inbox: Arc<Mutex<Vec<(JobId, JobStatus)>>>,
     clipboard_copy_inbox: Arc<Mutex<Vec<String>>>,
-    estimate_inbox: Arc<Mutex<Vec<(u64, Result<u64, String>)>>>,
+    estimate_inbox: EstimateInbox,
     cursor_ipc_enabled: bool,
     persist_enabled: bool,
     headless: bool,
@@ -474,7 +476,7 @@ impl AppState {
 
     fn ingest_os_clipboard_inner(&mut self, content: &ClipboardContent, announce: bool) {
         let entry = if let Some(first_file) = content.files().first() {
-            let kind = if route_files(&[first_file.clone()]) == RingCategory::Images {
+            let kind = if route_files(std::slice::from_ref(first_file)) == RingCategory::Images {
                 ClipboardKind::ImagePath
             } else {
                 ClipboardKind::FilePath
@@ -2236,9 +2238,11 @@ mod tests {
 
     #[test]
     fn clipboard_copy_and_toast_reveal_use_rune_tx_cross_platform() {
-        let mut state = AppState::default();
-        state.active_panel = ActivePanel::Clipboard;
-        state.clipboard = sample_clipboard_history();
+        let state = AppState {
+            active_panel: ActivePanel::Clipboard,
+            clipboard: sample_clipboard_history(),
+            ..Default::default()
+        };
         let target_entry = state.clipboard.entries()[0].clone();
 
         let mut rt = Runtime::new(
@@ -2299,8 +2303,10 @@ mod tests {
 
     #[test]
     fn slice_editor_opens_from_settings_and_mutates_slices() {
-        let mut state = AppState::default();
-        state.active_panel = ActivePanel::Settings;
+        let mut state = AppState {
+            active_panel: ActivePanel::Settings,
+            ..Default::default()
+        };
         state.handle_settings_action(SettingsPanelAction::OpenSliceEditor);
         assert_eq!(state.active_panel, ActivePanel::SliceEditor);
 
