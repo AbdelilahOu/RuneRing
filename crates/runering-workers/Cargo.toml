@@ -1,0 +1,20 @@
+[package]
+name = "runering-workers"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+fast_image_resize = "5"
+oxipng = { version = "9", default-features = false, features = ["parallel"] }
+rqrr = "0.9"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"
+qrcode = { version = "0.14", default-features = false }

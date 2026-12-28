@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/runering-core",
     "crates/runering-bridge",
+    "crates/runering-workers",
     "crates/runering-app",
     "spikes/radial-overlay",
 ]
