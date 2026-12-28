@@ -11,9 +11,10 @@ use runering_workers::{AiPackId, AiPackRegistry};
 
 use crate::apple_theme::{
     active_segment_fill, badge, body, body_semibold, caption, on_accent_label, section_label,
-    subtitle, title, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY,
-    RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL, RADIUS_SEGMENT_THUMB, RADIUS_SHEET, RADIUS_TRACK,
-    SEGMENT_TRACK_BG, SHEET_BG, SPECULAR_RIM, SYSTEM_BLUE, SYSTEM_GREEN, SYSTEM_ORANGE, SYSTEM_RED,
+    sheet_bg, subtitle, title, with_sheet_material, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY,
+    LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL,
+    RADIUS_SEGMENT_THUMB, RADIUS_SHEET, RADIUS_TRACK, SEGMENT_TRACK_BG, SPECULAR_RIM, SYSTEM_BLUE,
+    SYSTEM_GREEN, SYSTEM_ORANGE, SYSTEM_RED,
 };
 use crate::dispatch::ToolParams;
 use crate::radial::look_renderer::slice_icon_shape;
@@ -238,7 +239,7 @@ fn truncate_preview(raw: &str, max_chars: usize) -> String {
 pub fn render_clipboard_panel<S: 'static>(
     history: &ClipboardHistory,
     watching: bool,
-    _look: LookConfig,
+    look: LookConfig,
     on_action: impl Fn(&mut S, ClipboardPanelAction, &mut Tx) + Copy + 'static,
 ) -> El {
     let accent = SYSTEM_BLUE;
@@ -456,7 +457,7 @@ pub fn render_clipboard_panel<S: 'static>(
         .h_full()
         .px(8.0)
         .py(8.0)
-        .child(
+        .child(with_sheet_material(
             col()
                 .key("clipboard-panel")
                 .w_full()
@@ -465,12 +466,13 @@ pub fn render_clipboard_panel<S: 'static>(
                 .py(16.0)
                 .gap(12.0)
                 .radius(RADIUS_SHEET)
-                .fill(SHEET_BG)
+                .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(list)
                 .child(footer),
-        )
+            look.material,
+        ))
 }
 
 /// Renders the macOS System Settings–inspired Ring Settings sheet.
@@ -951,7 +953,7 @@ pub fn render_settings_panel<S: 'static>(
         .h_full()
         .px(8.0)
         .py(8.0)
-        .child(
+        .child(with_sheet_material(
             col()
                 .key("settings-panel")
                 .w_full()
@@ -960,7 +962,7 @@ pub fn render_settings_panel<S: 'static>(
                 .py(14.0)
                 .gap(10.0)
                 .radius(RADIUS_SHEET)
-                .fill(SHEET_BG)
+                .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(preview_banner)
@@ -1003,7 +1005,8 @@ pub fn render_settings_panel<S: 'static>(
                 )
                 .child(el().grow(1.0))
                 .child(footer),
-        )
+            look.material,
+        ))
 }
 
 fn tool_params_heading(tool: ToolId, fallback: &str) -> String {
@@ -1062,7 +1065,7 @@ fn param_segment<S: 'static>(
 pub fn render_tool_params_panel<S: 'static>(
     tp: &ToolParamsState,
     input_hint: &str,
-    _look: LookConfig,
+    look: LookConfig,
     get_rename_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, ToolParamsAction, &mut Tx) + Copy + 'static,
 ) -> El {
@@ -1503,7 +1506,7 @@ pub fn render_tool_params_panel<S: 'static>(
         .h_full()
         .px(8.0)
         .py(8.0)
-        .child(
+        .child(with_sheet_material(
             col()
                 .key("tool-params-panel")
                 .w_full()
@@ -1512,14 +1515,15 @@ pub fn render_tool_params_panel<S: 'static>(
                 .py(18.0)
                 .gap(14.0)
                 .radius(RADIUS_SHEET)
-                .fill(SHEET_BG)
+                .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(body_el)
                 .child(el().grow(1.0))
                 .child(actions)
                 .child(footer),
-        )
+            look.material,
+        ))
 }
 
 const EDITOR_CATEGORIES: [RingCategory; 6] = [
@@ -1535,7 +1539,7 @@ const EDITOR_CATEGORIES: [RingCategory; 6] = [
 pub fn render_slice_editor_panel<S: 'static>(
     config: &RingsConfig,
     editor: &SliceEditorState,
-    _look: LookConfig,
+    look: LookConfig,
     get_label_edit: fn(&mut S) -> &mut TextEdit,
     get_cmd_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, SliceEditorAction) + Copy + 'static,
@@ -1908,7 +1912,7 @@ pub fn render_slice_editor_panel<S: 'static>(
         .h_full()
         .px(8.0)
         .py(8.0)
-        .child(
+        .child(with_sheet_material(
             col()
                 .key("slice-editor-panel")
                 .w_full()
@@ -1917,14 +1921,15 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .py(14.0)
                 .gap(8.0)
                 .radius(RADIUS_SHEET)
-                .fill(SHEET_BG)
+                .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(tabs_row)
                 .child(list_col)
                 .child(add_form)
                 .child(footer),
-        )
+            look.material,
+        ))
 }
 
 fn ai_pack_icon(id: AiPackId) -> &'static str {
@@ -1954,7 +1959,7 @@ fn ai_pack_description(id: AiPackId) -> &'static str {
 /// Renders the Local AI Packs Manager macOS sheet (`ActivePanel::AiPacks`).
 pub fn render_ai_packs_panel<S: 'static>(
     statuses: &HashMap<AiPackId, AiPackUiStatus>,
-    _look: LookConfig,
+    look: LookConfig,
     on_action: impl Fn(&mut S, AiPacksPanelAction) + Copy + 'static,
 ) -> El {
     let accent = SYSTEM_BLUE;
@@ -2203,7 +2208,7 @@ pub fn render_ai_packs_panel<S: 'static>(
         .h_full()
         .px(8.0)
         .py(8.0)
-        .child(
+        .child(with_sheet_material(
             col()
                 .key("ai-packs-panel")
                 .w_full()
@@ -2212,10 +2217,11 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .py(16.0)
                 .gap(11.0)
                 .radius(RADIUS_SHEET)
-                .fill(SHEET_BG)
+                .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(list)
                 .child(footer),
-        )
+            look.material,
+        ))
 }

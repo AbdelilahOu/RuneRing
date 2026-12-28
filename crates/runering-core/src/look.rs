@@ -193,18 +193,18 @@ impl MaterialTokens {
         match material {
             RingMaterial::Clear => Self {
                 backdrop_alpha: 0.14,
-                surface_alpha: 0.56,
-                rim_alpha: 0.30,
-                blur_radius: 4.0,
+                surface_alpha: 0.26,
+                rim_alpha: 0.44,
+                blur_radius: 10.0,
             },
             RingMaterial::Frosted => Self {
-                backdrop_alpha: 0.34,
-                surface_alpha: 0.80,
-                rim_alpha: 0.22,
-                blur_radius: 14.0,
+                backdrop_alpha: 0.36,
+                surface_alpha: 0.52,
+                rim_alpha: 0.28,
+                blur_radius: 24.0,
             },
             RingMaterial::Solid => Self {
-                backdrop_alpha: 0.0,
+                backdrop_alpha: 0.92,
                 surface_alpha: 0.95,
                 rim_alpha: 0.16,
                 blur_radius: 0.0,
