@@ -22,6 +22,9 @@ pub enum WorkerError {
     #[error("Archive error: {0}")]
     Zip(String),
 
+    #[error("PDF processing error: {0}")]
+    Pdf(String),
+
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 
@@ -48,5 +51,11 @@ impl From<image::ImageError> for WorkerError {
 impl From<zip::result::ZipError> for WorkerError {
     fn from(err: zip::result::ZipError) -> Self {
         Self::Zip(err.to_string())
+    }
+}
+
+impl From<lopdf::Error> for WorkerError {
+    fn from(err: lopdf::Error) -> Self {
+        Self::Pdf(err.to_string())
     }
 }

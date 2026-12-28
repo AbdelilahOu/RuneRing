@@ -1,0 +1,258 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::tempdir;
+
+use runering_workers::tools::media::{
+    change_media_speed, compress_video, convert_audio, extract_audio, trim_media, video_to_gif,
+    AudioFormat, FfmpegRunner,
+};
+use runering_workers::{UndoStore, WorkerError};
+
+/// Generates a tiny 1-second 160x120 MP4 with a sine-wave audio track using host `ffmpeg`.
+fn generate_test_video(path: &Path) {
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=160x120:rate=15",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(path)
+        .output()
+        .expect("run ffmpeg to generate test video");
+    assert!(
+        status.status.success(),
+        "ffmpeg test video generation failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+}
+
+/// Generates a tiny 1-second WAV sine-wave audio file using host `ffmpeg`.
+fn generate_test_wav(path: &Path) {
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(path)
+        .output()
+        .expect("run ffmpeg to generate test wav");
+    assert!(
+        status.status.success(),
+        "ffmpeg test wav generation failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+}
+
+#[test]
+fn missing_ffmpeg_binary_returns_command_failed() {
+    let dir = tempdir().unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+    let dummy_video = dir.path().join("clip.mp4");
+    let dummy_audio = dir.path().join("tone.wav");
+    fs::write(&dummy_video, b"not-a-real-mp4").unwrap();
+    fs::write(&dummy_audio, b"not-a-real-wav").unwrap();
+
+    let runner = FfmpegRunner::with_binary("nonexistent-ffmpeg-bin");
+    assert!(!runner.is_available());
+
+    for res in [
+        runner.compress_video(&dummy_video, 28, &undo),
+        runner.trim_media(&dummy_video, 0.0, 1.0, &undo),
+        runner.video_to_gif(&dummy_video, 10, 120, &undo),
+        runner.extract_audio(&dummy_video, AudioFormat::Mp3, &undo),
+        runner.convert_audio(&dummy_audio, AudioFormat::Flac, &undo),
+        runner.change_media_speed(&dummy_video, 1.5, &undo),
+    ] {
+        match res {
+            Err(WorkerError::CommandFailed { cmd, status, stderr }) => {
+                assert_eq!(cmd, "nonexistent-ffmpeg-bin");
+                assert_eq!(status, None);
+                assert!(stderr.contains("not found"));
+            }
+            other => panic!("expected CommandFailed for missing binary, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn invalid_parameters_rejected_before_spawning_ffmpeg() {
+    let dir = tempdir().unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+    let dummy = dir.path().join("clip.mp4");
+    fs::write(&dummy, b"stub").unwrap();
+
+    // Using a nonexistent binary proves validation fails before spawning ffmpeg.
+    let runner = FfmpegRunner::with_binary("nonexistent-ffmpeg-bin");
+
+    assert!(matches!(
+        runner.compress_video(&dummy, 52, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.trim_media(&dummy, -0.5, 1.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.trim_media(&dummy, 0.0, 0.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.trim_media(&dummy, 0.0, -2.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.video_to_gif(&dummy, 0, 120, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.video_to_gif(&dummy, 10, 0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.change_media_speed(&dummy, 0.24, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.change_media_speed(&dummy, 4.1, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.change_media_speed(&dummy, f32::NAN, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn end_to_end_video_tools_and_undo() {
+    let runner = FfmpegRunner::new();
+    assert!(runner.is_available(), "host ffmpeg must be installed");
+
+    let dir = tempdir().unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+    let input = dir.path().join("sample.mp4");
+    generate_test_video(&input);
+
+    // 1. compress_video
+    let compressed = compress_video(&input, 30, &undo).unwrap();
+    let compressed_path = compressed.primary_output.expect("compressed output");
+    assert!(compressed_path.exists());
+    assert!(fs::metadata(&compressed_path).unwrap().len() > 0);
+    assert!(compressed_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("_compressed.mp4"));
+    undo.revert(compressed.undo_id.unwrap()).unwrap();
+    assert!(!compressed_path.exists());
+
+    // 2. trim_media
+    let trimmed = trim_media(&input, 0.0, 0.5, &undo).unwrap();
+    let trimmed_path = trimmed.primary_output.expect("trimmed output");
+    assert!(trimmed_path.exists());
+    assert!(fs::metadata(&trimmed_path).unwrap().len() > 0);
+    assert!(trimmed_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("_trimmed.mp4"));
+    undo.revert(trimmed.undo_id.unwrap()).unwrap();
+    assert!(!trimmed_path.exists());
+
+    // 3. video_to_gif
+    let gif = video_to_gif(&input, 10, 80, &undo).unwrap();
+    let gif_path = gif.primary_output.expect("gif output");
+    assert!(gif_path.exists());
+    let gif_bytes = fs::read(&gif_path).unwrap();
+    assert!(gif_bytes.starts_with(b"GIF89a") || gif_bytes.starts_with(b"GIF87a"));
+    undo.revert(gif.undo_id.unwrap()).unwrap();
+    assert!(!gif_path.exists());
+
+    // 4. extract_audio (WAV and M4A)
+    for fmt in [AudioFormat::Wav, AudioFormat::M4a] {
+        let extracted = extract_audio(&input, fmt, &undo).unwrap();
+        let audio_path = extracted.primary_output.expect("audio output");
+        assert!(audio_path.exists());
+        assert!(fs::metadata(&audio_path).unwrap().len() > 0);
+        assert_eq!(
+            audio_path.extension().and_then(|e| e.to_str()),
+            Some(fmt.extension())
+        );
+        undo.revert(extracted.undo_id.unwrap()).unwrap();
+        assert!(!audio_path.exists());
+    }
+
+    // 5. change_media_speed on video+audio (2.0x)
+    let sped = change_media_speed(&input, 2.0, &undo).unwrap();
+    let sped_path = sped.primary_output.expect("speed output");
+    assert!(sped_path.exists());
+    assert!(fs::metadata(&sped_path).unwrap().len() > 0);
+    assert!(sped_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("_speed.mp4"));
+    undo.revert(sped.undo_id.unwrap()).unwrap();
+    assert!(!sped_path.exists());
+
+    // Original input must remain completely untouched.
+    assert!(input.exists());
+}
+
+#[test]
+fn end_to_end_audio_tools_and_undo() {
+    let dir = tempdir().unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+    let wav = dir.path().join("tone.wav");
+    generate_test_wav(&wav);
+
+    // 1. convert_audio (WAV -> FLAC & MP3)
+    for fmt in [AudioFormat::Flac, AudioFormat::Mp3] {
+        let converted = convert_audio(&wav, fmt, &undo).unwrap();
+        let out_path = converted.primary_output.expect("converted output");
+        assert!(out_path.exists());
+        assert!(fs::metadata(&out_path).unwrap().len() > 0);
+        assert_eq!(
+            out_path.extension().and_then(|e| e.to_str()),
+            Some(fmt.extension())
+        );
+        undo.revert(converted.undo_id.unwrap()).unwrap();
+        assert!(!out_path.exists());
+    }
+
+    // 2. change_media_speed on audio-only at extremes (0.25x and 4.0x chained atempo)
+    for factor in [0.25_f32, 4.0_f32] {
+        let sped = change_media_speed(&wav, factor, &undo).unwrap();
+        let out_path = sped.primary_output.expect("speed audio output");
+        assert!(out_path.exists());
+        assert!(fs::metadata(&out_path).unwrap().len() > 0);
+        assert!(out_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("_speed.wav"));
+        undo.revert(sped.undo_id.unwrap()).unwrap();
+        assert!(!out_path.exists());
+    }
+
+    assert!(wav.exists());
+}
