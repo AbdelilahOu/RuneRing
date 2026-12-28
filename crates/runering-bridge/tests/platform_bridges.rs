@@ -1,8 +1,10 @@
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use runering_bridge::{
-    default_bridge, MacOsBridge, PlatformCapabilities, ShellBridge, WaylandBridge, WindowsBridge,
+    color_picker_command_candidates, config_dir, data_dir, default_bridge,
+    screenshot_command_candidates, CommandSpec, MacOsBridge, PlatformCapabilities, ShellBridge,
+    WaylandBridge, WindowsBridge,
 };
 
 #[test]
@@ -113,4 +115,89 @@ fn default_bridge_selects_active_platform_adapter() {
         bridge.default_socket_path().file_name(),
         Some(OsStr::new("runering.sock"))
     );
+}
+
+#[test]
+fn config_dir_and_data_dir_resolve_non_empty_runering_paths() {
+    let cfg = config_dir();
+    let data = data_dir();
+
+    assert!(!cfg.as_os_str().is_empty());
+    assert!(!data.as_os_str().is_empty());
+
+    let cfg_str = cfg.to_string_lossy().to_ascii_lowercase();
+    let data_str = data.to_string_lossy().to_ascii_lowercase();
+    assert!(
+        cfg_str.contains("runering"),
+        "expected config_dir to reference runering, got {cfg:?}"
+    );
+    assert!(
+        data_str.contains("runering"),
+        "expected data_dir to reference runering, got {data:?}"
+    );
+}
+
+#[test]
+fn screenshot_command_candidates_cover_linux_macos_and_windows() {
+    let out = Path::new("/tmp/captures/shot.png");
+
+    let linux = screenshot_command_candidates("linux", out);
+    assert_eq!(
+        linux,
+        vec![
+            CommandSpec::new(
+                "hyprshot",
+                ["-m", "region", "-o", "/tmp/captures", "-f", "shot.png"]
+            ),
+            CommandSpec::new("grim", ["/tmp/captures/shot.png"]),
+            CommandSpec::new("gnome-screenshot", ["-a", "-f", "/tmp/captures/shot.png"]),
+            CommandSpec::new("spectacle", ["-r", "-b", "-o", "/tmp/captures/shot.png"]),
+        ]
+    );
+
+    let macos = screenshot_command_candidates("macos", out);
+    assert_eq!(
+        macos,
+        vec![CommandSpec::new(
+            "screencapture",
+            ["-i", "/tmp/captures/shot.png"]
+        )]
+    );
+
+    let windows = screenshot_command_candidates("windows", out);
+    assert_eq!(
+        windows,
+        vec![CommandSpec::new("explorer", ["ms-screenclip:"])]
+    );
+
+    assert!(screenshot_command_candidates("unknown-os", out).is_empty());
+}
+
+#[test]
+fn color_picker_command_candidates_cover_linux_macos_and_windows() {
+    let linux = color_picker_command_candidates("linux");
+    assert_eq!(
+        linux,
+        vec![
+            CommandSpec::new("hyprpicker", ["-a"]),
+            CommandSpec::new("kcolorchooser", ["--print"]),
+        ]
+    );
+
+    let macos = color_picker_command_candidates("macos");
+    assert_eq!(
+        macos,
+        vec![CommandSpec::new("osascript", ["-e", "choose color"])]
+    );
+
+    let windows = color_picker_command_candidates("windows");
+    assert_eq!(
+        windows,
+        vec![CommandSpec::new(
+            "PowerToys.ColorPickerUI.exe",
+            Vec::<String>::new()
+        )]
+    );
+
+    assert!(color_picker_command_candidates("unknown-os").is_empty());
 }
