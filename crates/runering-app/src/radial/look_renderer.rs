@@ -263,11 +263,46 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
         "speed" => s
             .stroke([[3.0, 4.5], [7.5, 8.0], [3.0, 11.5]], w, color)
             .stroke([[8.5, 4.5], [13.0, 8.0], [8.5, 11.5]], w, color),
+        "pin" => s
+            .stroke([[5.0, 2.8], [11.0, 2.8]], w, color)
+            .stroke(
+                [
+                    [6.0, 2.8],
+                    [6.0, 7.2],
+                    [4.0, 9.5],
+                    [12.0, 9.5],
+                    [10.0, 7.2],
+                    [10.0, 2.8],
+                ],
+                1.45,
+                color,
+            )
+            .stroke([[8.0, 9.5], [8.0, 14.0]], 1.65, color),
         _ => s
             .rounded_rect([5.0, 5.0, 6.0, 6.0], 3.0, color)
             .stroke([[8.0, 2.0], [8.0, 4.0]], 1.3, color.alpha(0.7))
             .stroke([[8.0, 12.0], [8.0, 14.0]], 1.3, color.alpha(0.7)),
     }
+}
+
+fn solar_orbit_radius(geo: RadialGeometry) -> f32 {
+    geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.64
+}
+
+fn solar_hub_radius(geo: RadialGeometry) -> f32 {
+    (geo.inner_radius * 0.88).max(20.0)
+}
+
+fn solar_orb_radius(geo: RadialGeometry, n: usize) -> f32 {
+    let orbit_r = solar_orbit_radius(geo);
+    let max_by_chord = if n >= 2 {
+        let chord = 2.0 * orbit_r * (std::f32::consts::PI / n as f32).sin();
+        (chord * 0.42).max(14.0)
+    } else {
+        32.0
+    };
+    let max_by_radial = ((orbit_r - solar_hub_radius(geo)) * 0.52).max(14.0);
+    max_by_chord.min(max_by_radial).min(33.0)
 }
 
 /// Builds the GPU vector `Shape` for the ring body, dividers, active wedge, and rim highlights.
@@ -381,6 +416,118 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 1.2,
                 LineCap::Round,
                 Color::WHITE.alpha((rim_alpha + 0.04).min(0.45)),
+            );
+        }
+
+        RingStyle::Solar => {
+            let orbit_r = solar_orbit_radius(geo);
+            let hub_r = solar_hub_radius(geo);
+            let base_orb_r = solar_orb_radius(geo, n);
+
+            // Subtle orbital guide circle connecting the orbiting orbs.
+            let orbit_guide = geo.circle_polygon(center, orbit_r, 80);
+            shape = shape.stroke_with(
+                orbit_guide,
+                true,
+                1.0,
+                LineCap::Round,
+                if drop_active {
+                    accent.alpha(0.65 * alpha)
+                } else {
+                    Color::WHITE.alpha(0.08 * alpha)
+                },
+            );
+
+            // Orbiting circular orbs positioned at mid-radius.
+            let base_fill = Color::srgb(0x141720).alpha(mat_alpha);
+            let bulge_k = p.bulge.clamp(0.0, 1.35);
+            for i in 0..n {
+                let Some(mid) = RadialGeometry::sector_mid_angle(i, n) else {
+                    continue;
+                };
+                let (sin, cos) = mid.sin_cos();
+                let orb_center = [center[0] + orbit_r * cos, center[1] + orbit_r * sin];
+                let is_hovered = p.hovered == Some(i);
+                let orb_r = if is_hovered {
+                    base_orb_r * (1.0 + 0.14 * bulge_k)
+                } else {
+                    base_orb_r
+                };
+
+                // Soft shadow behind each orb.
+                let shadow = geo.circle_polygon(orb_center, orb_r + 2.5, 44);
+                shape = shape.fill(shadow, Color::BLACK.alpha(0.32 * alpha));
+
+                let orb_poly = geo.circle_polygon(orb_center, orb_r, 48);
+                let fill = if is_hovered {
+                    Color {
+                        r: base_fill.r * 0.42 + accent.r * 0.36,
+                        g: base_fill.g * 0.42 + accent.g * 0.36,
+                        b: base_fill.b * 0.42 + accent.b * 0.36,
+                        a: (mat_alpha + 0.14).min(0.96),
+                    }
+                } else {
+                    base_fill
+                };
+                shape = shape.fill(orb_poly.clone(), fill);
+
+                if is_hovered {
+                    // Inner accent sheen + crisp accent border + detached outer accent ring.
+                    let sheen_grad = ShapeGradient::radial(
+                        orb_center,
+                        orb_r.max(4.0),
+                        [
+                            (0.0, accent.alpha(0.28 * alpha)),
+                            (1.0, Color::TRANSPARENT),
+                        ],
+                    );
+                    let orb_path = push_closed_contour(Path::new(), &orb_poly);
+                    shape = shape.fill_path_gradient_with(
+                        &orb_path,
+                        FillRule::EvenOdd,
+                        sheen_grad,
+                    );
+                    shape = shape.stroke_with(
+                        orb_poly,
+                        true,
+                        2.1,
+                        LineCap::Round,
+                        accent.alpha(0.96 * alpha),
+                    );
+                    let outer_halo = geo.circle_polygon(orb_center, orb_r + 4.2, 52);
+                    shape = shape.stroke_with(
+                        outer_halo,
+                        true,
+                        1.5,
+                        LineCap::Round,
+                        accent.alpha(0.58 * alpha),
+                    );
+                } else {
+                    shape = shape.stroke_with(
+                        orb_poly,
+                        true,
+                        1.1,
+                        LineCap::Round,
+                        Color::WHITE.alpha((rim_alpha + 0.02).min(0.38)),
+                    );
+                }
+            }
+
+            // Detached dark center hub.
+            let hub_shadow = geo.circle_polygon(center, hub_r + 3.5, 56);
+            shape = shape.fill(hub_shadow, Color::BLACK.alpha(0.36 * alpha));
+            let hub = geo.circle_polygon(center, hub_r, 56);
+            shape = shape.fill(hub.clone(), Color::srgb(0x0B0D12).alpha(0.94 * alpha));
+            shape = shape.stroke_with(
+                hub,
+                true,
+                if drop_active { 2.2 } else { 1.3 },
+                LineCap::Round,
+                if drop_active || p.hovered.is_some() {
+                    accent.alpha(0.60 * alpha)
+                } else {
+                    Color::WHITE.alpha((rim_alpha + 0.06).min(0.42))
+                },
             );
         }
 
@@ -587,6 +734,84 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 accent.alpha(0.45 * alpha),
             );
         }
+
+        RingStyle::Mono => {
+            // Minimal flat dark circular ring with NO wedge dividers.
+            let shadow_outer = geo.circle_polygon(center, geo.outer_radius + 3.0, 72);
+            let shadow_inner = geo.circle_polygon(center, (geo.inner_radius - 1.5).max(4.0), 48);
+            let shadow_path = push_closed_contour(
+                push_closed_contour(Path::new(), &shadow_outer),
+                &shadow_inner,
+            );
+            shape = shape.fill_path_with(
+                &shadow_path,
+                FillRule::EvenOdd,
+                Color::BLACK.alpha(0.28 * alpha),
+            );
+
+            let outer = geo.circle_polygon(center, geo.outer_radius, 80);
+            let inner = geo.circle_polygon(center, geo.inner_radius, 56);
+            let body = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
+            shape = shape.fill_path_with(
+                &body,
+                FillRule::EvenOdd,
+                Color::srgb(0x101218).alpha((mat_alpha + 0.05).min(0.94)),
+            );
+
+            // Clean minimal outer rim.
+            shape = shape.stroke_with(
+                outer,
+                true,
+                if drop_active { 2.2 } else { 1.0 },
+                LineCap::Round,
+                if drop_active {
+                    accent.alpha(0.92 * alpha)
+                } else {
+                    Color::WHITE.alpha((rim_alpha * 0.85).max(0.14))
+                },
+            );
+
+            // Thin crisp radial tick indicator on the outer rim tracking the hovered sector angle.
+            let tick_angle = p
+                .hovered
+                .and_then(|idx| RadialGeometry::sector_mid_angle(idx, n))
+                .or(p.bulge_angle);
+            if let Some(angle) = tick_angle {
+                let (sin, cos) = angle.sin_cos();
+                let r0 = geo.outer_radius - 11.0 * p.bloom;
+                let r1 = geo.outer_radius + 2.0 * p.bloom;
+                let p0 = [center[0] + r0 * cos, center[1] + r0 * sin];
+                let p1 = [center[0] + r1 * cos, center[1] + r1 * sin];
+                shape = shape.segment(p0, p1, 2.4, LineCap::Round, accent.alpha(0.96 * alpha));
+
+                // Subtle short rim arc framing the tick.
+                let rim_arc = geo.arc_polyline(
+                    center,
+                    angle - 0.14,
+                    angle + 0.14,
+                    geo.outer_radius,
+                    12,
+                );
+                shape = shape.stroke_with(
+                    rim_arc,
+                    false,
+                    1.8,
+                    LineCap::Round,
+                    accent.alpha(0.72 * alpha),
+                );
+            }
+
+            // Minimal flat dark center hub.
+            let hub = geo.circle_polygon(center, geo.inner_radius - 1.0, 56);
+            shape = shape.fill(hub.clone(), Color::srgb(0x090B0F).alpha(0.95 * alpha));
+            shape = shape.stroke_with(
+                hub,
+                true,
+                1.0,
+                LineCap::Round,
+                Color::WHITE.alpha(0.14 * alpha),
+            );
+        }
     }
 
     shape
@@ -625,6 +850,37 @@ pub fn build_fx_layers(
             l.time = time;
             l.opacity = alpha;
             underlay.push(l);
+        }
+        RingStyle::Solar => {
+            let hub_r = solar_hub_radius(sgeo);
+            let mut hub_glow = GlowParams::default();
+            hub_glow.style = GlowStyle::Soft;
+            hub_glow.color = accent_rgb;
+            hub_glow.radius = 18.0 * bloom;
+            hub_glow.intensity = 0.34 * alpha;
+            hub_glow.occlusion = 0.0;
+            let mut hl = Fx::glow(hub_glow).on(FxShape::circle(center[0], center[1], hub_r));
+            hl.time = time;
+            hl.opacity = alpha;
+            underlay.push(hl);
+
+            if let Some(angle) = bulge_angle {
+                let orbit_r = solar_orbit_radius(sgeo);
+                let (sin, cos) = angle.sin_cos();
+                let ox = center[0] + orbit_r * cos;
+                let oy = center[1] + orbit_r * sin;
+
+                let mut orb_glow = GlowParams::default();
+                orb_glow.style = GlowStyle::Soft;
+                orb_glow.color = accent_rgb;
+                orb_glow.radius = 26.0 * bloom;
+                orb_glow.intensity = (0.68 * bulge.clamp(0.25, 1.2)) * alpha;
+                orb_glow.occlusion = 0.0;
+                let mut ol = Fx::glow(orb_glow).on(FxShape::circle(ox, oy, 20.0 * bloom));
+                ol.time = time;
+                ol.opacity = alpha;
+                underlay.push(ol);
+            }
         }
         RingStyle::Glass => {
             let mut aura = GlowParams::default();
@@ -690,6 +946,24 @@ pub fn build_fx_layers(
                 underlay.push(dl);
             }
         }
+        RingStyle::Mono => {
+            if let Some(angle) = bulge_angle {
+                let (sin, cos) = angle.sin_cos();
+                let tx = center[0] + sgeo.outer_radius * cos;
+                let ty = center[1] + sgeo.outer_radius * sin;
+
+                let mut tick_glow = GlowParams::default();
+                tick_glow.style = GlowStyle::Soft;
+                tick_glow.color = accent_rgb;
+                tick_glow.radius = 14.0 * bloom;
+                tick_glow.intensity = 0.36 * alpha;
+                tick_glow.occlusion = 0.0;
+                let mut tl = Fx::glow(tick_glow).on(FxShape::circle(tx, ty, 5.0 * bloom));
+                tl.time = time;
+                tl.opacity = alpha;
+                underlay.push(tl);
+            }
+        }
     }
 
     (underlay, highlight)
@@ -720,19 +994,25 @@ pub fn build_radial_wheel_el<S: 'static>(
     );
 
     // 2. Backdrop blur layer governed by MaterialTokens (`Clear` / `Frosted` / `Solid`).
+    // For `Solar`, keep the gaps between orbiting orbs transparent by blurring only the detached hub.
     let effective_blur = if p.look.style == RingStyle::Glass && tokens.blur_radius < 8.0 {
         8.0
     } else {
         tokens.blur_radius
     };
     if effective_blur > 0.5 {
-        let d = geo.outer_radius * 2.0;
+        let backdrop_r = if p.look.style == RingStyle::Solar {
+            solar_hub_radius(geo)
+        } else {
+            geo.outer_radius
+        };
+        let d = backdrop_r * 2.0;
         root = root.child(
             el()
                 .key("material-backdrop")
-                .absolute(center[0] - geo.outer_radius, center[1] - geo.outer_radius)
+                .absolute(center[0] - backdrop_r, center[1] - backdrop_r)
                 .size(d, d)
-                .radius(geo.outer_radius)
+                .radius(backdrop_r)
                 .fill(Color::srgb(0x0E121A).alpha(tokens.backdrop_alpha * p.bloom.clamp(0.0, 1.0)))
                 .backdrop_blur(BackdropBlur::new(effective_blur)),
         );
@@ -761,7 +1041,9 @@ pub fn build_radial_wheel_el<S: 'static>(
     if content_alpha > 0.02 {
         for (idx, slice) in p.slices.iter().enumerate() {
             let is_hovered = p.hovered == Some(idx);
-            let radial_frac = if p.look.style == RingStyle::Liquid && is_hovered {
+            let radial_frac = if p.look.style == RingStyle::Solar {
+                0.64
+            } else if p.look.style == RingStyle::Liquid && is_hovered {
                 0.56 + 0.08 * p.bulge
             } else if is_hovered {
                 0.54
@@ -773,13 +1055,24 @@ pub fn build_radial_wheel_el<S: 'static>(
             };
             let icon_color = if is_hovered {
                 accent.alpha(content_alpha)
+            } else if p.look.style == RingStyle::Mono {
+                Color::WHITE.alpha(0.62 * content_alpha)
             } else {
                 Color::WHITE.alpha(0.84 * content_alpha)
             };
             let label_color = if is_hovered {
                 Color::WHITE.alpha(content_alpha)
+            } else if p.look.style == RingStyle::Mono {
+                Color::WHITE.alpha(0.48 * content_alpha)
             } else {
                 Color::WHITE.alpha(0.68 * content_alpha)
+            };
+            let label_size = if p.look.style == RingStyle::Solar {
+                if is_hovered { 9.5 } else { 8.6 }
+            } else if is_hovered {
+                10.5
+            } else {
+                9.5
             };
 
             let badge = col()
@@ -792,7 +1085,7 @@ pub fn build_radial_wheel_el<S: 'static>(
                 .child(
                     text(slice.label.as_str())
                         .font(TextStyle::new(
-                            if is_hovered { 10.5 } else { 9.5 },
+                            label_size,
                             if is_hovered { 650.0 } else { 500.0 },
                         ))
                         .color(label_color),
@@ -801,6 +1094,11 @@ pub fn build_radial_wheel_el<S: 'static>(
         }
 
         // 6. Center hub readout.
+        let mono_count_sub = if n == 1 {
+            "1 action".to_owned()
+        } else {
+            format!("{n} actions")
+        };
         let (hub_title, hub_sub) = match p.phase {
             OverlayPhase::DropTargetActive => ("Drop Files".to_owned(), p.category.name().to_owned()),
             OverlayPhase::Executing(id) => (format!("Job #{id}"), "Running".to_owned()),
@@ -810,21 +1108,30 @@ pub fn build_radial_wheel_el<S: 'static>(
             ),
             _ => {
                 if let Some(idx) = p.hovered.filter(|&i| i < n) {
-                    (
-                        p.slices[idx].label.clone(),
-                        format!("{} · {}", p.category.name(), p.look.style.name()),
-                    )
+                    let sub = if p.look.style == RingStyle::Mono {
+                        mono_count_sub
+                    } else {
+                        format!("{} · {}", p.category.name(), p.look.style.name())
+                    };
+                    (p.slices[idx].label.clone(), sub)
                 } else {
-                    (
-                        p.category.name().to_owned(),
-                        format!("{} · {}", p.look.style.name(), p.look.material.name()),
-                    )
+                    let sub = if p.look.style == RingStyle::Mono {
+                        mono_count_sub
+                    } else {
+                        format!("{} · {}", p.look.style.name(), p.look.material.name())
+                    };
+                    (p.category.name().to_owned(), sub)
                 }
             }
         };
 
-        let hub_w = (geo.inner_radius * 1.72).max(20.0);
-        let hub_h = (geo.inner_radius * 1.72).max(20.0);
+        let hub_base_r = if p.look.style == RingStyle::Solar {
+            solar_hub_radius(geo)
+        } else {
+            geo.inner_radius
+        };
+        let hub_w = (hub_base_r * 1.72).max(20.0);
+        let hub_h = (hub_base_r * 1.72).max(20.0);
         let hub_content = col()
             .key("center-hub")
             .absolute(center[0] - hub_w * 0.5, center[1] - hub_h * 0.5)

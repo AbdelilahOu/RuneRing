@@ -5,13 +5,14 @@ use runering_core::{
 
 use crate::radial::look_renderer::accent_to_color;
 
-/// Active floating panel opened from the Starter Ring.
+/// Active floating panel opened from a ring action.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActivePanel {
     #[default]
     None,
     Clipboard,
     Settings,
+    Shelf,
 }
 
 /// Interactive actions emitted by the Clipboard History panel.
@@ -323,8 +324,8 @@ pub fn render_settings_panel<S: 'static>(
             .color(Color::WHITE),
         );
 
-    // Style selector row
-    let mut style_row = row().key("settings-style-row").w_full().gap(8.0);
+    // Style selector row (compact pills for all 5 Luma Ring styles)
+    let mut style_row = row().key("settings-style-row").w_full().gap(6.0);
     for style in RingStyle::ALL {
         let active = look.style == style;
         style_row = style_row.child(
@@ -334,6 +335,7 @@ pub fn render_settings_panel<S: 'static>(
                 .label(style.name())
                 .grow(1.0)
                 .h(34.0)
+                .px(4.0)
                 .center()
                 .radius(10.0)
                 .fill(if active {
@@ -352,7 +354,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::SetStyle(style)))
                 .child(
                     text(style.name())
-                        .font(TextStyle::new(11.0, if active { 680.0 } else { 540.0 }))
+                        .font(TextStyle::new(10.5, if active { 680.0 } else { 540.0 }))
                         .color(if active { Color::WHITE } else { Color::WHITE.alpha(0.76) }),
                 ),
         );
