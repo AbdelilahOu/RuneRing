@@ -2,7 +2,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use rune::shape::{FillRule, Gradient as ShapeGradient, LineCap, Path, Shape};
 use rune::{BackdropBlur, Color, El, TextStyle, Tx, canvas, col, effect, el, row, text};
-use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, GlowParams, GlowStyle, Shape as FxShape};
+use rune_fx::{FxFrame, FxLayer, FxOptions, FxRenderer};
 use rune_light::{Glass, GlassSettings};
 use runering_core::{
     AccentColor, LIQUID_BULGE_PX, LookConfig, OverlayPhase, RadialGeometry, RingCategory,
@@ -795,21 +795,6 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             );
             shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
 
-            // Strictly interior frosted-white halo radiating outward from inner center ring into the glass body.
-            let inner_glow_grad = ShapeGradient::radial(
-                center,
-                (geo.inner_radius + 18.0 * p.bloom).max(4.0),
-                [
-                    (
-                        (geo.inner_radius / (geo.inner_radius + 18.0 * p.bloom).max(1.0))
-                            .clamp(0.1, 0.95),
-                        Color::WHITE.alpha(0.22 * alpha),
-                    ),
-                    (1.0, Color::TRANSPARENT),
-                ],
-            );
-            shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, inner_glow_grad);
-
             // Subtle 0.75px glass radial dividers.
             for i in 0..n {
                 let Some((a0, _)) = RadialGeometry::sector_angles(i, n) else {
@@ -925,8 +910,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 Color::WHITE.alpha((rim_alpha + 0.24).min(0.56)),
             );
 
-            // Neutral graphite hub + signature frosted-white luminous inner ring.
-            let hub_fill = geo.circle_polygon(center, geo.inner_radius - 2.0, 60);
+            // Neutral graphite hub + crisp simple Apple hairline inner border.
+            let hub_fill = geo.circle_polygon(center, geo.inner_radius, 64);
             let hub_path = push_closed_contour(Path::new(), &hub_fill);
             let hub_grad = ShapeGradient::radial(
                 [center[0] - geo.inner_radius * 0.2, center[1] - geo.inner_radius * 0.2],
@@ -937,30 +922,12 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
-
-            let frosted_ring_outer = geo.circle_polygon(center, geo.inner_radius + 1.5, 68);
-            let frosted_ring_core = geo.circle_polygon(center, geo.inner_radius, 68);
-            let frosted_ring_inner = geo.circle_polygon(center, geo.inner_radius - 1.6, 68);
             shape = shape.stroke_with(
-                frosted_ring_outer,
-                true,
-                3.0,
-                LineCap::Round,
-                Color::WHITE.alpha(0.30 * alpha),
-            );
-            shape = shape.stroke_with(
-                frosted_ring_core,
-                true,
-                1.6,
-                LineCap::Round,
-                LABEL_PRIMARY.alpha(0.90 * alpha),
-            );
-            shape = shape.stroke_with(
-                frosted_ring_inner,
+                inner,
                 true,
                 1.0,
                 LineCap::Round,
-                Color::WHITE.alpha(0.40 * alpha),
+                Color::WHITE.alpha((rim_alpha + 0.08).min(0.26)),
             );
         }
 
@@ -1190,47 +1157,19 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
 
 /// Builds the `rune-fx` GPU effect layers for the compositor.
 ///
-/// ZERO outer underlay halos are emitted so no glow ever spills outside `R_outer`
-/// or clips against the overlay bounds. Only `Glass` emits a strictly interior,
-/// radius-clamped frosted-white hub highlight well inside `R_outer`.
+/// Currently returns empty underlay/highlight layers so all 5 radial styles render
+/// with crisp, glow-free Apple hairline borders and zero outer or center bloom halos.
 #[allow(clippy::too_many_arguments)]
 pub fn build_fx_layers(
-    geo: RadialGeometry,
-    center: [f32; 2],
-    look: LookConfig,
-    bloom: f32,
+    _geo: RadialGeometry,
+    _center: [f32; 2],
+    _look: LookConfig,
+    _bloom: f32,
     _bulge: f32,
     _bulge_angle: Option<f32>,
-    time: f32,
+    _time: f32,
 ) -> (Vec<FxLayer>, Vec<FxLayer>) {
-    let sgeo = geo.scaled(bloom);
-    let alpha = bloom.clamp(0.0, 1.0);
-    let white_rgb = rune_fx::rgb(0xFFFFFF);
-
-    let underlay = Vec::new();
-    let mut highlight = Vec::new();
-
-    if look.style == RingStyle::Glass {
-        // Strictly interior frosted-white hub glow (radius 8px around inner_radius ~54px,
-        // remaining well inside outer_radius 148px with zero outer bleed).
-        let hub_glow = GlowParams {
-            style: GlowStyle::Neon,
-            color: white_rgb,
-            core: white_rgb,
-            radius: 8.0 * bloom,
-            intensity: 0.36 * alpha,
-            hot: 0.78,
-            occlusion: 0.0,
-            ..Default::default()
-        };
-        let mut hl =
-            Fx::glow(hub_glow).on(FxShape::circle(center[0], center[1], sgeo.inner_radius));
-        hl.time = time;
-        hl.opacity = alpha;
-        highlight.push(hl);
-    }
-
-    (underlay, highlight)
+    (Vec::new(), Vec::new())
 }
 
 /// Builds the complete Rune `El` tree for the radial wheel (effects + vector ring + slice badges + center hub).
