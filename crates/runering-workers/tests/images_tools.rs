@@ -1,0 +1,177 @@
+use std::fs;
+use std::path::Path;
+
+use image::{GrayImage, Luma, Rgb, RgbImage, Rgba, RgbaImage};
+use qrcode::QrCode;
+use runering_workers::tools::images::{
+    compress_image, convert_image, crop_image, decode_qr, estimate_compressed_size, resize_image,
+    ImageFormatTarget,
+};
+use runering_workers::{UndoStore, WorkerError};
+use tempfile::tempdir;
+
+fn create_test_png(path: &Path, width: u32, height: u32) {
+    let img = RgbaImage::from_fn(width, height, |x, y| {
+        Rgba([
+            ((x * 255) / width.max(1)) as u8,
+            ((y * 255) / height.max(1)) as u8,
+            (((x + y) * 127) / (width + height).max(1)) as u8,
+            255,
+        ])
+    });
+    img.save(path).unwrap();
+}
+
+fn create_test_jpg(path: &Path, width: u32, height: u32) {
+    let img = RgbImage::from_fn(width, height, |x, y| {
+        Rgb([
+            ((x * 255) / width.max(1)) as u8,
+            ((y * 255) / height.max(1)) as u8,
+            ((x ^ y) & 0xff) as u8,
+        ])
+    });
+    img.save(path).unwrap();
+}
+
+fn create_qr_png(path: &Path, payload: &str) {
+    let code = QrCode::new(payload.as_bytes()).unwrap();
+    let modules = code.width();
+    let scale = 8usize;
+    let quiet = 4usize;
+    let size = (modules + quiet * 2) * scale;
+    let mut img = GrayImage::from_pixel(size as u32, size as u32, Luma([255u8]));
+
+    for y in 0..modules {
+        for x in 0..modules {
+            if code[(x, y)] == qrcode::Color::Dark {
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let px = ((x + quiet) * scale + dx) as u32;
+                        let py = ((y + quiet) * scale + dy) as u32;
+                        img.put_pixel(px, py, Luma([0u8]));
+                    }
+                }
+            }
+        }
+    }
+
+    img.save(path).unwrap();
+}
+
+#[test]
+fn convert_png_to_jpg_and_webp_records_undo() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("sample.png");
+    create_test_png(&input, 64, 48);
+    let undo = UndoStore::open_in_memory().unwrap();
+
+    let jpg_outcome = convert_image(&input, ImageFormatTarget::Jpg, &undo).unwrap();
+    let jpg_path = jpg_outcome.primary_output.expect("jpg output path");
+    assert_eq!(jpg_path.extension().and_then(|e| e.to_str()), Some("jpg"));
+    let decoded_jpg = image::open(&jpg_path).unwrap();
+    assert_eq!((decoded_jpg.width(), decoded_jpg.height()), (64, 48));
+
+    let webp_outcome = convert_image(&input, ImageFormatTarget::Webp, &undo).unwrap();
+    let webp_path = webp_outcome.primary_output.expect("webp output path");
+    assert_eq!(webp_path.extension().and_then(|e| e.to_str()), Some("webp"));
+    let decoded_webp = image::open(&webp_path).unwrap();
+    assert_eq!((decoded_webp.width(), decoded_webp.height()), (64, 48));
+
+    undo.revert(jpg_outcome.undo_id.unwrap()).unwrap();
+    assert!(!jpg_path.exists());
+    assert!(input.exists());
+
+    undo.revert(webp_outcome.undo_id.unwrap()).unwrap();
+    assert!(!webp_path.exists());
+}
+
+#[test]
+fn compress_image_and_estimate_size_match_exactly() {
+    let dir = tempdir().unwrap();
+    let png_input = dir.path().join("graphic.png");
+    let jpg_input = dir.path().join("photo.jpg");
+    create_test_png(&png_input, 96, 96);
+    create_test_jpg(&jpg_input, 96, 96);
+    let undo = UndoStore::open_in_memory().unwrap();
+
+    // PNG compression via oxipng
+    let est_png = estimate_compressed_size(&png_input, 80).unwrap();
+    let png_outcome = compress_image(&png_input, 80, &undo).unwrap();
+    let png_out = png_outcome.primary_output.unwrap();
+    assert!(png_out.exists());
+    assert_ne!(png_out, png_input);
+    assert_eq!(fs::metadata(&png_out).unwrap().len(), est_png);
+    undo.revert(png_outcome.undo_id.unwrap()).unwrap();
+    assert!(!png_out.exists());
+
+    // JPEG compression via JpegEncoder
+    let est_jpg = estimate_compressed_size(&jpg_input, 65).unwrap();
+    let jpg_outcome = compress_image(&jpg_input, 65, &undo).unwrap();
+    let jpg_out = jpg_outcome.primary_output.unwrap();
+    assert!(jpg_out.exists());
+    assert_ne!(jpg_out, jpg_input);
+    assert_eq!(fs::metadata(&jpg_out).unwrap().len(), est_jpg);
+    undo.revert(jpg_outcome.undo_id.unwrap()).unwrap();
+    assert!(!jpg_out.exists());
+}
+
+#[test]
+fn resize_image_produces_exact_dimensions() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("banner.png");
+    create_test_png(&input, 120, 80);
+    let undo = UndoStore::open_in_memory().unwrap();
+
+    let outcome = resize_image(&input, 60, 40, &undo).unwrap();
+    let out = outcome.primary_output.unwrap();
+    let resized = image::open(&out).unwrap();
+    assert_eq!((resized.width(), resized.height()), (60, 40));
+
+    let err = resize_image(&input, 0, 40, &undo);
+    assert!(matches!(err, Err(WorkerError::InvalidInput(_))));
+
+    undo.revert(outcome.undo_id.unwrap()).unwrap();
+    assert!(!out.exists());
+}
+
+#[test]
+fn crop_image_exact_dimensions_and_bounds_validation() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("scene.png");
+    create_test_png(&input, 100, 80);
+    let undo = UndoStore::open_in_memory().unwrap();
+
+    let outcome = crop_image(&input, 10, 15, 40, 30, &undo).unwrap();
+    let out = outcome.primary_output.unwrap();
+    let cropped = image::open(&out).unwrap();
+    assert_eq!((cropped.width(), cropped.height()), (40, 30));
+
+    // Zero-dimension crop rejected
+    assert!(matches!(
+        crop_image(&input, 0, 0, 0, 10, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    // Out-of-bounds crop rejected
+    assert!(matches!(
+        crop_image(&input, 90, 10, 20, 20, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        crop_image(&input, 10, 70, 20, 20, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+
+    undo.revert(outcome.undo_id.unwrap()).unwrap();
+    assert!(!out.exists());
+}
+
+#[test]
+fn decode_qr_reads_generated_qr_png() {
+    let dir = tempdir().unwrap();
+    let qr_path = dir.path().join("code.png");
+    let expected = "https://runering.app/test?id=121";
+    create_qr_png(&qr_path, expected);
+
+    let payloads = decode_qr(&qr_path).unwrap();
+    assert_eq!(payloads, vec![expected.to_string()]);
+}

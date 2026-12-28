@@ -4,6 +4,7 @@
 pub mod error;
 pub mod runner;
 pub mod save;
+pub mod tools;
 pub mod undo;
 
 pub use error::WorkerError;
