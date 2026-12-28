@@ -5,6 +5,7 @@ use runering_core::{
 };
 use runering_workers::tools::images::ImageFormatTarget;
 use runering_workers::tools::media::AudioFormat;
+use runering_workers::updater::ReleaseInfo;
 
 use crate::dispatch::ToolParams;
 use crate::radial::look_renderer::{accent_to_color, slice_icon_shape};
@@ -36,6 +37,25 @@ pub enum ClipboardPanelAction {
     Close,
 }
 
+/// UI state for the automatic update checker & verified self-updater.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UpdateUiState {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(ReleaseInfo),
+    Installing,
+    Installed {
+        version: String,
+    },
+    PackageManaged {
+        version: String,
+        url: String,
+    },
+    Error(String),
+}
+
 /// Interactive actions emitted by the Ring Settings panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPanelAction {
@@ -43,6 +63,10 @@ pub enum SettingsPanelAction {
     SetMaterial(RingMaterial),
     SetAccent(AccentColor),
     OpenSliceEditor,
+    ToggleAutoCheckUpdates,
+    CheckForUpdates,
+    InstallUpdate,
+    OpenReleaseUrl,
     Close,
 }
 
@@ -439,9 +463,12 @@ pub fn render_clipboard_panel<S: 'static>(
         .child(footer)
 }
 
-/// Renders the Starter Ring Settings panel with live Style, Material, and Accent controls.
+/// Renders the Starter Ring Settings panel with live Style, Material, Accent, and Update controls.
 pub fn render_settings_panel<S: 'static>(
     look: LookConfig,
+    current_version: &str,
+    auto_check_updates: bool,
+    update_state: &UpdateUiState,
     on_action: impl Fn(&mut S, SettingsPanelAction) + Copy + 'static,
 ) -> El {
     let accent = accent_to_color(look.accent);
@@ -508,17 +535,17 @@ pub fn render_settings_panel<S: 'static>(
     let preview_banner = row()
         .key("settings-live-preview")
         .w_full()
-        .h(40.0)
+        .h(34.0)
         .px(12.0)
         .gap(10.0)
         .center_y()
-        .radius(12.0)
+        .radius(11.0)
         .fill(accent.alpha(0.12))
         .border(1.0, accent.alpha(0.50))
         .child(
             el().key("settings-preview-dot")
-                .size(12.0, 12.0)
-                .radius(6.0)
+                .size(11.0, 11.0)
+                .radius(5.5)
                 .fill(accent),
         )
         .child(
@@ -529,7 +556,7 @@ pub fn render_settings_panel<S: 'static>(
                 look.accent.name()
             ))
             .key("settings-preview-label")
-            .font(TextStyle::new(11.5, 620.0))
+            .font(TextStyle::new(11.0, 620.0))
             .color(Color::WHITE),
         );
 
@@ -543,10 +570,10 @@ pub fn render_settings_panel<S: 'static>(
                 .role("button")
                 .label(style.name())
                 .grow(1.0)
-                .h(34.0)
+                .h(30.0)
                 .px(4.0)
                 .center()
-                .radius(10.0)
+                .radius(9.0)
                 .fill(if active {
                     accent.alpha(0.24)
                 } else {
@@ -563,7 +590,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::SetStyle(style)))
                 .child(
                     text(style.name())
-                        .font(TextStyle::new(10.5, if active { 680.0 } else { 540.0 }))
+                        .font(TextStyle::new(10.0, if active { 680.0 } else { 540.0 }))
                         .color(if active { Color::WHITE } else { Color::WHITE.alpha(0.76) }),
                 ),
         );
@@ -582,9 +609,9 @@ pub fn render_settings_panel<S: 'static>(
                 .role("button")
                 .label(material.name())
                 .grow(1.0)
-                .h(34.0)
+                .h(30.0)
                 .center()
-                .radius(10.0)
+                .radius(9.0)
                 .fill(if active {
                     accent.alpha(0.24)
                 } else {
@@ -603,7 +630,7 @@ pub fn render_settings_panel<S: 'static>(
                 })
                 .child(
                     text(material.name())
-                        .font(TextStyle::new(11.0, if active { 680.0 } else { 540.0 }))
+                        .font(TextStyle::new(10.5, if active { 680.0 } else { 540.0 }))
                         .color(if active { Color::WHITE } else { Color::WHITE.alpha(0.76) }),
                 ),
         );
@@ -629,10 +656,10 @@ pub fn render_settings_panel<S: 'static>(
                 .role("button")
                 .label(preset.name())
                 .grow(1.0)
-                .h(54.0)
+                .h(46.0)
                 .center()
-                .gap(5.0)
-                .radius(11.0)
+                .gap(4.0)
+                .radius(10.0)
                 .fill(if active {
                     swatch_color.alpha(0.20)
                 } else {
@@ -648,8 +675,8 @@ pub fn render_settings_panel<S: 'static>(
                 )
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::SetAccent(preset)))
                 .child(
-                    el().size(16.0, 16.0)
-                        .radius(8.0)
+                    el().size(14.0, 14.0)
+                        .radius(7.0)
                         .fill(swatch_color)
                         .border(1.0, Color::WHITE.alpha(0.35)),
                 )
@@ -661,6 +688,189 @@ pub fn render_settings_panel<S: 'static>(
         );
     }
 
+    // Compact UPDATES section
+    let (status_text, status_color) = match update_state {
+        UpdateUiState::Idle => ("Ready to check".to_owned(), Color::WHITE.alpha(0.62)),
+        UpdateUiState::Checking => ("Checking for updates…".to_owned(), accent),
+        UpdateUiState::UpToDate => ("Up to date".to_owned(), Color::srgb(0x4ADE80)),
+        UpdateUiState::Available(rel) => (
+            format!("Update v{} available", rel.version),
+            accent,
+        ),
+        UpdateUiState::Installing => ("Installing update…".to_owned(), accent),
+        UpdateUiState::Installed { version } => (
+            format!("Updated to v{version} · restart to apply"),
+            Color::srgb(0x4ADE80),
+        ),
+        UpdateUiState::PackageManaged { version, .. } => (
+            format!("v{version} available (package-managed)"),
+            Color::srgb(0xFBBF24),
+        ),
+        UpdateUiState::Error(msg) => (
+            truncate_preview(msg, 34),
+            Color::srgb(0xF87171),
+        ),
+    };
+
+    let auto_color = if auto_check_updates {
+        Color::srgb(0x4ADE80)
+    } else {
+        Color::WHITE.alpha(0.50)
+    };
+
+    let mut update_actions = row()
+        .key("settings-updates-actions")
+        .w_full()
+        .center_y()
+        .gap(6.0)
+        .child(
+            row()
+                .key("settings-auto-update-btn")
+                .role("button")
+                .label(if auto_check_updates {
+                    "Auto: On"
+                } else {
+                    "Auto: Off"
+                })
+                .h(26.0)
+                .px(9.0)
+                .gap(5.0)
+                .center()
+                .radius(9.0)
+                .fill(if auto_check_updates {
+                    auto_color.alpha(0.15)
+                } else {
+                    Color::WHITE.alpha(0.06)
+                })
+                .border(
+                    1.0,
+                    if auto_check_updates {
+                        auto_color.alpha(0.65)
+                    } else {
+                        Color::WHITE.alpha(0.16)
+                    },
+                )
+                .on_press(move |s: &mut S| {
+                    on_action(s, SettingsPanelAction::ToggleAutoCheckUpdates)
+                })
+                .child(el().size(6.0, 6.0).radius(3.0).fill(auto_color))
+                .child(
+                    text(if auto_check_updates {
+                        "Auto: On"
+                    } else {
+                        "Auto: Off"
+                    })
+                    .font(TextStyle::new(9.5, 640.0))
+                    .color(if auto_check_updates {
+                        auto_color
+                    } else {
+                        Color::WHITE.alpha(0.72)
+                    }),
+                ),
+        )
+        .child(
+            row()
+                .key("settings-check-updates-btn")
+                .role("button")
+                .label("Check")
+                .h(26.0)
+                .px(10.0)
+                .center()
+                .radius(9.0)
+                .fill(Color::WHITE.alpha(0.10))
+                .border(1.0, Color::WHITE.alpha(0.18))
+                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::CheckForUpdates))
+                .child(
+                    text("Check")
+                        .font(TextStyle::new(9.5, 620.0))
+                        .color(Color::WHITE),
+                ),
+        );
+
+    match update_state {
+        UpdateUiState::Available(rel) => {
+            update_actions = update_actions.child(
+                row()
+                    .key("settings-install-update-btn")
+                    .role("button")
+                    .label(format!("Install v{}", rel.version))
+                    .grow(1.0)
+                    .h(26.0)
+                    .px(10.0)
+                    .center()
+                    .radius(9.0)
+                    .fill(accent.alpha(0.24))
+                    .border(1.2, accent.alpha(0.88))
+                    .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::InstallUpdate))
+                    .child(
+                        text(format!("Install v{}", rel.version))
+                            .font(TextStyle::new(9.5, 680.0))
+                            .color(Color::WHITE),
+                    ),
+            );
+        }
+        UpdateUiState::PackageManaged { .. } => {
+            update_actions = update_actions.child(
+                row()
+                    .key("settings-open-release-btn")
+                    .role("button")
+                    .label("Open Release")
+                    .grow(1.0)
+                    .h(26.0)
+                    .px(10.0)
+                    .center()
+                    .radius(9.0)
+                    .fill(accent.alpha(0.20))
+                    .border(1.0, accent.alpha(0.75))
+                    .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenReleaseUrl))
+                    .child(
+                        text("Open Release")
+                            .font(TextStyle::new(9.5, 660.0))
+                            .color(accent),
+                    ),
+            );
+        }
+        _ => {}
+    }
+
+    let updates_card = col()
+        .key("settings-updates-card")
+        .w_full()
+        .px(10.0)
+        .py(8.0)
+        .gap(7.0)
+        .radius(11.0)
+        .fill(Color::WHITE.alpha(0.05))
+        .border(1.0, Color::WHITE.alpha(0.11))
+        .child(
+            row()
+                .key("settings-updates-status-row")
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    row()
+                        .key("settings-version-pill")
+                        .h(18.0)
+                        .px(6.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(Color::WHITE.alpha(0.10))
+                        .child(
+                            text(format!("v{current_version}"))
+                                .font(TextStyle::new(9.0, 680.0))
+                                .color(Color::WHITE.alpha(0.88)),
+                        ),
+                )
+                .child(
+                    text(status_text)
+                        .key("settings-updates-status-text")
+                        .font(TextStyle::new(10.0, 580.0))
+                        .color(status_color),
+                ),
+        )
+        .child(update_actions);
+
     let footer = text("Shortcuts: S style · M material · A accent · Esc close")
         .key("settings-footer")
         .font(TextStyle::new(9.5, 480.0))
@@ -668,10 +878,10 @@ pub fn render_settings_panel<S: 'static>(
 
     col()
         .key("settings-panel")
-        .size(384.0, 384.0)
-        .px(18.0)
-        .py(18.0)
-        .gap(13.0)
+        .size(384.0, 444.0)
+        .px(16.0)
+        .py(15.0)
+        .gap(10.0)
         .radius(20.0)
         .fill(Color::srgb(0x0D111A).alpha(0.95))
         .border(1.25, accent.alpha(0.42))
@@ -680,7 +890,7 @@ pub fn render_settings_panel<S: 'static>(
         .child(
             col()
                 .w_full()
-                .gap(6.0)
+                .gap(5.0)
                 .child(
                     text("STYLE")
                         .font(TextStyle::new(9.5, 680.0))
@@ -691,7 +901,7 @@ pub fn render_settings_panel<S: 'static>(
         .child(
             col()
                 .w_full()
-                .gap(6.0)
+                .gap(5.0)
                 .child(
                     text("MATERIAL")
                         .font(TextStyle::new(9.5, 680.0))
@@ -702,13 +912,24 @@ pub fn render_settings_panel<S: 'static>(
         .child(
             col()
                 .w_full()
-                .gap(6.0)
+                .gap(5.0)
                 .child(
                     text("ACCENT")
                         .font(TextStyle::new(9.5, 680.0))
                         .color(Color::WHITE.alpha(0.55)),
                 )
                 .child(accent_row),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(5.0)
+                .child(
+                    text("UPDATES")
+                        .font(TextStyle::new(9.5, 680.0))
+                        .color(Color::WHITE.alpha(0.55)),
+                )
+                .child(updates_card),
         )
         .child(footer)
 }

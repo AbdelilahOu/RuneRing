@@ -15,6 +15,10 @@ oxipng = { version = "9", default-features = false, features = ["parallel"] }
 rqrr = "0.9"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 lopdf = "0.34"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+sha2 = "0.10"
+tar = "0.4"
+flate2 = "1"
 
 [dev-dependencies]
 tempfile = "3"

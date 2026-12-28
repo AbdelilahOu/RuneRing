@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use dispatch::ToolParams;
 use panels::{
     ActivePanel, ClipboardPanelAction, SLICE_ICON_PRESETS, SettingsPanelAction, SliceEditorAction,
-    SliceEditorState, ToolParamsAction, ToolParamsState, render_clipboard_panel,
+    SliceEditorState, ToolParamsAction, ToolParamsState, UpdateUiState, render_clipboard_panel,
     render_settings_panel, render_slice_editor_panel, render_tool_params_panel,
 };
 use shelf::{FileShelfState, ShelfPanelAction, render_file_shelf_panel};
@@ -36,7 +36,10 @@ use runering_core::{
     RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction, SliceKind,
     ToolId, load_rings_config, route_files, save_rings_config, step_overlay_phase,
 };
-use runering_workers::{JobId, JobOutcome, JobStatus, UndoStore, WorkerPool};
+use runering_workers::{
+    ApplyOutcome, DEFAULT_GITHUB_REPO, JobId, JobOutcome, JobStatus, ReleaseInfo, UndoStore,
+    UpdateCheckResult, WorkerPool, check_for_update, download_and_apply_update,
+};
 
 type EstimateInbox = Arc<Mutex<Vec<(u64, Result<u64, String>)>>>;
 
@@ -85,6 +88,8 @@ struct AppState {
     job_inbox: Arc<Mutex<Vec<(JobId, JobStatus)>>>,
     clipboard_copy_inbox: Arc<Mutex<Vec<String>>>,
     estimate_inbox: EstimateInbox,
+    update_state: UpdateUiState,
+    update_inbox: Arc<Mutex<Vec<UpdateUiState>>>,
     cursor_ipc_enabled: bool,
     persist_enabled: bool,
     headless: bool,
@@ -248,6 +253,8 @@ impl Default for AppState {
             job_inbox: Arc::default(),
             clipboard_copy_inbox: Arc::default(),
             estimate_inbox: Arc::default(),
+            update_state: UpdateUiState::Idle,
+            update_inbox: Arc::default(),
             cursor_ipc_enabled,
             persist_enabled,
             headless,
@@ -888,10 +895,167 @@ impl AppState {
             SettingsPanelAction::OpenSliceEditor => {
                 self.active_panel = ActivePanel::SliceEditor;
             }
+            SettingsPanelAction::ToggleAutoCheckUpdates => {
+                self.config.auto_check_updates = !self.config.auto_check_updates;
+                self.persist_rings_config_async();
+            }
+            SettingsPanelAction::CheckForUpdates => {
+                self.start_update_check();
+            }
+            SettingsPanelAction::InstallUpdate => {
+                self.start_update_install();
+            }
+            SettingsPanelAction::OpenReleaseUrl => {
+                if let UpdateUiState::PackageManaged { url, .. } = &self.update_state {
+                    self.open_url_async(url.clone());
+                } else if let UpdateUiState::Available(rel) = &self.update_state {
+                    self.open_url_async(rel.html_url.clone());
+                }
+            }
             SettingsPanelAction::Close => {
                 self.active_panel = ActivePanel::None;
             }
         }
+    }
+
+    fn update_auth_token() -> Option<String> {
+        std::env::var("RUNERING_UPDATE_TOKEN")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| {
+                std::env::var("GH_TOKEN")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+            })
+    }
+
+    fn start_update_check(&mut self) {
+        if matches!(
+            self.update_state,
+            UpdateUiState::Checking | UpdateUiState::Installing
+        ) {
+            return;
+        }
+        self.update_state = UpdateUiState::Checking;
+        let inbox = self.update_inbox.clone();
+        let handles = self.handles.clone();
+        let token = Self::update_auth_token();
+        let current = env!("CARGO_PKG_VERSION").to_owned();
+
+        self.workers.submit(
+            move || {
+                let next = match check_for_update(DEFAULT_GITHUB_REPO, &current, token.as_deref()) {
+                    Ok(UpdateCheckResult::UpToDate { .. }) => UpdateUiState::UpToDate,
+                    Ok(UpdateCheckResult::UpdateAvailable(rel)) => UpdateUiState::Available(rel),
+                    Err(err) => UpdateUiState::Error(err.to_string()),
+                };
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push(next);
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_update_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn start_update_install(&mut self) {
+        let UpdateUiState::Available(release) = self.update_state.clone() else {
+            return;
+        };
+        self.update_state = UpdateUiState::Installing;
+        let inbox = self.update_inbox.clone();
+        let handles = self.handles.clone();
+        let token = Self::update_auth_token();
+
+        self.workers.submit(
+            move || {
+                let next = match std::env::current_exe() {
+                    Ok(current_exe) => {
+                        match download_and_apply_update(&release, &current_exe, token.as_deref()) {
+                            Ok(ApplyOutcome::Applied { version, .. }) => {
+                                UpdateUiState::Installed { version }
+                            }
+                            Ok(ApplyOutcome::PackageManaged {
+                                version, html_url, ..
+                            }) => UpdateUiState::PackageManaged {
+                                version,
+                                url: html_url,
+                            },
+                            Err(err) => UpdateUiState::Error(err.to_string()),
+                        }
+                    }
+                    Err(err) => UpdateUiState::Error(format!("Cannot locate executable: {err}")),
+                };
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push(next);
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_update_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn drain_update_results(&mut self) -> bool {
+        let results: Vec<UpdateUiState> = match self.update_inbox.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return false,
+        };
+        if results.is_empty() {
+            return false;
+        }
+        for state in results {
+            self.update_state = state;
+        }
+        true
+    }
+
+    fn open_url_async(&self, url: String) {
+        self.workers.submit(
+            move || {
+                let opener = if cfg!(target_os = "macos") {
+                    "open"
+                } else if cfg!(target_os = "windows") {
+                    "cmd"
+                } else {
+                    "xdg-open"
+                };
+                let mut cmd = std::process::Command::new(opener);
+                if cfg!(target_os = "windows") {
+                    cmd.args(["/C", "start", "", &url]);
+                } else {
+                    cmd.arg(&url);
+                }
+                let _ = cmd.spawn();
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
     }
 
     fn handle_slice_editor_action(&mut self, action: SliceEditorAction) {
@@ -1172,6 +1336,9 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if s.drain_estimate_results() {
         changed = true;
     }
+    if s.drain_update_results() {
+        changed = true;
+    }
     if s.clipboard_watch_enabled && !s.headless && now >= s.next_clipboard_poll {
         s.next_clipboard_poll = now + 2.0;
         tx.wake_at(s.next_clipboard_poll);
@@ -1268,9 +1435,15 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                 .child(panel);
         }
         ActivePanel::Settings => {
-            let panel = render_settings_panel(s.look, |state: &mut AppState, act| {
-                state.handle_settings_action(act);
-            });
+            let panel = render_settings_panel(
+                s.look,
+                env!("CARGO_PKG_VERSION"),
+                s.config.auto_check_updates,
+                &s.update_state,
+                |state: &mut AppState, act| {
+                    state.handle_settings_action(act);
+                },
+            );
             return el()
                 .key("runering-root")
                 .w_full()
@@ -1604,6 +1777,32 @@ fn app_spec() -> AppSpec<AppState> {
                 );
                 s.active_panel = ActivePanel::Settings;
             }),
+            ("settings-update", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Starter,
+                    None,
+                );
+                s.config.auto_check_updates = true;
+                s.update_state = UpdateUiState::Available(ReleaseInfo {
+                    version: "0.2.0".to_owned(),
+                    tag: "v0.2.0".to_owned(),
+                    html_url: "https://github.com/AbdelilahOu/RuneRing/releases/tag/v0.2.0"
+                        .to_owned(),
+                    asset_name: "runering-linux-x86_64.tar.gz".to_owned(),
+                    asset_url: "https://github.com/AbdelilahOu/RuneRing/releases/download/v0.2.0/runering-linux-x86_64.tar.gz"
+                        .to_owned(),
+                    checksums_url: Some(
+                        "https://github.com/AbdelilahOu/RuneRing/releases/download/v0.2.0/SHA256SUMS.txt"
+                            .to_owned(),
+                    ),
+                    release_notes: "Cross-platform verified auto-updater.".to_owned(),
+                });
+                s.active_panel = ActivePanel::Settings;
+            }),
             ("slice-editor", |s| {
                 configure_scene(
                     s,
@@ -1799,6 +1998,13 @@ fn main() {
     );
 
     handles.lock().unwrap().ring = Some(overlay.clone());
+
+    // Trigger one background update check on live startup if enabled in rings.toml.
+    overlay.update(|state, _tx| {
+        if !state.headless && state.config.auto_check_updates {
+            state.start_update_check();
+        }
+    });
 
     // System tray icon & menu (live mode only).
     let app_handle = app.handle();
@@ -2370,5 +2576,63 @@ mod tests {
         // Ingesting identical content again is a no-op.
         state.ingest_os_clipboard_background(&clip);
         assert_eq!(state.clipboard.entries().len(), before_len + 1);
+    }
+
+    #[test]
+    fn settings_auto_update_toggle_and_state_transitions() {
+        let mut state = AppState {
+            active_panel: ActivePanel::Settings,
+            ..Default::default()
+        };
+        assert!(state.config.auto_check_updates);
+        assert_eq!(state.update_state, UpdateUiState::Idle);
+
+        state.handle_settings_action(SettingsPanelAction::ToggleAutoCheckUpdates);
+        assert!(!state.config.auto_check_updates);
+        state.handle_settings_action(SettingsPanelAction::ToggleAutoCheckUpdates);
+        assert!(state.config.auto_check_updates);
+
+        // Simulate inbox transitions from background updater worker.
+        let sample_release = ReleaseInfo {
+            version: "0.2.0".to_owned(),
+            tag: "v0.2.0".to_owned(),
+            html_url: "https://github.com/AbdelilahOu/RuneRing/releases/tag/v0.2.0".to_owned(),
+            asset_name: "runering-linux-x86_64.tar.gz".to_owned(),
+            asset_url: "https://example.com/runering-linux-x86_64.tar.gz".to_owned(),
+            checksums_url: Some("https://example.com/SHA256SUMS.txt".to_owned()),
+            release_notes: "Release notes".to_owned(),
+        };
+        state
+            .update_inbox
+            .lock()
+            .unwrap()
+            .push(UpdateUiState::Available(sample_release.clone()));
+        assert!(state.drain_update_results());
+        assert_eq!(state.update_state, UpdateUiState::Available(sample_release));
+
+        state.update_inbox.lock().unwrap().push(UpdateUiState::Installed {
+            version: "0.2.0".to_owned(),
+        });
+        assert!(state.drain_update_results());
+        assert_eq!(
+            state.update_state,
+            UpdateUiState::Installed {
+                version: "0.2.0".to_owned()
+            }
+        );
+
+        state
+            .update_inbox
+            .lock()
+            .unwrap()
+            .push(UpdateUiState::PackageManaged {
+                version: "0.2.0".to_owned(),
+                url: "https://github.com/AbdelilahOu/RuneRing/releases/tag/v0.2.0".to_owned(),
+            });
+        assert!(state.drain_update_results());
+        assert!(matches!(
+            state.update_state,
+            UpdateUiState::PackageManaged { .. }
+        ));
     }
 }
