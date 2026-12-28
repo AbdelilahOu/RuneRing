@@ -83,8 +83,11 @@ impl SummonIpc {
     pub fn try_recv(&self) -> Result<Option<SummonRequest>, BridgeError> {
         match self.listener.accept() {
             Ok((stream, _)) => {
-                stream.set_nonblocking(false)?;
-                stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+                // On macOS/BSD, setting socket options after the client already wrote and closed
+                // its half of the Unix socket can return EINVAL even though buffered bytes are
+                // still readable; best-effort configure blocking + read timeout.
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
                 let bytes = reader.read_line(&mut line)?;
@@ -152,8 +155,11 @@ impl SummonIpc {
     pub fn try_recv(&self) -> Result<Option<SummonRequest>, BridgeError> {
         match self.listener.accept() {
             Ok((stream, _)) => {
-                stream.set_nonblocking(false)?;
-                stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+                // On macOS/BSD, setting socket options after the client already wrote and closed
+                // its half of the Unix socket can return EINVAL even though buffered bytes are
+                // still readable; best-effort configure blocking + read timeout.
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
                 let bytes = reader.read_line(&mut line)?;

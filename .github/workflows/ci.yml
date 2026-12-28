@@ -42,6 +42,8 @@ jobs:
             libxkbcommon-dev \
             libwayland-dev \
             libdbus-1-dev \
+            libvulkan1 \
+            mesa-vulkan-drivers \
             ffmpeg \
             poppler-utils
 
