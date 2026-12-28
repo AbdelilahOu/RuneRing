@@ -1,3 +1,4 @@
+pub mod drag_peek;
 pub mod ipc;
 pub mod macos;
 pub mod platform_tools;
@@ -9,16 +10,21 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub use drag_peek::{
+    default_drag_peek_monitor, DragPeekAction, DragPeekMonitor, DragPeekSample,
+    DragPeekStateMachine, DragPeekSupport, DEFAULT_HOLD_MS,
+};
 pub use ipc::SummonIpc;
-pub use macos::MacOsBridge;
+pub use macos::{MacOsBridge, MacOsDragPeekMonitor};
 pub use platform_tools::{
     color_picker_command_candidates, config_dir, data_dir, screenshot_command_candidates,
     CommandSpec,
 };
 pub use wayland::{
     default_runtime_socket_path, parse_hyprctl_cursorpos, HyprlandCursorProvider, WaylandBridge,
+    WaylandDragPeekMonitor,
 };
-pub use windows::WindowsBridge;
+pub use windows::{WindowsBridge, WindowsDragPeekMonitor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CursorPos {

@@ -22,6 +22,7 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
+use crate::drag_peek::{DragPeekMonitor, DragPeekSample, DragPeekSupport};
 use crate::{BridgeError, CursorPos, PlatformCapabilities, ShellBridge};
 
 /// macOS [`ShellBridge`] implementation.
@@ -62,5 +63,96 @@ impl ShellBridge for MacOsBridge {
     fn default_socket_path(&self) -> PathBuf {
         let tmpdir = std::env::var_os("TMPDIR");
         Self::socket_path_from_tmpdir(tmpdir.as_deref())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod native {
+    const K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE: i32 = 0;
+    const K_CG_EVENT_FLAG_MASK_ALTERNATE: u64 = 0x0008_0000;
+    const K_CG_MOUSE_BUTTON_LEFT: u32 = 0;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceFlagsState(state_id: i32) -> u64;
+        fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+    }
+
+    pub fn is_option_held() -> bool {
+        // SAFETY: CGEventSourceFlagsState is a thread-safe CoreGraphics C query taking a
+        // scalar state ID and returning a bitmask with no pointer dereferences.
+        let flags =
+            unsafe { CGEventSourceFlagsState(K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE) };
+        (flags & K_CG_EVENT_FLAG_MASK_ALTERNATE) != 0
+    }
+
+    pub fn is_left_button_held() -> bool {
+        // SAFETY: CGEventSourceButtonState is a thread-safe CoreGraphics C query taking
+        // scalar identifiers and returning a bool.
+        unsafe {
+            CGEventSourceButtonState(
+                K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE,
+                K_CG_MOUSE_BUTTON_LEFT,
+            )
+        }
+    }
+}
+
+/// macOS drag+modifier peek monitor backed by CoreGraphics `CGEventSourceFlagsState`.
+#[derive(Clone, Debug, Default)]
+pub struct MacOsDragPeekMonitor {
+    staged_paths: Vec<PathBuf>,
+}
+
+impl MacOsDragPeekMonitor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Updates the file paths observed from the active drag pasteboard.
+    pub fn set_staged_paths(&mut self, paths: Vec<PathBuf>) {
+        self.staged_paths = paths;
+    }
+
+    /// Returns the currently staged drag file paths.
+    pub fn staged_paths(&self) -> &[PathBuf] {
+        &self.staged_paths
+    }
+
+    /// Queries whether the macOS Option (`⌥`) modifier key is currently held.
+    /// Returns `false` on non-macOS hosts.
+    pub fn is_option_held(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            native::is_option_held()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+}
+
+impl DragPeekMonitor for MacOsDragPeekMonitor {
+    fn support(&self) -> DragPeekSupport {
+        DragPeekSupport::Supported
+    }
+
+    fn poll_sample(&mut self, now_ms: u64) -> Option<DragPeekSample> {
+        #[cfg(target_os = "macos")]
+        {
+            Some(DragPeekSample {
+                now_ms,
+                modifier_held: native::is_option_held(),
+                drag_active: native::is_left_button_held(),
+                paths: self.staged_paths.clone(),
+                cursor: None,
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = now_ms;
+            None
+        }
     }
 }
