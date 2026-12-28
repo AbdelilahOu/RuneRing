@@ -8,26 +8,38 @@ use crate::RadialGeometry;
 pub enum RingStyle {
     #[default]
     Ring,
+    Solar,
     Glass,
     Liquid,
+    Mono,
 }
 
 impl RingStyle {
-    pub const ALL: [Self; 3] = [Self::Ring, Self::Glass, Self::Liquid];
+    pub const ALL: [Self; 5] = [
+        Self::Ring,
+        Self::Solar,
+        Self::Glass,
+        Self::Liquid,
+        Self::Mono,
+    ];
 
     pub const fn next(self) -> Self {
         match self {
-            Self::Ring => Self::Glass,
+            Self::Ring => Self::Solar,
+            Self::Solar => Self::Glass,
             Self::Glass => Self::Liquid,
-            Self::Liquid => Self::Ring,
+            Self::Liquid => Self::Mono,
+            Self::Mono => Self::Ring,
         }
     }
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Ring => "Ring",
+            Self::Solar => "Solar",
             Self::Glass => "Glass",
             Self::Liquid => "Liquid",
+            Self::Mono => "Mono",
         }
     }
 }

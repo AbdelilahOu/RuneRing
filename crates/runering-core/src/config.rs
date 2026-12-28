@@ -43,6 +43,7 @@ pub enum ToolId {
     FileZip,
     FileCopyPath,
     FileRename,
+    FilePinToShelf,
     // Starter Ring
     StarterClipboard,
     StarterScreenshot,
@@ -161,6 +162,7 @@ impl RingsConfig {
                     builtin_slice("file-zip", "Zip", "zip", ToolId::FileZip, 3),
                     builtin_slice("file-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 4),
                     builtin_slice("file-rename", "Rename", "rename", ToolId::FileRename, 5),
+                    builtin_slice("file-pin-shelf", "Pin to Shelf", "pin", ToolId::FilePinToShelf, 6),
                 ],
             },
             RingDefinition {

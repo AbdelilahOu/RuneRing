@@ -49,3 +49,42 @@ fn look_config_toml_roundtrip_and_defaults() {
     let decoded: LookConfig = toml::from_str(&serialized).expect("deserialize LookConfig");
     assert_eq!(decoded, custom);
 }
+
+#[test]
+fn ring_styles_cover_all_five_cycle_and_roundtrip() {
+    assert_eq!(
+        RingStyle::ALL,
+        [
+            RingStyle::Ring,
+            RingStyle::Solar,
+            RingStyle::Glass,
+            RingStyle::Liquid,
+            RingStyle::Mono,
+        ]
+    );
+
+    let mut cur = RingStyle::Ring;
+    let mut visited = Vec::new();
+    for _ in 0..RingStyle::ALL.len() {
+        visited.push((cur, cur.name()));
+        let cfg = LookConfig {
+            style: cur,
+            ..LookConfig::default()
+        };
+        let encoded = toml::to_string(&cfg).expect("serialize style");
+        let decoded: LookConfig = toml::from_str(&encoded).expect("deserialize style");
+        assert_eq!(decoded.style, cur);
+        cur = cur.next();
+    }
+    assert_eq!(cur, RingStyle::Ring);
+    assert_eq!(
+        visited,
+        vec![
+            (RingStyle::Ring, "Ring"),
+            (RingStyle::Solar, "Solar"),
+            (RingStyle::Glass, "Glass"),
+            (RingStyle::Liquid, "Liquid"),
+            (RingStyle::Mono, "Mono"),
+        ]
+    );
+}
