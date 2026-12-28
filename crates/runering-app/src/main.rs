@@ -91,10 +91,30 @@ enum MachineEffect {
     ArmToastDismiss { attempt: Attempt, due: f64 },
 }
 
+/// Tracks an in-flight background or interactive job without locking UI hover state.
+#[derive(Clone, Debug)]
+struct ActiveJob {
+    id: JobId,
+    label: String,
+    started_at: f64,
+    interactive: bool,
+}
+
+/// Decoupled toast state so toasts remain visible while the user freely hovers slices.
+#[derive(Clone, Debug)]
+struct ActiveToast {
+    undo_id: u64,
+    message: String,
+    has_output: bool,
+}
+
 struct AppState {
     phase: OverlayPhase,
     seq: Seq,
     toast_attempt: Option<(Attempt, f64)>,
+    active_jobs: Vec<ActiveJob>,
+    active_toast: Option<ActiveToast>,
+    interactive_slot: dispatch::InteractiveProcessSlot,
     config: RingsConfig,
     config_warning: Option<String>,
     look: LookConfig,
@@ -254,10 +274,7 @@ impl Default for AppState {
         let persist_enabled = is_persistence_allowed();
         let headless = !persist_enabled;
         let (config, config_warning) = load_default_rings_config();
-        let look = LookConfig {
-            accent: AccentColor::Ice,
-            ..config.look
-        };
+        let look = config.look;
         let slices_len = config.slices_for(RingCategory::Images).len();
         let shortcut_edit = TextEdit::new(config.summon_shortcut.clone());
         let cursor_ipc_enabled = default_bridge().capabilities().cursor_ipc;
@@ -267,6 +284,9 @@ impl Default for AppState {
             phase: OverlayPhase::HoveringSlice(1),
             seq: Seq::new(),
             toast_attempt: None,
+            active_jobs: Vec::new(),
+            active_toast: None,
+            interactive_slot: dispatch::InteractiveProcessSlot::default(),
             config,
             config_warning,
             look,
@@ -362,17 +382,52 @@ impl AppState {
         [CANVAS_SIZE * 0.5, CANVAS_SIZE * 0.5]
     }
 
+    fn has_visible_toast(&self) -> bool {
+        self.active_toast.is_some() || matches!(self.phase, OverlayPhase::ToastFeedback(_))
+    }
+
+    fn busy_summary(&self) -> Option<String> {
+        let non_interactive: Vec<&ActiveJob> =
+            self.active_jobs.iter().filter(|j| !j.interactive).collect();
+        match non_interactive.len() {
+            0 => None,
+            1 => Some(non_interactive[0].label.clone()),
+            n => Some(format!("{n} running")),
+        }
+    }
+
+    /// Returns the rotating inner-ring spinner angle (in radians) once any background job
+    /// has been running for at least 200ms, avoiding flicker on near-instant actions.
+    fn loading_angle(&self) -> Option<f32> {
+        const SPINNER_DELAY_SECS: f64 = 0.20;
+        let show = self
+            .active_jobs
+            .iter()
+            .any(|j| !j.interactive && (self.now - j.started_at) >= SPINNER_DELAY_SECS);
+        if show {
+            Some(((self.now * 4.2) as f32).rem_euclid(std::f32::consts::TAU))
+        } else {
+            None
+        }
+    }
+
+    fn cancel_interactive_tool(&mut self) {
+        if self.interactive_slot.cancel_active() {
+            self.active_jobs.retain(|j| !j.interactive);
+        }
+    }
+
     /// Computes the exact responsive overlay dimensions for the active view/panel.
     pub fn desired_overlay_size(&self) -> (f32, f32) {
         match self.active_panel {
             ActivePanel::None => {
-                if matches!(self.phase, OverlayPhase::ToastFeedback(_)) {
+                if self.has_visible_toast() {
                     (CANVAS_SIZE, CANVAS_SIZE + TOAST_EXTRA_HEIGHT)
                 } else {
                     (CANVAS_SIZE, CANVAS_SIZE)
                 }
             }
-            ActivePanel::Settings => (456.0, 510.0),
+            ActivePanel::Settings => (456.0, 560.0),
             ActivePanel::Clipboard => {
                 let h = (180.0 + self.clipboard.entries().len().min(6) as f32 * 52.0)
                     .clamp(260.0, 480.0);
@@ -434,6 +489,8 @@ impl AppState {
             (_, OverlayPhase::Hidden, OverlayEvent::Dismiss) => {
                 self.hovered_slice = None;
                 self.toast_attempt = None;
+                self.active_toast = None;
+                self.cancel_interactive_tool();
                 effects.push(MachineEffect::AnimateBloom {
                     from: self.current_bloom(),
                     to: 0.0,
@@ -443,6 +500,8 @@ impl AppState {
             (_, OverlayPhase::Summoned, OverlayEvent::Summon) => {
                 self.hovered_slice = None;
                 self.toast_attempt = None;
+                self.active_toast = None;
+                self.cancel_interactive_tool();
                 effects.push(MachineEffect::ShowOverlay);
                 if prev == OverlayPhase::Hidden {
                     effects.push(MachineEffect::AnimateBloom {
@@ -456,16 +515,21 @@ impl AppState {
                 });
             }
             (_, OverlayPhase::HoveringSlice(idx), _) => {
-                self.hovered_slice = Some(idx);
-                let angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
-                effects.push(MachineEffect::AnimateBulge { to: 1.0, angle });
+                if self.hovered_slice != Some(idx) {
+                    self.hovered_slice = Some(idx);
+                    let angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
+                    effects.push(MachineEffect::AnimateBulge { to: 1.0, angle });
+                }
             }
-            (OverlayPhase::HoveringSlice(_), OverlayPhase::Summoned, _) => {
-                self.hovered_slice = None;
-                effects.push(MachineEffect::AnimateBulge {
-                    to: 0.0,
-                    angle: None,
-                });
+            (_, OverlayPhase::Summoned, OverlayEvent::PointerHit(_))
+            | (OverlayPhase::HoveringSlice(_), OverlayPhase::Summoned, _) => {
+                if self.hovered_slice.is_some() {
+                    self.hovered_slice = None;
+                    effects.push(MachineEffect::AnimateBulge {
+                        to: 0.0,
+                        angle: None,
+                    });
+                }
             }
             (_, OverlayPhase::ToastFeedback(_), OverlayEvent::FinishExecution { .. }) => {
                 let attempt = self.seq.next();
@@ -718,27 +782,63 @@ impl AppState {
         changed
     }
 
+    fn arm_toast(
+        &mut self,
+        summary: String,
+        primary_output: Option<PathBuf>,
+        undo_id: u64,
+        tx: Option<&mut Tx>,
+    ) {
+        self.toast_message = summary.clone();
+        self.last_output = primary_output;
+        self.active_toast = Some(ActiveToast {
+            undo_id,
+            message: summary,
+            has_output: self.last_output.is_some(),
+        });
+        let attempt = self.seq.next();
+        let due = self.now + 4.5;
+        self.toast_attempt = Some((attempt, due));
+        if let Some(tx_ref) = tx {
+            tx_ref.wake_at(due);
+        }
+        if !matches!(self.phase, OverlayPhase::HoveringSlice(_)) {
+            step_overlay_phase(&mut self.phase, OverlayEvent::FinishExecution { undo_id });
+        }
+        self.sync_overlay_size();
+    }
+
     fn submit_slice_job(
         &mut self,
-        idx: usize,
+        _idx: usize,
         slice: SliceAction,
         params: ToolParams,
         tx: Option<&mut Tx>,
     ) {
-        self.hovered_slice = Some(idx);
-        self.bulge_angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
+        // Switching to any tool automatically cancels any active interactive screen-grab tool.
+        self.cancel_interactive_tool();
+
+        let interactive = dispatch::is_interactive_screen_tool(&slice.kind);
         self.toast_message = format!("Running {}…", slice.label);
 
         let inputs = self.files.clone();
         let kind = slice.kind.clone();
+        let label = slice.label.clone();
         let undo = self.undo_store.clone();
         let inbox = self.job_inbox.clone();
         let copy_inbox = self.clipboard_copy_inbox.clone();
         let handles = self.handles.clone();
+        let interactive_slot = self.interactive_slot.clone();
 
         let job_id = self.workers.submit(
             move || {
-                let outcome = dispatch::execute_slice_with_params(&kind, &inputs, &params, &undo)?;
+                let outcome = dispatch::execute_slice_with_params(
+                    &kind,
+                    &inputs,
+                    &params,
+                    &undo,
+                    &interactive_slot,
+                )?;
                 if let Some(copy_text) =
                     dispatch::clipboard_text_for_outcome(&kind, &inputs, &outcome)
                 {
@@ -761,10 +861,37 @@ impl AppState {
                 }
             },
         );
-        self.transition(OverlayEvent::StartExecution(job_id), tx);
+
+        self.active_jobs.push(ActiveJob {
+            id: job_id,
+            label,
+            started_at: self.now,
+            interactive,
+        });
+
+        if interactive {
+            // Hide the radial overlay cleanly so Wayland screen-grab tools (hyprpicker / hyprshot /
+            // slurp) never fight the overlay for pointer focus or obscure what the user is picking.
+            self.hovered_slice = None;
+            self.active_toast = None;
+            self.toast_attempt = None;
+            self.phase = OverlayPhase::Hidden;
+            self.bloom.set(0.0);
+            self.bulge.set(0.0);
+            if let Ok(guard) = self.handles.lock() {
+                if let Some(ring) = &guard.ring {
+                    ring.hide();
+                }
+            }
+        } else {
+            self.transition(OverlayEvent::StartExecution(job_id), tx);
+        }
     }
 
     fn trigger_slice(&mut self, idx: usize, tx: Option<&mut Tx>) {
+        // Any slice trigger cancels a lingering interactive picker/screenshot tool first.
+        self.cancel_interactive_tool();
+
         let Some(slice) = self.active_slices().get(idx).cloned() else {
             return;
         };
@@ -882,7 +1009,14 @@ impl AppState {
         if completed.is_empty() {
             return changed;
         }
-        for (_job_id, status) in completed {
+        for (job_id, status) in completed {
+            let was_interactive = self
+                .active_jobs
+                .iter()
+                .find(|j| j.id == job_id)
+                .is_some_and(|j| j.interactive);
+            self.active_jobs.retain(|j| j.id != job_id);
+
             match status {
                 JobStatus::Running { .. } => {}
                 JobStatus::Completed {
@@ -890,21 +1024,42 @@ impl AppState {
                     primary_output,
                     undo_id,
                 } => {
-                    self.toast_message = summary;
-                    self.last_output = primary_output;
-                    self.transition(
-                        OverlayEvent::FinishExecution {
-                            undo_id: undo_id.unwrap_or(0),
-                        },
+                    if was_interactive && self.phase == OverlayPhase::Hidden {
+                        self.phase = OverlayPhase::Summoned;
+                        self.hovered_slice = None;
+                        self.bloom.set(1.0);
+                        self.bulge.set(0.0);
+                        if let Ok(guard) = self.handles.lock() {
+                            if let Some(ring) = &guard.ring {
+                                ring.show();
+                                ring.request_keys();
+                            }
+                        }
+                    }
+                    self.arm_toast(
+                        summary,
+                        primary_output,
+                        undo_id.unwrap_or(0),
                         tx.as_deref_mut(),
                     );
                 }
                 JobStatus::Failed(err) => {
-                    self.toast_message = format!("Error: {err}");
-                    self.transition(
-                        OverlayEvent::FinishExecution { undo_id: 0 },
-                        tx.as_deref_mut(),
-                    );
+                    if dispatch::is_cancelled_error(&err) {
+                        continue;
+                    }
+                    if was_interactive && self.phase == OverlayPhase::Hidden {
+                        self.phase = OverlayPhase::Summoned;
+                        self.hovered_slice = None;
+                        self.bloom.set(1.0);
+                        self.bulge.set(0.0);
+                        if let Ok(guard) = self.handles.lock() {
+                            if let Some(ring) = &guard.ring {
+                                ring.show();
+                                ring.request_keys();
+                            }
+                        }
+                    }
+                    self.arm_toast(format!("Error: {err}"), None, 0, tx.as_deref_mut());
                 }
             }
         }
@@ -935,11 +1090,15 @@ impl AppState {
                 } else {
                     self.toast_message = "No output file to reveal".to_owned();
                 }
+                if let Some(toast) = &mut self.active_toast {
+                    toast.message = self.toast_message.clone();
+                }
             }
             ToastAction::Undo(id) => {
                 if id == 0 {
                     self.toast_message = "Nothing to undo".to_owned();
                     self.toast_attempt = None;
+                    self.active_toast = None;
                     self.transition(OverlayEvent::Summon, tx);
                     return;
                 }
@@ -978,6 +1137,13 @@ impl AppState {
                     },
                 );
                 self.toast_attempt = None;
+                self.active_toast = None;
+                self.active_jobs.push(ActiveJob {
+                    id: job_id,
+                    label: "Undo".to_owned(),
+                    started_at: self.now,
+                    interactive: false,
+                });
                 self.transition(OverlayEvent::StartExecution(job_id), tx);
             }
         }
@@ -1034,6 +1200,10 @@ impl AppState {
             SettingsPanelAction::SetMaterial(material) => {
                 self.look.material = material;
                 self.sync_overlay_backdrop();
+                self.persist_rings_config_async();
+            }
+            SettingsPanelAction::SetAccent(accent) => {
+                self.look.accent = accent;
                 self.persist_rings_config_async();
             }
             SettingsPanelAction::SetShortcutPreset(preset) => {
@@ -1552,7 +1722,8 @@ impl RadialFxState for AppState {
     ) {
         let bloom = self.bloom.sample(now).clamp(0.0, 1.25);
         let bulge = self.bulge.sample(now).clamp(0.0, 1.35);
-        let animating = !self.bloom.is_settled(now) || !self.bulge.is_settled(now);
+        let has_bg_jobs = self.active_jobs.iter().any(|j| !j.interactive);
+        let animating = !self.bloom.is_settled(now) || !self.bulge.is_settled(now) || has_bg_jobs;
         (
             self.geometry(),
             self.center(),
@@ -1651,16 +1822,19 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
             state.ingest_os_clipboard_background(content);
         });
     }
-    if matches!(s.phase, OverlayPhase::Executing(_)) {
+    if matches!(s.phase, OverlayPhase::Executing(_)) || s.active_jobs.iter().any(|j| !j.interactive)
+    {
         changed = true;
     }
     if let Some((attempt, due)) = s.toast_attempt {
-        if now >= due
-            && s.seq.current() == attempt
-            && matches!(s.phase, OverlayPhase::ToastFeedback(_))
-        {
+        if now >= due && s.seq.current() == attempt && s.has_visible_toast() {
             s.toast_attempt = None;
-            s.transition(OverlayEvent::Summon, Some(tx));
+            s.active_toast = None;
+            if matches!(s.phase, OverlayPhase::ToastFeedback(_)) {
+                s.transition(OverlayEvent::Summon, Some(tx));
+            } else {
+                s.sync_overlay_size();
+            }
             changed = true;
         }
     }
@@ -1843,14 +2017,23 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
 
     let bloom = s.current_bloom();
     let bulge = s.current_bulge();
-    let toast = match s.phase {
-        OverlayPhase::ToastFeedback(undo_id) => Some(ToastViewData {
+    let toast = if let Some(t) = &s.active_toast {
+        Some(ToastViewData {
+            undo_id: t.undo_id,
+            message: t.message.as_str(),
+            has_output: t.has_output,
+        })
+    } else if let OverlayPhase::ToastFeedback(undo_id) = s.phase {
+        Some(ToastViewData {
             undo_id,
             message: s.toast_message.as_str(),
             has_output: s.last_output.is_some(),
-        }),
-        _ => None,
+        })
+    } else {
+        None
     };
+    let busy_summary = s.busy_summary();
+    let loading_angle = s.loading_angle();
 
     let wheel = render_ring_style(
         &RadialRenderParams {
@@ -1865,6 +2048,8 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             bulge,
             bulge_angle: s.bulge_angle,
             toast,
+            busy_label: busy_summary.as_deref(),
+            loading_angle,
         },
         |state: &mut AppState, action, tx| state.handle_toast_action(action, Some(tx)),
     );
@@ -1932,7 +2117,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     Some(1),
                 );
@@ -1942,7 +2127,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Solar,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     Some(1),
                 );
@@ -1952,7 +2137,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Mono,
                     RingMaterial::Solid,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     Some(2),
                 );
@@ -1962,7 +2147,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     Some(2),
                 );
@@ -1972,7 +2157,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Liquid,
                     RingMaterial::Solid,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     Some(0),
                 );
@@ -1982,7 +2167,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Files,
                     Some(2),
                 );
@@ -1992,7 +2177,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Clear,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     Some(1),
                 );
@@ -2002,7 +2187,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Solid,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Files,
                     Some(0),
                 );
@@ -2012,7 +2197,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     Some(1),
                 );
@@ -2029,7 +2214,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Liquid,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     Some(1),
                 );
@@ -2043,7 +2228,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Files,
                     None,
                 );
@@ -2054,7 +2239,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Pdf,
                     Some(0),
                 );
@@ -2064,7 +2249,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Video,
                     Some(1),
                 );
@@ -2074,7 +2259,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Liquid,
                     RingMaterial::Solid,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Audio,
                     Some(0),
                 );
@@ -2084,7 +2269,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Starter,
                     Some(0),
                 );
@@ -2094,7 +2279,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Starter,
                     None,
                 );
@@ -2107,7 +2292,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Starter,
                     None,
                 );
@@ -2118,7 +2303,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Starter,
                     None,
                 );
@@ -2144,7 +2329,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Files,
                     None,
                 );
@@ -2161,7 +2346,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Solar,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Files,
                     None,
                 );
@@ -2178,7 +2363,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     None,
                 );
@@ -2202,7 +2387,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Ice,
+                    AccentColor::White,
                     RingCategory::Images,
                     None,
                 );
@@ -2637,11 +2822,13 @@ mod tests {
         state.trigger_slice(settings_idx, None);
         assert_eq!(state.active_panel, ActivePanel::Settings);
 
+        assert_eq!(state.look.accent, AccentColor::White);
         state.handle_settings_action(SettingsPanelAction::SetStyle(RingStyle::Liquid), None);
         state.handle_settings_action(SettingsPanelAction::SetMaterial(RingMaterial::Clear), None);
+        state.handle_settings_action(SettingsPanelAction::SetAccent(AccentColor::Champagne), None);
         assert_eq!(state.look.style, RingStyle::Liquid);
         assert_eq!(state.look.material, RingMaterial::Clear);
-        assert_eq!(state.look.accent, AccentColor::Ice);
+        assert_eq!(state.look.accent, AccentColor::Champagne);
 
         // Escape closes active panel before dismissing overlay.
         let handled = on_key(
@@ -3044,9 +3231,9 @@ mod tests {
         state.phase = OverlayPhase::ToastFeedback(1);
         assert_eq!(state.desired_overlay_size(), (384.0, 420.0));
 
-        // ActivePanel::Settings -> 456x510 (Style, Material, Shortcut, Updates).
+        // ActivePanel::Settings -> 456x560 (Style, Material, Accent, Shortcut, Updates).
         state.active_panel = ActivePanel::Settings;
-        assert_eq!(state.desired_overlay_size(), (456.0, 510.0));
+        assert_eq!(state.desired_overlay_size(), (456.0, 560.0));
 
         // ActivePanel::ToolParams -> 436x410.
         state.active_panel = ActivePanel::ToolParams;
@@ -3215,5 +3402,119 @@ mod tests {
             desired_window_backdrop(RingMaterial::Frosted),
             expected_translucent
         );
+    }
+
+    #[test]
+    fn hover_stays_responsive_during_running_jobs_and_visible_toasts() {
+        let mut state = AppState {
+            now: 1.0,
+            ..Default::default()
+        };
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Starter);
+
+        // Simulate an in-flight background job.
+        state.active_jobs.push(ActiveJob {
+            id: 42,
+            label: "Compress".to_owned(),
+            started_at: 1.0,
+            interactive: false,
+        });
+        state.transition(OverlayEvent::StartExecution(42), None);
+        assert_eq!(state.phase, OverlayPhase::Executing(42));
+        // Below 200ms threshold -> no spinner flicker yet.
+        assert!(state.loading_angle().is_none());
+
+        // Advance time past 200ms -> inner-ring loading animation activates.
+        state.now = 1.35;
+        assert!(state.loading_angle().is_some());
+        assert_eq!(state.busy_summary().as_deref(), Some("Compress"));
+
+        // Moving pointer across slices updates hovered_slice immediately while job is still running.
+        state.transition(
+            OverlayEvent::PointerHit(runering_core::HitResult::Slice(0)),
+            None,
+        );
+        assert_eq!(state.hovered_slice, Some(0));
+        assert_eq!(state.phase, OverlayPhase::HoveringSlice(0));
+
+        state.transition(
+            OverlayEvent::PointerHit(runering_core::HitResult::Slice(2)),
+            None,
+        );
+        assert_eq!(state.hovered_slice, Some(2));
+        assert_eq!(state.phase, OverlayPhase::HoveringSlice(2));
+
+        // Moving pointer to center hub clears the blue highlight cleanly.
+        state.transition(
+            OverlayEvent::PointerHit(runering_core::HitResult::CenterHub),
+            None,
+        );
+        assert_eq!(state.hovered_slice, None);
+        assert_eq!(state.phase, OverlayPhase::Summoned);
+
+        // Arm a toast and verify hovering still moves the highlight freely without losing the toast.
+        state.arm_toast("Compressed photo.jpg".to_owned(), None, 0, None);
+        assert!(state.has_visible_toast());
+        state.transition(
+            OverlayEvent::PointerHit(runering_core::HitResult::Slice(1)),
+            None,
+        );
+        assert_eq!(state.hovered_slice, Some(1));
+        assert!(state.has_visible_toast());
+
+        // Moving outside clears hover even while toast is visible.
+        state.transition(
+            OverlayEvent::PointerHit(runering_core::HitResult::Outside),
+            None,
+        );
+        assert_eq!(state.hovered_slice, None);
+        assert!(state.has_visible_toast());
+    }
+
+    #[test]
+    fn interactive_color_picker_hides_overlay_and_clears_hover_without_freezing() {
+        let mut state = AppState::default();
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        let picker_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| matches!(s.kind, SliceKind::BuiltIn(ToolId::StarterColorPicker)))
+            .expect("StarterColorPicker slice");
+
+        state.transition(
+            OverlayEvent::PointerHit(runering_core::HitResult::Slice(picker_idx)),
+            None,
+        );
+        assert_eq!(state.hovered_slice, Some(picker_idx));
+
+        // Triggering Color Picker hides the overlay and clears hovered_slice cleanly.
+        state.trigger_slice(picker_idx, None);
+        assert_eq!(state.phase, OverlayPhase::Hidden);
+        assert_eq!(state.hovered_slice, None);
+
+        // Re-summoning or switching tools cancels any active interactive process cleanly.
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.phase, OverlayPhase::Summoned);
+        assert_eq!(state.hovered_slice, None);
+        assert!(!state.interactive_slot.has_active());
     }
 }

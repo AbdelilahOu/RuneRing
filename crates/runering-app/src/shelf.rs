@@ -6,8 +6,9 @@ use runering_core::LookConfig;
 use crate::apple_theme::{
     badge, body_semibold, caption, sheet_bg, subtitle, title, with_sheet_material, CARD_BG,
     CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
-    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM, SYSTEM_BLUE,
+    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM,
 };
+use crate::radial::look_renderer::accent_to_color;
 
 /// State for the Floating File Shelf supporting outgoing `El::drag_out`.
 #[derive(Clone, Debug, Default)]
@@ -103,7 +104,7 @@ pub fn render_file_shelf_panel<S: 'static>(
     get_shelf_mut: fn(&mut S) -> &mut FileShelfState,
     on_action: impl Fn(&mut S, ShelfPanelAction) + Copy + 'static,
 ) -> El {
-    let accent = SYSTEM_BLUE;
+    let accent = accent_to_color(look.accent);
     let count = shelf.pinned_files.len();
 
     let header = row()

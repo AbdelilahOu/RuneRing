@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use rune::{canvas, col, el, row, text, text_input, Color, El, TextEdit, Tx};
 use runering_core::{
-    ClipboardHistory, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig, ToolId,
+    AccentColor, ClipboardHistory, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
+    ToolId,
 };
 use runering_workers::tools::images::ImageFormatTarget;
 use runering_workers::tools::media::AudioFormat;
@@ -13,11 +14,11 @@ use crate::apple_theme::{
     active_segment_fill, badge, body, body_semibold, caption, on_accent_label, section_label,
     sheet_bg, subtitle, title, with_sheet_material, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY,
     LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL,
-    RADIUS_SEGMENT_THUMB, RADIUS_SHEET, RADIUS_TRACK, SEGMENT_TRACK_BG, SPECULAR_RIM, SYSTEM_BLUE,
-    SYSTEM_GREEN, SYSTEM_ORANGE, SYSTEM_RED,
+    RADIUS_SEGMENT_THUMB, RADIUS_SHEET, RADIUS_TRACK, SEGMENT_TRACK_BG, SPECULAR_RIM, SYSTEM_GREEN,
+    SYSTEM_ORANGE, SYSTEM_RED,
 };
 use crate::dispatch::ToolParams;
-use crate::radial::look_renderer::slice_icon_shape;
+use crate::radial::look_renderer::{accent_to_color, slice_icon_shape};
 
 /// Selectable icon presets in the visual Slice Editor icon picker.
 pub const SLICE_ICON_PRESETS: [&str; 8] = [
@@ -97,6 +98,7 @@ pub const SHORTCUT_PRESETS: [(&str, &str); 3] = [
 pub enum SettingsPanelAction {
     SetStyle(RingStyle),
     SetMaterial(RingMaterial),
+    SetAccent(AccentColor),
     SetShortcutPreset(&'static str),
     SaveCustomShortcut,
     CopyHyprlandBind,
@@ -242,7 +244,7 @@ pub fn render_clipboard_panel<S: 'static>(
     look: LookConfig,
     on_action: impl Fn(&mut S, ClipboardPanelAction, &mut Tx) + Copy + 'static,
 ) -> El {
-    let accent = SYSTEM_BLUE;
+    let accent = accent_to_color(look.accent);
     let ordered = history.search("");
     let total = ordered.len();
     let pinned_count = ordered.iter().filter(|e| e.pinned).count();
@@ -487,7 +489,7 @@ pub fn render_settings_panel<S: 'static>(
     get_shortcut_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, SettingsPanelAction, &mut Tx) + Copy + 'static,
 ) -> El {
-    let accent = SYSTEM_BLUE;
+    let accent = accent_to_color(look.accent);
 
     let header = row()
         .key("settings-header")
@@ -577,10 +579,15 @@ pub fn render_settings_panel<S: 'static>(
                 .fill(accent),
         )
         .child(
-            text(format!("{} · {}", look.style.name(), look.material.name()))
-                .key("settings-preview-label")
-                .font(body_semibold())
-                .color(LABEL_PRIMARY),
+            text(format!(
+                "{} · {} · {}",
+                look.style.name(),
+                look.material.name(),
+                look.accent.name()
+            ))
+            .key("settings-preview-label")
+            .font(body_semibold())
+            .color(LABEL_PRIMARY),
         );
 
     // macOS Recessed Segmented Control for STYLE
@@ -665,6 +672,50 @@ pub fn render_settings_panel<S: 'static>(
                 .border(1.0, SPECULAR_RIM);
         }
         material_track = material_track.child(seg);
+    }
+
+    // Capsule Segmented Control for ACCENT
+    let mut accent_track = row()
+        .key("settings-accent-row")
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(2.0)
+        .radius(RADIUS_TRACK)
+        .fill(SEGMENT_TRACK_BG)
+        .border(1.0, HAIRLINE);
+    for preset in AccentColor::PRESETS {
+        let active = look.accent == preset;
+        let swatch = accent_to_color(preset);
+        let mut seg = row()
+            .key(format!("accent-opt-{}", preset.name().to_ascii_lowercase()))
+            .role("button")
+            .label(preset.name())
+            .grow(1.0)
+            .h(28.0)
+            .px(6.0)
+            .gap(5.0)
+            .center()
+            .radius(RADIUS_SEGMENT_THUMB)
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                on_action(s, SettingsPanelAction::SetAccent(preset), tx)
+            })
+            .child(el().size(7.0, 7.0).radius(RADIUS_PILL).fill(swatch))
+            .child(
+                text(preset.name())
+                    .font(if active { badge() } else { caption() })
+                    .color(if active {
+                        LABEL_PRIMARY
+                    } else {
+                        LABEL_SECONDARY
+                    }),
+            );
+        if active {
+            seg = seg
+                .fill(active_segment_fill(accent))
+                .border(1.0, SPECULAR_RIM);
+        }
+        accent_track = accent_track.child(seg);
     }
 
     // macOS Recessed Segmented Control + Inline Custom Input for SHORTCUT
@@ -988,6 +1039,13 @@ pub fn render_settings_panel<S: 'static>(
                     col()
                         .w_full()
                         .gap(5.0)
+                        .child(text("ACCENT").font(section_label()).color(LABEL_SECONDARY))
+                        .child(accent_track),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .gap(5.0)
                         .child(
                             text("SHORTCUT")
                                 .font(section_label())
@@ -1069,7 +1127,7 @@ pub fn render_tool_params_panel<S: 'static>(
     get_rename_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, ToolParamsAction, &mut Tx) + Copy + 'static,
 ) -> El {
-    let accent = SYSTEM_BLUE;
+    let accent = accent_to_color(look.accent);
     let heading = tool_params_heading(tp.tool, &tp.label);
     let subtitle_text = truncate_preview(input_hint, 36);
 
@@ -1544,7 +1602,7 @@ pub fn render_slice_editor_panel<S: 'static>(
     get_cmd_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, SliceEditorAction) + Copy + 'static,
 ) -> El {
-    let accent = SYSTEM_BLUE;
+    let accent = accent_to_color(look.accent);
     let slices = config.slices_for(editor.category);
 
     let header = row()
@@ -1962,7 +2020,7 @@ pub fn render_ai_packs_panel<S: 'static>(
     look: LookConfig,
     on_action: impl Fn(&mut S, AiPacksPanelAction) + Copy + 'static,
 ) -> El {
-    let accent = SYSTEM_BLUE;
+    let accent = accent_to_color(look.accent);
     let installed_count = AiPackRegistry::catalog()
         .iter()
         .filter(|s| matches!(statuses.get(&s.id), Some(AiPackUiStatus::Installed(_))))

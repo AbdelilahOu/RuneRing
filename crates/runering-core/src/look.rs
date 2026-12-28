@@ -87,6 +87,8 @@ pub enum AccentColor {
 }
 
 impl AccentColor {
+    pub const PRESETS: [Self; 4] = [Self::White, Self::Champagne, Self::Amber, Self::Ice];
+
     pub const fn next(self) -> Self {
         match self {
             Self::Amber => Self::Ice,
@@ -198,10 +200,10 @@ impl MaterialTokens {
                 blur_radius: 10.0,
             },
             RingMaterial::Frosted => Self {
-                backdrop_alpha: 0.36,
-                surface_alpha: 0.52,
+                backdrop_alpha: 0.42,
+                surface_alpha: 0.74,
                 rim_alpha: 0.28,
-                blur_radius: 24.0,
+                blur_radius: 28.0,
             },
             RingMaterial::Solid => Self {
                 backdrop_alpha: 0.92,

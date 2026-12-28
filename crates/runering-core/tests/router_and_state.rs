@@ -110,3 +110,38 @@ fn overlay_phase_full_lifecycle_and_escape_dismiss() {
         assert_eq!(p, OverlayPhase::Hidden);
     }
 }
+
+#[test]
+fn pointer_hover_and_retrigger_never_lock_during_execution_or_toast() {
+    let mut phase = OverlayPhase::Executing(7);
+
+    // Moving across slices while a job is executing immediately updates hover.
+    step_overlay_phase(&mut phase, OverlayEvent::PointerHit(HitResult::Slice(3)));
+    assert_eq!(phase, OverlayPhase::HoveringSlice(3));
+
+    // Moving to center hub or outside clears hover back to Summoned.
+    step_overlay_phase(&mut phase, OverlayEvent::PointerHit(HitResult::CenterHub));
+    assert_eq!(phase, OverlayPhase::Summoned);
+
+    // Finishing execution from Summoned/HoveringSlice still transitions cleanly to ToastFeedback.
+    step_overlay_phase(&mut phase, OverlayEvent::FinishExecution { undo_id: 5 });
+    assert_eq!(phase, OverlayPhase::ToastFeedback(5));
+
+    // Moving across slices during ToastFeedback immediately updates hover instead of locking.
+    step_overlay_phase(&mut phase, OverlayEvent::PointerHit(HitResult::Slice(0)));
+    assert_eq!(phase, OverlayPhase::HoveringSlice(0));
+
+    // Moving off slices from ToastFeedback clears hover back to Summoned.
+    phase = OverlayPhase::ToastFeedback(5);
+    step_overlay_phase(&mut phase, OverlayEvent::PointerHit(HitResult::Outside));
+    assert_eq!(phase, OverlayPhase::Summoned);
+
+    // Starting a new execution directly from Executing or ToastFeedback is allowed.
+    phase = OverlayPhase::Executing(1);
+    step_overlay_phase(&mut phase, OverlayEvent::StartExecution(2));
+    assert_eq!(phase, OverlayPhase::Executing(2));
+
+    phase = OverlayPhase::ToastFeedback(5);
+    step_overlay_phase(&mut phase, OverlayEvent::StartExecution(3));
+    assert_eq!(phase, OverlayPhase::Executing(3));
+}
