@@ -27,7 +27,7 @@ use rune::{
     el, App, AppSpec, ClipboardContent, Color, Cx, DisplayTarget, DoublePress, El,
     FileDialogOptions, Key, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput, OverlayLevel,
     OverlayOptions, OverlaySpec, ShortcutModifier, TextEdit, Tray, TrayEvent, TrayIcon, TrayItem,
-    TraySpec, Tx,
+    TraySpec, Tx, WindowBackdrop,
 };
 use rune_motion::{Animated, Spring};
 use runering_bridge::{
@@ -47,6 +47,34 @@ use runering_workers::{
 use shelf::{render_file_shelf_panel, FileShelfState, ShelfPanelAction};
 
 type EstimateInbox = Arc<Mutex<Vec<(u64, Result<u64, String>)>>>;
+
+/// Maps the active `RingMaterial` to the native cross-platform OS compositor backdrop.
+///
+/// - `Solid`: disables behind-window blur on every OS (`WindowBackdrop::None`).
+/// - `Clear | Frosted`:
+///   - Windows: Desktop Acrylic (`WindowBackdrop::Acrylic`).
+///   - macOS: `WindowBackdrop::None` so per-element `El::system_material(SystemMaterial::Glass)`
+///     renders rounded/circular `NSGlassEffectView` without squaring off the transparent window.
+///   - Linux / Wayland: `WindowBackdrop::Blur` (`ext_background_effect_v1` / KWin / Hyprland blur).
+fn desired_window_backdrop(material: RingMaterial) -> WindowBackdrop {
+    match material {
+        RingMaterial::Solid => WindowBackdrop::None,
+        RingMaterial::Clear | RingMaterial::Frosted => {
+            #[cfg(target_os = "windows")]
+            {
+                WindowBackdrop::Acrylic
+            }
+            #[cfg(target_os = "macos")]
+            {
+                WindowBackdrop::None
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            {
+                WindowBackdrop::Blur
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 struct OverlayHandles {
@@ -375,6 +403,14 @@ impl AppState {
         if let Ok(guard) = self.handles.lock() {
             if let Some(ring) = &guard.ring {
                 ring.resize(self.desired_overlay_size());
+            }
+        }
+    }
+
+    fn sync_overlay_backdrop(&self) {
+        if let Ok(guard) = self.handles.lock() {
+            if let Some(ring) = &guard.ring {
+                ring.set_window_backdrop(desired_window_backdrop(self.look.material));
             }
         }
     }
@@ -997,6 +1033,7 @@ impl AppState {
             }
             SettingsPanelAction::SetMaterial(material) => {
                 self.look.material = material;
+                self.sync_overlay_backdrop();
                 self.persist_rings_config_async();
             }
             SettingsPanelAction::SetShortcutPreset(preset) => {
@@ -1487,6 +1524,7 @@ impl AppState {
 
     fn cycle_material(&mut self) {
         self.look.material = self.look.material.next();
+        self.sync_overlay_backdrop();
         self.persist_rings_config_async();
     }
 
@@ -2319,8 +2357,9 @@ fn main() {
         )
         .global_double_press(DoublePress::new(ShortcutModifier::Alt), on_global_summon);
 
+    let initial_backdrop = desired_window_backdrop(overlay_state.look.material);
     let overlay = app.overlay(
-        OverlaySpec::new("RuneRing Overlay", (CANVAS_SIZE, CANVAS_SIZE), view)
+        OverlaySpec::new("runering", (CANVAS_SIZE, CANVAS_SIZE), view)
             .options(OverlayOptions {
                 display: DisplayTarget::UnderPointer,
                 follow_pointer: false,
@@ -2330,6 +2369,7 @@ fn main() {
                 prewarm: true,
                 ..Default::default()
             })
+            .window_backdrop(initial_backdrop)
             .on_key(on_key)
             .poll(poll)
             .compositor(RadialCompositor::default()),
@@ -3150,6 +3190,30 @@ mod tests {
         assert_eq!(
             state.toast_message,
             "Copied: bind = CTRL SHIFT, SPACE, exec, runering-app --summon"
+        );
+    }
+
+    #[test]
+    fn desired_window_backdrop_maps_materials_for_platform() {
+        assert_eq!(
+            desired_window_backdrop(RingMaterial::Solid),
+            WindowBackdrop::None
+        );
+
+        #[cfg(target_os = "windows")]
+        let expected_translucent = WindowBackdrop::Acrylic;
+        #[cfg(target_os = "macos")]
+        let expected_translucent = WindowBackdrop::None;
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let expected_translucent = WindowBackdrop::Blur;
+
+        assert_eq!(
+            desired_window_backdrop(RingMaterial::Clear),
+            expected_translucent
+        );
+        assert_eq!(
+            desired_window_backdrop(RingMaterial::Frosted),
+            expected_translucent
         );
     }
 }

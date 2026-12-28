@@ -4,9 +4,9 @@ use rune::{col, el, row, text, Cursor, DragItem, DragOutcome, El};
 use runering_core::LookConfig;
 
 use crate::apple_theme::{
-    badge, body_semibold, caption, subtitle, title, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY,
-    LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET,
-    SHEET_BG, SPECULAR_RIM, SYSTEM_BLUE,
+    badge, body_semibold, caption, sheet_bg, subtitle, title, with_sheet_material, CARD_BG,
+    CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
+    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM, SYSTEM_BLUE,
 };
 
 /// State for the Floating File Shelf supporting outgoing `El::drag_out`.
@@ -98,7 +98,7 @@ fn file_ext_badge(path: &Path) -> String {
 /// Renders the macOS Dark Vibrancy Floating File Shelf sheet with `El::drag_out` file chips.
 pub fn render_file_shelf_panel<S: 'static>(
     shelf: &FileShelfState,
-    _look: LookConfig,
+    look: LookConfig,
     get_shelf: fn(&S) -> &FileShelfState,
     get_shelf_mut: fn(&mut S) -> &mut FileShelfState,
     on_action: impl Fn(&mut S, ShelfPanelAction) + Copy + 'static,
@@ -295,7 +295,7 @@ pub fn render_file_shelf_panel<S: 'static>(
         .h_full()
         .px(8.0)
         .py(8.0)
-        .child(
+        .child(with_sheet_material(
             col()
                 .key("shelf-panel")
                 .w_full()
@@ -304,10 +304,11 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .py(16.0)
                 .gap(12.0)
                 .radius(RADIUS_SHEET)
-                .fill(SHEET_BG)
+                .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(list)
                 .child(footer),
-        )
+            look.material,
+        ))
 }

@@ -31,11 +31,15 @@ fn material_tokens_differ_across_clear_frosted_solid() {
     let frosted = MaterialTokens::for_material(RingMaterial::Frosted);
     let solid = MaterialTokens::for_material(RingMaterial::Solid);
 
+    assert!(clear.backdrop_alpha < frosted.backdrop_alpha);
+    assert!(frosted.backdrop_alpha < solid.backdrop_alpha);
     assert!(clear.surface_alpha < frosted.surface_alpha);
     assert!(frosted.surface_alpha < solid.surface_alpha);
     assert!(frosted.blur_radius > clear.blur_radius);
+    assert!(clear.blur_radius > 0.0);
     assert_eq!(solid.blur_radius, 0.0);
-    assert!(clear.rim_alpha > solid.rim_alpha);
+    assert!(clear.rim_alpha > frosted.rim_alpha);
+    assert!(frosted.rim_alpha > solid.rim_alpha);
 }
 
 #[test]

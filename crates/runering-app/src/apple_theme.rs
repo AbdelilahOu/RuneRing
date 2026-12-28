@@ -6,19 +6,50 @@
 //! `rune::Color` stores linear-light RGB floats; all constants below are exact IEC 61966-2-1
 //! linear conversions of the Apple macOS sRGB hex values so rendered pixels match Apple HIG.
 
-use rune::{Color, TextStyle};
+use rune::{Color, El, TextStyle};
+use runering_core::RingMaterial;
 
 // ---------------------------------------------------------------------------
 // Neutral Apple Graphite Surfaces (no blue-tinted slate)
 // ---------------------------------------------------------------------------
 
 /// Primary sheet surface: Apple macOS `systemGray6` dark (`#1C1C1E` @ `0.95`).
+#[allow(dead_code)]
 pub const SHEET_BG: Color = Color {
     r: 0.011_612_2,
     g: 0.011_612_2,
     b: 0.012_983_0,
     a: 0.95,
 };
+
+/// Material-aware translucent sheet surface (`#1C1C1E`) so floating panels scale with
+/// `Clear` / `Frosted` / `Solid` over the live compositor-blurred desktop.
+pub const fn sheet_bg(material: RingMaterial) -> Color {
+    let a = match material {
+        RingMaterial::Clear => 0.62,
+        RingMaterial::Frosted => 0.78,
+        RingMaterial::Solid => 0.95,
+    };
+    Color {
+        r: OBSIDIAN_MID.r,
+        g: OBSIDIAN_MID.g,
+        b: OBSIDIAN_MID.b,
+        a,
+    }
+}
+
+/// Attaches native macOS `NSGlassEffectView` (`SystemMaterial::Glass`) to sheet card
+/// containers when a translucent material (`Clear` or `Frosted`) is active.
+pub fn with_sheet_material(card: El, material: RingMaterial) -> El {
+    #[cfg(target_os = "macos")]
+    {
+        if material != RingMaterial::Solid {
+            return card.system_material(rune::SystemMaterial::Glass);
+        }
+    }
+    let _ = material;
+    card
+}
 
 /// Neutral graphite obsidian tones for radial wheel gradients & center hubs.
 /// `#121214`

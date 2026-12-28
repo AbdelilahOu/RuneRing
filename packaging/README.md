@@ -52,12 +52,20 @@ systemctl --user status runering.service
 journalctl --user -u runering.service -f
 ```
 
-### Hyprland Keybind
+### Hyprland Keybind & Native Liquid Glass Blur
 
 Add a summon binding to `~/.config/hypr/bindings.conf` (Omarchy) or `~/.config/hypr/hyprland.conf`:
 
 ```ini
 bind = ALT, SPACE, exec, runering-app --summon
+```
+
+Enable native Hyprland Dual Kawase GPU blur behind RuneRing's `"runering"` layer-shell overlay (used by `Clear` and `Frosted` materials):
+
+```ini
+# Enable native Hyprland Dual Kawase GPU blur behind RuneRing's glass overlay
+layerrule = blur, runering
+layerrule = ignorealpha 0.12, runering
 ```
 
 ### File Manager Custom Actions

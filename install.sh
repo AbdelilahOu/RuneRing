@@ -75,3 +75,8 @@ esac
 echo ""
 echo "Hyprland keybind (~/.config/hypr/hyprland.conf):"
 echo "  bind = ALT, SPACE, exec, runering-app --summon"
+echo ""
+echo "Hyprland native Liquid Glass blur (~/.config/hypr/hyprland.conf):"
+echo "  # Enable native Hyprland Dual Kawase GPU blur behind RuneRing's glass overlay"
+echo "  layerrule = blur, runering"
+echo "  layerrule = ignorealpha 0.12, runering"

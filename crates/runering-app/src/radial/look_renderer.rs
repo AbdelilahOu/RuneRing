@@ -1,7 +1,7 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use rune::shape::{FillRule, Gradient as ShapeGradient, LineCap, Path, Shape};
-use rune::{canvas, col, effect, el, row, text, BackdropBlur, Color, El, TextStyle, Tx};
+use rune::{canvas, col, effect, el, row, text, Color, El, TextStyle, Tx};
 use rune_fx::{FxFrame, FxLayer, FxOptions, FxRenderer};
 use rune_light::{Glass, GlassSettings};
 use runering_core::{
@@ -10,8 +10,8 @@ use runering_core::{
 };
 
 use crate::apple_theme::{
-    badge, on_accent_label, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, OBSIDIAN_DEEP,
-    OBSIDIAN_ELEVATED, OBSIDIAN_MID, RADIUS_PILL, SHEET_BG, SPECULAR_RIM,
+    badge, on_accent_label, sheet_bg, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY,
+    OBSIDIAN_DEEP, OBSIDIAN_ELEVATED, OBSIDIAN_MID, RADIUS_PILL, SPECULAR_RIM,
 };
 
 /// Default logical square canvas size for the radial overlay.
@@ -78,8 +78,9 @@ pub fn accent_to_color(accent: AccentColor) -> Color {
 }
 
 /// Returns a matching `rune-light` thick-glass slab & settings preset for in-window
-/// Look previews (e.g., Settings). Live transparent overlays use `El::backdrop_blur` +
-/// `rune-fx` glow because `rune-light::GlassRenderer` refracts an in-window lit texture.
+/// Look previews (e.g., Settings). Live transparent overlays use native compositor blur
+/// (`WindowBackdrop::Blur` on Wayland, `WindowBackdrop::Acrylic` on Windows, and
+/// `SystemMaterial::Glass` on macOS).
 #[allow(dead_code)]
 pub fn glass_slab_preset(
     material: RingMaterial,
@@ -475,6 +476,17 @@ fn solar_orb_radius(geo: RadialGeometry, n: usize) -> f32 {
     max_by_chord.min(max_by_radial).min(33.0)
 }
 
+/// Scales the center hub opacity cleanly with the active `RingMaterial` so it feels
+/// like part of the same optical glass lens rather than an opaque black plug.
+fn hub_alpha(material: RingMaterial, bloom_alpha: f32) -> f32 {
+    let base = match material {
+        RingMaterial::Clear => 0.42,
+        RingMaterial::Frosted => 0.66,
+        RingMaterial::Solid => 0.95,
+    };
+    base * bloom_alpha
+}
+
 /// Builds the GPU vector `Shape` for the ring body, dividers, active wedge, and rim highlights.
 pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
     let geo = p.geometry.scaled(p.bloom);
@@ -484,6 +496,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
     let tokens = p.look.material_tokens();
     let mat_alpha = tokens.surface_alpha * alpha;
     let rim_alpha = tokens.rim_alpha * alpha;
+    let center_hub_alpha = hub_alpha(p.look.material, alpha);
     let n = p.slices.len();
     let drop_active = matches!(p.phase, OverlayPhase::DropTargetActive);
 
@@ -661,8 +674,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 ],
                 (geo.inner_radius * 1.35).max(4.0),
                 [
-                    (0.0, OBSIDIAN_MID.alpha(0.96 * alpha)),
-                    (1.0, OBSIDIAN_DEEP.alpha(0.96 * alpha)),
+                    (0.0, OBSIDIAN_MID.alpha(center_hub_alpha)),
+                    (1.0, OBSIDIAN_DEEP.alpha(center_hub_alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
@@ -829,8 +842,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 [center[0] - hub_r * 0.24, center[1] - hub_r * 0.24],
                 (hub_r * 1.4).max(4.0),
                 [
-                    (0.0, Color::srgb(0x242426).alpha(0.95 * alpha)),
-                    (1.0, OBSIDIAN_DEEP.alpha(0.96 * alpha)),
+                    (0.0, Color::srgb(0x242426).alpha(center_hub_alpha)),
+                    (1.0, OBSIDIAN_DEEP.alpha(center_hub_alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
@@ -862,25 +875,30 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
         }
 
         RingStyle::Glass => {
-            // Neutral smoked translucent Apple Liquid Glass wheel (zero blue cast).
+            // Optical Liquid Glass wheel: 3-stop radial Fresnel glass depth + dual specular caustics
+            // strictly inside the rim (zero outer shadows, zero center glow).
             let outer = geo.circle_polygon(center, geo.outer_radius, 88);
             let inner = geo.circle_polygon(center, geo.inner_radius, 60);
             let body = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
             let inner_t = (geo.inner_radius / geo.outer_radius.max(1.0)).clamp(0.1, 0.85);
-            let glass_alpha = (mat_alpha * 0.86).min(0.88);
+            let glass_alpha = mat_alpha;
+            // Subtle luminous inner Fresnel highlight: Color::WHITE.alpha(0.08) blended over dark obsidian.
+            let inner_fresnel = Color {
+                r: OBSIDIAN_MID.r * 0.92 + 0.08,
+                g: OBSIDIAN_MID.g * 0.92 + 0.08,
+                b: OBSIDIAN_MID.b * 0.92 + 0.08,
+                a: glass_alpha,
+            };
             let body_grad = ShapeGradient::radial(
                 center,
                 geo.outer_radius.max(4.0),
                 [
-                    (inner_t, OBSIDIAN_ELEVATED.alpha(glass_alpha)),
+                    (inner_t, inner_fresnel),
                     (
-                        inner_t + (1.0 - inner_t) * 0.45,
-                        OBSIDIAN_MID.alpha(glass_alpha),
+                        inner_t + (1.0 - inner_t) * 0.50,
+                        OBSIDIAN_MID.alpha((glass_alpha * 0.88).min(0.95)),
                     ),
-                    (
-                        1.0,
-                        Color::srgb(0x222224).alpha((glass_alpha + 0.04).min(0.92)),
-                    ),
+                    (1.0, OBSIDIAN_ELEVATED.alpha((glass_alpha * 1.05).min(0.96))),
                 ],
             );
             shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
@@ -904,7 +922,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     p1,
                     0.75,
                     LineCap::Butt,
-                    Color::WHITE.alpha(0.09 * alpha),
+                    Color::WHITE.alpha(0.11 * alpha),
                 );
             }
 
@@ -956,8 +974,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         p_out,
                         p_in,
                         [
-                            (0.0, Color::WHITE.alpha(0.20 * alpha)),
-                            (0.55, Color::WHITE.alpha(0.05 * alpha)),
+                            (0.0, Color::WHITE.alpha(0.22 * alpha)),
+                            (0.55, Color::WHITE.alpha(0.06 * alpha)),
                             (1.0, Color::TRANSPARENT),
                         ],
                     );
@@ -981,7 +999,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 }
             }
 
-            // Crisp outer glass rim + directional top-left reflection arc.
+            // Crisp outer glass rim + dual specular glass caustics strictly inside the rim.
             shape = shape.stroke_with(
                 outer,
                 true,
@@ -990,25 +1008,41 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 if drop_active {
                     accent.alpha(0.92 * alpha)
                 } else {
-                    Color::WHITE.alpha((rim_alpha + 0.06).min(0.38))
+                    Color::WHITE.alpha(rim_alpha)
                 },
             );
+            // Top-left bright specular bevel arc (-150° .. -35°).
             let top_spec = geo.arc_polyline(
                 center,
-                -FRAC_PI_2 - 1.15,
-                -FRAC_PI_2 + 0.80,
+                (-150.0_f32).to_radians(),
+                (-35.0_f32).to_radians(),
                 geo.outer_radius - 0.7,
                 28,
             );
             shape = shape.stroke_with(
                 top_spec,
                 false,
-                1.5,
+                1.0,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha + 0.24).min(0.56)),
+                Color::WHITE.alpha(0.48 * alpha),
+            );
+            // Subtle bottom-right counter-reflection caustic (+35° .. +125°).
+            let bottom_spec = geo.arc_polyline(
+                center,
+                35.0_f32.to_radians(),
+                125.0_f32.to_radians(),
+                geo.outer_radius - 0.7,
+                22,
+            );
+            shape = shape.stroke_with(
+                bottom_spec,
+                false,
+                1.0,
+                LineCap::Round,
+                Color::WHITE.alpha(0.18 * alpha),
             );
 
-            // Neutral graphite hub + crisp simple Apple hairline inner border.
+            // Translucent center hub scaling with material + razor-clean 1.0px hairline border (NO center glow).
             let hub_fill = geo.circle_polygon(center, geo.inner_radius, 64);
             let hub_path = push_closed_contour(Path::new(), &hub_fill);
             let hub_grad = ShapeGradient::radial(
@@ -1018,8 +1052,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 ],
                 (geo.inner_radius * 1.3).max(4.0),
                 [
-                    (0.0, Color::srgb(0x242426).alpha(0.90 * alpha)),
-                    (1.0, OBSIDIAN_DEEP.alpha(0.94 * alpha)),
+                    (0.0, Color::srgb(0x242426).alpha(center_hub_alpha)),
+                    (1.0, OBSIDIAN_DEEP.alpha(center_hub_alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
@@ -1028,7 +1062,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 true,
                 1.0,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha + 0.08).min(0.26)),
+                Color::WHITE.alpha((rim_alpha * 0.65).min(0.28)),
             );
         }
 
@@ -1153,8 +1187,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 ],
                 (geo.inner_radius * 1.3).max(4.0),
                 [
-                    (0.0, OBSIDIAN_MID.alpha(0.95 * alpha)),
-                    (1.0, OBSIDIAN_DEEP.alpha(0.96 * alpha)),
+                    (0.0, OBSIDIAN_MID.alpha(center_hub_alpha)),
+                    (1.0, OBSIDIAN_DEEP.alpha(center_hub_alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
@@ -1243,7 +1277,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
 
             // Matte obsidian center hub with razor-sharp 1px neutral silver rim.
             let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
-            shape = shape.fill(hub.clone(), OBSIDIAN_DEEP.alpha(0.96 * alpha));
+            shape = shape.fill(hub.clone(), OBSIDIAN_DEEP.alpha(center_hub_alpha));
             shape = shape.stroke_with(
                 hub,
                 true,
@@ -1282,7 +1316,6 @@ pub fn build_radial_wheel_el<S: 'static>(
     let geo = p.geometry.scaled(p.bloom);
     let center = p.center;
     let accent = accent_to_color(p.look.accent);
-    let tokens = p.look.material_tokens();
     let n = p.slices.len();
     let total_h = if p.toast.is_some() {
         CANVAS_SIZE + TOAST_EXTRA_HEIGHT
@@ -1300,14 +1333,11 @@ pub fn build_radial_wheel_el<S: 'static>(
             .size(CANVAS_SIZE, CANVAS_SIZE),
     );
 
-    // 2. Backdrop blur layer governed by MaterialTokens (`Clear` / `Frosted` / `Solid`).
-    // For `Solar`, keep the gaps between orbiting orbs transparent by blurring only the detached hub.
-    let effective_blur = if p.look.style == RingStyle::Glass && tokens.blur_radius < 8.0 {
-        8.0
-    } else {
-        tokens.blur_radius
-    };
-    if effective_blur > 0.5 {
+    // 2. Native macOS circular NSGlassEffectView (`SystemMaterial::Glass`) for translucent wheels.
+    // On Wayland/Linux and Windows, real behind-window compositor blur is driven by
+    // `OverlaySpec::window_backdrop` (`WindowBackdrop::Blur` / `WindowBackdrop::Acrylic`).
+    #[cfg(target_os = "macos")]
+    if p.look.material != RingMaterial::Solid {
         let backdrop_r = if p.look.style == RingStyle::Solar {
             solar_hub_radius(geo)
         } else {
@@ -1319,8 +1349,7 @@ pub fn build_radial_wheel_el<S: 'static>(
                 .absolute(center[0] - backdrop_r, center[1] - backdrop_r)
                 .size(d, d)
                 .radius(backdrop_r)
-                .fill(OBSIDIAN_MID.alpha(tokens.backdrop_alpha * p.bloom.clamp(0.0, 1.0)))
-                .backdrop_blur(BackdropBlur::new(effective_blur)),
+                .system_material(rune::SystemMaterial::Glass),
         );
     }
 
@@ -1496,7 +1525,7 @@ pub fn build_radial_wheel_el<S: 'static>(
             .gap(8.0)
             .center_y()
             .radius(RADIUS_PILL)
-            .fill(SHEET_BG)
+            .fill(sheet_bg(p.look.material))
             .border(1.0, SPECULAR_RIM)
             .child(
                 el().key("toast-dot")
