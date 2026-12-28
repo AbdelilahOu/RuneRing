@@ -1,0 +1,131 @@
+use std::path::{Path, PathBuf};
+
+use runering_core::{
+    FolderMode, RingCategory, RingStyle, RingsConfig, SliceKind, ToolId, expand_shell_template,
+    load_rings_config, load_rings_config_str,
+};
+
+#[test]
+fn builtin_defaults_populate_images_files_and_starter_rings() {
+    let cfg = RingsConfig::builtin_defaults();
+    let images = cfg
+        .ring_for(RingCategory::Images)
+        .expect("Images ring in defaults");
+    let files = cfg
+        .ring_for(RingCategory::Files)
+        .expect("Files ring in defaults");
+    let starter = cfg
+        .ring_for(RingCategory::Starter)
+        .expect("Starter ring in defaults");
+
+    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageConvert)));
+    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCompress)));
+    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageResize)));
+    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCrop)));
+    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageQrDecode)));
+
+    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileMove)));
+    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopy)));
+    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileZip)));
+    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopyPath)));
+    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileRename)));
+
+    assert!(!starter.slices.is_empty());
+}
+
+#[test]
+fn load_valid_rings_toml_with_custom_actions() {
+    let raw = r#"
+[look]
+style = "Glass"
+material = "Clear"
+accent = "Ice"
+radius = 156.0
+follow_cursor = false
+
+[[rings]]
+category = "Files"
+name = "Custom Files"
+
+[[rings.slices]]
+id = "shell-opt"
+label = "Optimize"
+icon = "compress"
+hotkey_digit = 1
+[rings.slices.kind]
+ShellCommand = { cmd = "optipng", args = ["{path}"] }
+
+[[rings.slices]]
+id = "drop-inbox"
+label = "Inbox"
+icon = "move"
+hotkey_digit = 2
+[rings.slices.kind]
+FolderTarget = { path = "/tmp/inbox", mode = "Move" }
+
+[[rings.slices]]
+id = "open-docs"
+label = "Docs"
+icon = "url"
+hotkey_digit = 3
+[rings.slices.kind]
+Url = { url = "https://example.com" }
+
+[[rings.slices]]
+id = "launch-editor"
+label = "Editor"
+icon = "app"
+hotkey_digit = 4
+[rings.slices.kind]
+AppLaunch = { program = "zed", args = ["{path}"] }
+"#;
+
+    let (cfg, warning) = load_rings_config_str(raw);
+    assert!(warning.is_none(), "unexpected warning: {warning:?}");
+    assert_eq!(cfg.look.style, RingStyle::Glass);
+    assert!((cfg.look.radius - 156.0).abs() < f32::EPSILON);
+
+    let files = cfg.ring_for(RingCategory::Files).expect("Files ring");
+    assert_eq!(files.name, "Custom Files");
+    assert_eq!(files.slices.len(), 4);
+    assert_eq!(
+        files.slices[0].kind,
+        SliceKind::ShellCommand {
+            cmd: "optipng".to_owned(),
+            args: vec!["{path}".to_owned()],
+        }
+    );
+    assert_eq!(
+        files.slices[1].kind,
+        SliceKind::FolderTarget {
+            path: PathBuf::from("/tmp/inbox"),
+            mode: FolderMode::Move,
+        }
+    );
+}
+
+#[test]
+fn corrupt_or_missing_toml_falls_back_to_defaults_with_warning() {
+    let (cfg, warning) = load_rings_config_str("not valid [[[ toml");
+    assert!(warning.is_some());
+    assert_eq!(cfg, RingsConfig::builtin_defaults());
+
+    let (cfg2, warning2) = load_rings_config(Path::new("/tmp/does-not-exist-runering-99999.toml"));
+    assert!(warning2.is_some());
+    assert_eq!(cfg2, RingsConfig::builtin_defaults());
+}
+
+#[test]
+fn expand_shell_template_substitutes_all_placeholders() {
+    let p = Path::new("/home/user/pictures/sunset.png");
+    assert_eq!(
+        expand_shell_template("convert {path} {dir}/{stem}_small.{ext}", p),
+        "convert /home/user/pictures/sunset.png /home/user/pictures/sunset_small.png"
+    );
+
+    let no_ext = Path::new("/tmp/Makefile");
+    assert_eq!(
+        expand_shell_template("{dir}|{stem}|{ext}|{path}", no_ext),
+        "/tmp|Makefile||/tmp/Makefile"
+    );
+}

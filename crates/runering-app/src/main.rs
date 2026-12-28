@@ -1,248 +1,415 @@
 #![forbid(unsafe_code)]
 
+mod radial;
+
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use radial::look_renderer::RadialFxState;
+use radial::{
+    CANVAS_SIZE, RadialCompositor, RadialRenderParams, ToastAction, ToastViewData,
+    render_ring_style,
+};
+use rune::machine::{Attempt, Effects, Seq};
 use rune::{
     App, AppSpec, Color, Cx, DisplayTarget, DoublePress, El, Key, KeyEvent, KeyPolicy,
-    OverlayHandle, OverlayInput, OverlayLevel, OverlayOptions, OverlaySpec, ShortcutModifier, Tx,
-    col, el, row, text,
+    OverlayHandle, OverlayInput, OverlayLevel, OverlayOptions, OverlaySpec, ShortcutModifier,
+    Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, el,
 };
+use rune_motion::{Animated, Spring};
 use runering_bridge::{
     CursorPos, HyprlandCursorProvider, ShellBridge, SummonIpc, SummonRequest, WaylandBridge,
 };
 use runering_core::{
-    AccentColor, OverlayEvent, OverlayPhase, RadialGeometry, RingCategory, RingMaterial, RingStyle,
+    AccentColor, LookConfig, OverlayEvent, OverlayPhase, RadialGeometry, RingCategory,
+    RingMaterial, RingStyle, RingsConfig, SliceAction, load_rings_config, route_files,
     step_overlay_phase,
 };
-
-const CANVAS_SIZE: f32 = 360.0;
-const SLICES: [&str; 6] = ["Compress", "Convert", "Resize", "Zip", "Move", "Copy"];
 
 #[derive(Default)]
 struct OverlayHandles {
     ring: Option<OverlayHandle<AppState>>,
 }
 
+/// Side effects emitted by the `rune::machine` overlay transition step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MachineEffect {
+    ShowOverlay,
+    HideOverlay,
+    AnimateBloom { from: f32, to: f32 },
+    AnimateBulge { to: f32, angle: Option<f32> },
+    ArmToastDismiss { attempt: Attempt, due: f64 },
+}
+
 struct AppState {
     phase: OverlayPhase,
+    seq: Seq,
+    toast_attempt: Option<(Attempt, f64)>,
+    config: RingsConfig,
+    config_warning: Option<String>,
+    look: LookConfig,
     category: RingCategory,
-    style: RingStyle,
-    material: RingMaterial,
-    accent: AccentColor,
-    geometry: RadialGeometry,
     files: Vec<PathBuf>,
     last_cursor: Option<CursorPos>,
+    hovered_slice: Option<usize>,
     next_job_id: u64,
-    status_note: String,
+    toast_message: String,
+    now: f64,
+    bloom: Animated<f32>,
+    bulge: Animated<f32>,
+    bulge_angle: Option<f32>,
     handles: Arc<Mutex<OverlayHandles>>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
+        let (config, config_warning) = load_default_rings_config();
+        let look = LookConfig {
+            accent: AccentColor::Amber,
+            ..config.look
+        };
+        let slices_len = config.slices_for(RingCategory::Images).len();
         Self {
-            phase: OverlayPhase::Summoned,
-            category: RingCategory::Starter,
-            style: RingStyle::Ring,
-            material: RingMaterial::Frosted,
-            accent: AccentColor::Ice,
-            geometry: RadialGeometry::default(),
+            phase: OverlayPhase::HoveringSlice(1),
+            seq: Seq::new(),
+            toast_attempt: None,
+            config,
+            config_warning,
+            look,
+            category: RingCategory::Images,
             files: Vec::new(),
             last_cursor: None,
+            hovered_slice: Some(1),
             next_job_id: 1,
-            status_note: "Drop files or hover a wedge · Esc to dismiss".to_owned(),
+            toast_message: "Saved photo_compressed.jpg".to_owned(),
+            now: 0.0,
+            bloom: Animated::new(1.0),
+            bulge: Animated::new(1.0),
+            bulge_angle: RadialGeometry::sector_mid_angle(1, slices_len),
             handles: Arc::default(),
         }
     }
 }
 
+fn default_rings_config_path() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("runering").join("rings.toml");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            return PathBuf::from(home)
+                .join(".config")
+                .join("runering")
+                .join("rings.toml");
+        }
+    }
+    PathBuf::from("rings.toml")
+}
+
+fn load_default_rings_config() -> (RingsConfig, Option<String>) {
+    let path = default_rings_config_path();
+    if path.exists() {
+        load_rings_config(&path)
+    } else {
+        (RingsConfig::builtin_defaults(), None)
+    }
+}
+
 impl AppState {
-    fn summon_with(&mut self, req: SummonRequest) {
-        self.files = req.paths;
-        self.last_cursor = req.cursor;
-        step_overlay_phase(&mut self.phase, OverlayEvent::Summon);
-        self.status_note = if self.files.is_empty() {
-            "Summoned (Starter Ring)".to_owned()
-        } else {
-            format!("Summoned with {} file(s)", self.files.len())
-        };
-        if let Ok(guard) = self.handles.lock() {
-            if let Some(ring) = &guard.ring {
-                ring.show();
-                ring.request_keys();
+    fn center(&self) -> [f32; 2] {
+        [CANVAS_SIZE * 0.5, CANVAS_SIZE * 0.5]
+    }
+
+    fn geometry(&self) -> RadialGeometry {
+        self.look.geometry()
+    }
+
+    fn active_slices(&self) -> &[SliceAction] {
+        self.config.slices_for(self.category)
+    }
+
+    /// Drives the explicit `rune::machine` transition + side effects.
+    fn transition(&mut self, event: OverlayEvent, tx: Option<&mut Tx>) {
+        let prev = self.phase;
+        step_overlay_phase(&mut self.phase, event);
+        let next = self.phase;
+
+        let mut effects = Effects::none();
+        match (prev, next, event) {
+            (_, OverlayPhase::Hidden, OverlayEvent::Dismiss) => {
+                self.hovered_slice = None;
+                self.toast_attempt = None;
+                effects.push(MachineEffect::AnimateBloom { from: self.current_bloom(), to: 0.0 });
+                effects.push(MachineEffect::HideOverlay);
             }
-        }
-    }
-
-    fn dismiss(&mut self) {
-        step_overlay_phase(&mut self.phase, OverlayEvent::Dismiss);
-        self.status_note = "Hidden".to_owned();
-        if let Ok(guard) = self.handles.lock() {
-            if let Some(ring) = &guard.ring {
-                ring.hide();
+            (_, OverlayPhase::Summoned, OverlayEvent::Summon) => {
+                self.hovered_slice = None;
+                self.toast_attempt = None;
+                effects.push(MachineEffect::ShowOverlay);
+                effects.push(MachineEffect::AnimateBloom { from: 0.16, to: 1.0 });
+                effects.push(MachineEffect::AnimateBulge { to: 0.0, angle: None });
             }
+            (_, OverlayPhase::HoveringSlice(idx), _) => {
+                self.hovered_slice = Some(idx);
+                let angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
+                effects.push(MachineEffect::AnimateBulge { to: 1.0, angle });
+            }
+            (OverlayPhase::HoveringSlice(_), OverlayPhase::Summoned, _) => {
+                self.hovered_slice = None;
+                effects.push(MachineEffect::AnimateBulge { to: 0.0, angle: None });
+            }
+            (_, OverlayPhase::ToastFeedback(_), OverlayEvent::FinishExecution { .. }) => {
+                let attempt = self.seq.next();
+                let due = self.now + 4.5;
+                self.toast_attempt = Some((attempt, due));
+                effects.push(MachineEffect::ArmToastDismiss { attempt, due });
+            }
+            _ => {}
         }
+
+        self.apply_effects(effects, tx);
     }
 
-    fn trigger_slice(&mut self, idx: usize) {
-        if idx >= SLICES.len() {
-            return;
-        }
-        let job_id = self.next_job_id;
-        self.next_job_id = self.next_job_id.wrapping_add(1);
-        step_overlay_phase(&mut self.phase, OverlayEvent::StartExecution(job_id));
-        step_overlay_phase(
-            &mut self.phase,
-            OverlayEvent::FinishExecution { undo_id: job_id },
-        );
-        self.status_note = format!("Executed {} (job #{job_id})", SLICES[idx]);
-    }
-}
-
-fn accent_color(accent: AccentColor) -> Color {
-    let [r, g, b, a] = accent.to_rgba_f32();
-    Color { r, g, b, a }
-}
-
-fn on_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    match &ev.key {
-        Key::Escape => {
-            s.dismiss();
-            true
-        }
-        Key::Text(ch) if ch.len() == 1 => {
-            if let Some(digit) = ch.chars().next().and_then(|c| c.to_digit(10)) {
-                let idx = digit.saturating_sub(1) as usize;
-                if digit >= 1 && idx < SLICES.len() {
-                    s.trigger_slice(idx);
-                    return true;
+    fn apply_effects(&mut self, effects: Effects<MachineEffect>, mut tx: Option<&mut Tx>) {
+        for eff in effects {
+            match eff {
+                MachineEffect::ShowOverlay => {
+                    if let Ok(guard) = self.handles.lock() {
+                        if let Some(ring) = &guard.ring {
+                            ring.show();
+                            ring.request_keys();
+                        }
+                    }
+                }
+                MachineEffect::HideOverlay => {
+                    if let Ok(guard) = self.handles.lock() {
+                        if let Some(ring) = &guard.ring {
+                            ring.hide();
+                        }
+                    }
+                }
+                MachineEffect::AnimateBloom { from, to } => {
+                    self.bloom.set(from);
+                    let spring = if to > from {
+                        Spring::new(0.42, 0.24)
+                    } else {
+                        Spring::new(0.22, 0.0)
+                    };
+                    self.bloom.animate_to(to, spring, self.now);
+                }
+                MachineEffect::AnimateBulge { to, angle } => {
+                    if let Some(a) = angle {
+                        self.bulge_angle = Some(a);
+                    }
+                    let spring = if to > 0.5 {
+                        Spring::new(0.28, 0.22)
+                    } else {
+                        Spring::new(0.32, 0.0)
+                    };
+                    self.bulge.animate_to(to, spring, self.now);
+                }
+                MachineEffect::ArmToastDismiss { due, .. } => {
+                    if let Some(tx_ref) = tx.as_deref_mut() {
+                        tx_ref.wake_at(due);
+                    }
                 }
             }
-            false
         }
+    }
+
+    fn summon_with(&mut self, req: SummonRequest, tx: Option<&mut Tx>) {
+        self.files = req.paths;
+        self.last_cursor = req.cursor;
+        self.category = route_files(&self.files);
+        self.transition(OverlayEvent::Summon, tx);
+    }
+
+    fn handle_dropped_files(&mut self, files: &[PathBuf], tx: Option<&mut Tx>) {
+        self.files = files.to_vec();
+        self.category = route_files(&self.files);
+        self.transition(OverlayEvent::DropCommitted, tx);
+    }
+
+    fn dismiss(&mut self, tx: Option<&mut Tx>) {
+        self.transition(OverlayEvent::Dismiss, tx);
+    }
+
+    fn trigger_slice(&mut self, idx: usize, tx: Option<&mut Tx>) {
+        let Some(slice) = self.active_slices().get(idx).cloned() else {
+            return;
+        };
+        let job_id = self.next_job_id;
+        self.next_job_id = self.next_job_id.wrapping_add(1);
+        self.hovered_slice = Some(idx);
+        self.bulge_angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
+        self.toast_message = format!("{} · {} file(s)", slice.label, self.files.len());
+        self.transition(OverlayEvent::StartExecution(job_id), None);
+        self.transition(OverlayEvent::FinishExecution { undo_id: job_id }, tx);
+    }
+
+    fn handle_toast_action(&mut self, action: ToastAction) {
+        match action {
+            ToastAction::Reveal(id) => {
+                self.toast_message = format!("Revealed output #{id}");
+            }
+            ToastAction::Undo(id) => {
+                self.toast_message = format!("Undid action #{id}");
+                self.toast_attempt = None;
+                self.transition(OverlayEvent::Summon, None);
+            }
+        }
+    }
+
+    fn cycle_style(&mut self) {
+        self.look.style = self.look.style.next();
+    }
+
+    fn cycle_material(&mut self) {
+        self.look.material = self.look.material.next();
+    }
+
+    fn cycle_accent(&mut self) {
+        self.look.accent = self.look.accent.next();
+    }
+
+    fn current_bloom(&self) -> f32 {
+        self.bloom.sample(self.now).clamp(0.0, 1.25)
+    }
+
+    fn current_bulge(&self) -> f32 {
+        self.bulge.sample(self.now).clamp(0.0, 1.35)
+    }
+}
+
+impl RadialFxState for AppState {
+    fn radial_fx_snapshot(
+        &self,
+        now: f64,
+    ) -> (RadialGeometry, [f32; 2], LookConfig, f32, f32, Option<f32>, bool) {
+        let bloom = self.bloom.sample(now).clamp(0.0, 1.25);
+        let bulge = self.bulge.sample(now).clamp(0.0, 1.35);
+        let animating = !self.bloom.is_settled(now) || !self.bulge.is_settled(now);
+        (
+            self.geometry(),
+            self.center(),
+            self.look,
+            bloom,
+            bulge,
+            self.bulge_angle,
+            animating,
+        )
+    }
+}
+
+fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    match &ev.key {
+        Key::Escape => {
+            s.dismiss(Some(tx));
+            true
+        }
+        Key::Text(ch) => match ch.as_str() {
+            "s" | "S" => {
+                s.cycle_style();
+                true
+            }
+            "m" | "M" => {
+                s.cycle_material();
+                true
+            }
+            "a" | "A" => {
+                s.cycle_accent();
+                true
+            }
+            " " => {
+                s.transition(OverlayEvent::Summon, Some(tx));
+                true
+            }
+            d if d.len() == 1 => {
+                if let Some(digit) = d.chars().next().and_then(|c| c.to_digit(10)) {
+                    let idx = digit.saturating_sub(1) as usize;
+                    if digit >= 1 && idx < s.active_slices().len() {
+                        s.trigger_slice(idx, Some(tx));
+                        return true;
+                    }
+                }
+                false
+            }
+            _ => false,
+        },
         _ => false,
     }
 }
 
-fn on_global_summon(s: &mut AppState, _tx: &mut Tx) {
+fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+    s.now = now;
+    let mut changed = !s.bloom.is_settled(now) || !s.bulge.is_settled(now);
+    if let Some((attempt, due)) = s.toast_attempt {
+        if now >= due && s.seq.current() == attempt && matches!(s.phase, OverlayPhase::ToastFeedback(_)) {
+            s.toast_attempt = None;
+            s.transition(OverlayEvent::Summon, Some(tx));
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn on_global_summon(s: &mut AppState, tx: &mut Tx) {
     let handles = s.handles.clone();
-    // Query Hyprland cursor off the UI thread, then update overlay state.
+    let files = s.files.clone();
     HyprlandCursorProvider::new().query_cursor_async(move |cursor| {
         if let Ok(guard) = handles.lock() {
             if let Some(ring) = &guard.ring {
-                ring.update(move |state, _| {
-                    state.summon_with(SummonRequest {
-                        paths: Vec::new(),
-                        cursor,
-                    });
+                ring.update(move |state, tx| {
+                    state.summon_with(
+                        SummonRequest {
+                            paths: files,
+                            cursor,
+                        },
+                        Some(tx),
+                    );
                 });
             }
         }
     });
-    s.summon_with(SummonRequest {
-        paths: s.files.clone(),
-        cursor: s.last_cursor,
-    });
+    s.summon_with(
+        SummonRequest {
+            paths: s.files.clone(),
+            cursor: s.last_cursor,
+        },
+        Some(tx),
+    );
 }
 
 fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
-    let accent = accent_color(s.accent);
-    let bg_ring = Color {
-        r: 0.08,
-        g: 0.09,
-        b: 0.12,
-        a: 0.90,
-    };
-    let hub_bg = Color {
-        r: 0.05,
-        g: 0.06,
-        b: 0.08,
-        a: 0.96,
-    };
-
-    let active_slice = match s.phase {
-        OverlayPhase::HoveringSlice(idx) => Some(idx),
+    let bloom = s.current_bloom();
+    let bulge = s.current_bulge();
+    let toast = match s.phase {
+        OverlayPhase::ToastFeedback(undo_id) => Some(ToastViewData {
+            undo_id,
+            message: s.toast_message.as_str(),
+        }),
         _ => None,
     };
-    let drop_active = matches!(s.phase, OverlayPhase::DropTargetActive);
 
-    let ring_border = if drop_active {
-        accent
-    } else {
-        Color::WHITE.alpha(0.22)
-    };
-
-    let phase_label = match s.phase {
-        OverlayPhase::Hidden => "Hidden".to_owned(),
-        OverlayPhase::Summoned => "RuneRing".to_owned(),
-        OverlayPhase::HoveringSlice(i) => SLICES.get(i).copied().unwrap_or("Slice").to_owned(),
-        OverlayPhase::DropTargetActive => "Drop Files".to_owned(),
-        OverlayPhase::Executing(id) => format!("Running #{id}"),
-        OverlayPhase::ToastFeedback(id) => format!("Done · Undo #{id}"),
-    };
-
-    let mut slices_row = row().key("slices-row").gap(6.0).center();
-    for (idx, label) in SLICES.iter().enumerate() {
-        let hovered = active_slice == Some(idx);
-        let fill = if hovered {
-            accent.alpha(0.32)
-        } else {
-            Color::WHITE.alpha(0.08)
-        };
-        slices_row = slices_row.child(
-            el().key(format!("slice-{idx}"))
-                .px(8.0)
-                .py(5.0)
-                .radius(12.0)
-                .fill(fill)
-                .border(1.0, if hovered { accent } else { Color::WHITE.alpha(0.14) })
-                .child(text(*label).color(Color::WHITE))
-                .on_press(move |state: &mut AppState| state.trigger_slice(idx)),
-        );
-    }
-
-    let center_hub = col()
-        .key("center-hub")
-        .size(s.geometry.inner_radius * 2.0, s.geometry.inner_radius * 2.0)
-        .radius(s.geometry.inner_radius)
-        .fill(hub_bg)
-        .border(1.5, ring_border)
-        .center()
-        .gap(4.0)
-        .child(text(phase_label).key("phase-label").color(Color::WHITE))
-        .child(
-            text(format!("{:?} · {:?} · {:?}", s.category, s.style, s.material))
-                .key("style-label")
-                .color(accent),
-        )
-        .on_press(|state: &mut AppState| state.dismiss());
-
-    let outer_ring = col()
-        .key("radial-ring")
-        .size(s.geometry.outer_radius * 2.0, s.geometry.outer_radius * 2.0)
-        .radius(s.geometry.outer_radius)
-        .fill(bg_ring)
-        .border(if drop_active { 2.5 } else { 1.5 }, ring_border)
-        .center()
-        .gap(12.0)
-        .child(center_hub)
-        .child(slices_row)
-        .child(
-            text(s.status_note.as_str())
-                .key("status-note")
-                .color(Color::WHITE.alpha(0.75)),
-        )
-        .on_drop_hover(|state: &mut AppState, over, _| {
-            step_overlay_phase(&mut state.phase, OverlayEvent::DropHover(over));
-            if over {
-                state.status_note = "Release to drop files onto RuneRing".to_owned();
-            }
-        })
-        .on_drop_files(|state: &mut AppState, files, _| {
-            state.files = files.to_vec();
-            step_overlay_phase(&mut state.phase, OverlayEvent::DropCommitted);
-            state.status_note = format!("Dropped {} file(s)", state.files.len());
-        });
+    let wheel = render_ring_style(
+        &RadialRenderParams {
+            look: s.look,
+            geometry: s.geometry(),
+            center: s.center(),
+            category: s.category,
+            phase: s.phase,
+            slices: s.active_slices(),
+            hovered: s.hovered_slice,
+            bloom,
+            bulge,
+            bulge_angle: s.bulge_angle,
+            toast,
+        },
+        |state: &mut AppState, action| state.handle_toast_action(action),
+    );
 
     el().key("runering-root")
         .w_full()
@@ -250,56 +417,206 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         .center()
         .hit()
         .fill(Color::TRANSPARENT)
-        .on_pointer_move_local(|state: &mut AppState, p, _| {
-            let dx = p.window_x - CANVAS_SIZE * 0.5;
-            let dy = p.window_y - CANVAS_SIZE * 0.5;
-            let hit = state.geometry.hit_test(dx, dy, SLICES.len());
-            step_overlay_phase(&mut state.phase, OverlayEvent::PointerHit(hit));
+        .on_pointer_move_local(|state: &mut AppState, p, tx| {
+            let hit = state
+                .geometry()
+                .hit_test_point(state.center(), p.window_x, p.window_y, state.active_slices().len());
+            state.transition(OverlayEvent::PointerHit(hit), Some(tx));
         })
-        .child(outer_ring)
+        .on_press(|state: &mut AppState, tx: &mut Tx| {
+            if let Some(idx) = state.hovered_slice {
+                state.trigger_slice(idx, Some(tx));
+            } else {
+                state.dismiss(Some(tx));
+            }
+        })
+        .on_drop_hover(|state: &mut AppState, over, tx| {
+            state.transition(OverlayEvent::DropHover(over), Some(tx));
+        })
+        .on_drop_files(|state: &mut AppState, files, tx| {
+            state.handle_dropped_files(files, Some(tx));
+        })
+        .child(wheel)
+}
+
+fn configure_scene(
+    s: &mut AppState,
+    style: RingStyle,
+    material: RingMaterial,
+    accent: AccentColor,
+    category: RingCategory,
+    hovered: Option<usize>,
+) {
+    s.look.style = style;
+    s.look.material = material;
+    s.look.accent = accent;
+    s.category = category;
+    s.hovered_slice = hovered;
+    s.phase = match hovered {
+        Some(i) => OverlayPhase::HoveringSlice(i),
+        None => OverlayPhase::Summoned,
+    };
+    let n = s.active_slices().len();
+    s.bulge_angle = hovered.and_then(|i| RadialGeometry::sector_mid_angle(i, n));
+    s.bloom.set(1.0);
+    s.bulge.set(if hovered.is_some() { 1.0 } else { 0.0 });
 }
 
 fn app_spec() -> AppSpec<AppState> {
     AppSpec {
         scenes: &[
-            ("summoned", |s| {
-                s.phase = OverlayPhase::Summoned;
-                s.status_note = "Summoned · 6 slices ready".to_owned();
+            ("ring", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Images,
+                    Some(1),
+                );
             }),
-            ("hovering", |s| {
-                s.phase = OverlayPhase::HoveringSlice(1);
-                s.status_note = "Hovering slice 1 (Convert)".to_owned();
+            ("glass", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Images,
+                    Some(2),
+                );
             }),
-            ("drop-target", |s| {
-                s.phase = OverlayPhase::DropTargetActive;
-                s.status_note = "Drop target active".to_owned();
+            ("liquid", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Liquid,
+                    RingMaterial::Solid,
+                    AccentColor::Champagne,
+                    RingCategory::Images,
+                    Some(0),
+                );
+                s.bulge_angle = Some(-FRAC_PI_2 + FRAC_PI_8);
+            }),
+            ("frosted", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::White,
+                    RingCategory::Files,
+                    Some(2),
+                );
+            }),
+            ("clear", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Clear,
+                    AccentColor::Ice,
+                    RingCategory::Images,
+                    Some(1),
+                );
+            }),
+            ("solid", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Solid,
+                    AccentColor::Amber,
+                    RingCategory::Files,
+                    Some(0),
+                );
             }),
             ("toast", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Images,
+                    Some(1),
+                );
                 s.phase = OverlayPhase::ToastFeedback(1);
-                s.status_note = "Executed Convert (job #1)".to_owned();
+                s.toast_message = "Compressed · -42%".to_owned();
+            }),
+            ("bloom", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Liquid,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Images,
+                    Some(1),
+                );
+                s.bloom.set(0.16);
+                s.bloom.animate_to(1.0, Spring::new(0.42, 0.24), 0.0);
+                s.bulge.set(0.0);
+                s.bulge.animate_to(1.0, Spring::new(0.45, 0.20), 0.0);
+            }),
+            ("drop-target", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Files,
+                    None,
+                );
+                s.phase = OverlayPhase::DropTargetActive;
             }),
         ],
         on_key: Some(on_key),
+        poll: Some(poll),
         ..AppSpec::new("RuneRing", (CANVAS_SIZE, CANVAS_SIZE), AppState::default, view)
     }
 }
 
+/// 44x44 ring-and-dot tray glyph for the system tray / menu bar.
+fn tray_icon() -> TrayIcon {
+    const SIZE: u32 = 44;
+    let center = (SIZE as f32 - 1.0) * 0.5;
+    let rgb = [244u8, 246u8, 250u8];
+    let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let dist = dx.hypot(dy);
+            let ring = (2.0 - (dist - 13.0).abs()).clamp(0.0, 1.0);
+            let dot = (4.5 - dist).clamp(0.0, 1.0);
+            let alpha = (ring.max(dot) * 255.0).round() as u8;
+            let idx = ((y * SIZE + x) * 4) as usize;
+            pixels[idx..idx + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], alpha]);
+        }
+    }
+    TrayIcon::rgba(SIZE, SIZE, pixels).template(true)
+}
+
+fn tray_menu() -> Vec<TrayItem> {
+    vec![
+        TrayItem::action("show", "Show Ring"),
+        TrayItem::action("cycle-style", "Cycle Style"),
+        TrayItem::Separator,
+        TrayItem::action("quit", "Quit"),
+    ]
+}
+
 fn is_headless_invocation(args: &[String]) -> bool {
-    args.iter().any(|a| {
-        matches!(
-            a.as_str(),
-            "--snap"
-                | "--tree"
-                | "--script"
-                | "--list-scenes"
-                | "--list-windows"
-                | "--trace"
-                | "--strip"
-                | "--video"
-                | "--html"
-                | "--desktop"
-        )
-    })
+    rune::is_headless()
+        || args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "--snap"
+                    | "--tree"
+                    | "--script"
+                    | "--list-scenes"
+                    | "--list-windows"
+                    | "--trace"
+                    | "--strip"
+                    | "--video"
+                    | "--html"
+                    | "--desktop"
+            )
+        })
 }
 
 fn parse_summon_args(args: &[String]) -> Option<Vec<PathBuf>> {
@@ -336,13 +653,15 @@ fn main() {
         }
     }
 
-    // Headless mode (--snap / --tree / --script / ...): no daemon socket, no Wayland compositor required.
+    // Headless mode (--snap / --tree / --strip / ...): no daemon socket, no tray, no compositor required.
     if is_headless_invocation(&args) {
-        App::new(app_spec()).run();
+        App::new(app_spec())
+            .compositor(RadialCompositor::default())
+            .run();
         return;
     }
 
-    // Live desktop mode: windowless host + transparent radial overlay + global shortcuts + Unix IPC.
+    // Live desktop mode: windowless tray daemon + transparent radial overlay + global shortcuts + Unix IPC.
     let handles = Arc::new(Mutex::new(OverlayHandles::default()));
     let mut app = App::new(app_spec())
         .app_id("dev.runering.app")
@@ -357,8 +676,13 @@ fn main() {
         .global_double_press(DoublePress::new(ShortcutModifier::Alt), on_global_summon);
 
     let mut overlay_state = AppState::default();
+    if let Some(warn) = &overlay_state.config_warning {
+        eprintln!("runering-app: {warn}");
+    }
     overlay_state.handles = handles.clone();
     overlay_state.phase = OverlayPhase::Hidden;
+    overlay_state.hovered_slice = None;
+    overlay_state.bloom.set(0.0);
 
     let overlay = app.overlay(
         OverlaySpec::new("RuneRing Overlay", (CANVAS_SIZE, CANVAS_SIZE), view)
@@ -371,18 +695,67 @@ fn main() {
                 prewarm: true,
                 ..Default::default()
             })
-            .on_key(on_key),
+            .on_key(on_key)
+            .poll(poll)
+            .compositor(RadialCompositor::default()),
         overlay_state,
     );
 
     handles.lock().unwrap().ring = Some(overlay.clone());
+
+    // System tray icon & menu (live mode only).
+    let app_handle = app.handle();
+    let overlay_for_tray = overlay.clone();
+    let tray = match Tray::new(
+        TraySpec::new("dev.runering.app", "RuneRing", tray_icon())
+            .tooltip("RuneRing — Radial File & Action Menu")
+            .menu(tray_menu()),
+        move |event| match event {
+            TrayEvent::Activate { .. } => {
+                overlay_for_tray.update(|state, tx| {
+                    state.summon_with(
+                        SummonRequest {
+                            paths: Vec::new(),
+                            cursor: None,
+                        },
+                        Some(tx),
+                    );
+                });
+            }
+            TrayEvent::Menu(id) => match id.as_str() {
+                "show" => {
+                    overlay_for_tray.update(|state, tx| {
+                        state.summon_with(
+                            SummonRequest {
+                                paths: Vec::new(),
+                                cursor: None,
+                            },
+                            Some(tx),
+                        );
+                    });
+                }
+                "cycle-style" => {
+                    overlay_for_tray.update(|state, _| state.cycle_style());
+                }
+                "quit" => app_handle.quit(),
+                _ => {}
+            },
+            _ => {}
+        },
+    ) {
+        Ok(tray) => Some(tray),
+        Err(err) => {
+            eprintln!("runering-app: system tray unavailable ({err})");
+            None
+        }
+    };
 
     let socket_path = bridge.default_socket_path();
     let ipc_stop = match SummonIpc::bind(&socket_path) {
         Ok(ipc) => {
             let overlay_for_ipc = overlay.clone();
             let (stop, _join) = ipc.spawn_listener(move |req| {
-                overlay_for_ipc.update(move |state, _| state.summon_with(req));
+                overlay_for_ipc.update(move |state, tx| state.summon_with(req, Some(tx)));
             });
             Some(stop)
         }
@@ -394,6 +767,7 @@ fn main() {
 
     app.run();
 
+    drop(tray);
     if let Some(stop) = ipc_stop {
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -405,7 +779,7 @@ mod tests {
     use rune::{Env, Mods, Runtime};
 
     #[test]
-    fn drop_hover_drop_files_and_escape_drive_overlay_phase() {
+    fn drop_files_routes_context_and_escape_dismisses() {
         let mut rt = Runtime::new(
             AppState::default(),
             view,
@@ -415,18 +789,28 @@ mod tests {
                 scale: 1.0,
             },
         );
+        rt.state.phase = OverlayPhase::Summoned;
+        rt.state.category = RingCategory::Starter;
         rt.frame(0.0);
-        assert_eq!(rt.state.phase, OverlayPhase::Summoned);
 
-        let ring_center = rt.find("radial-ring").expect("radial-ring element");
-        rt.drag_files(vec![PathBuf::from("/tmp/image.png")], Some(ring_center));
+        let root = rt.find("runering-root").expect("runering-root element");
+        rt.drag_files(vec![PathBuf::from("/tmp/image.png")], Some(root));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.phase, OverlayPhase::DropTargetActive);
 
-        rt.drop_files(vec![PathBuf::from("/tmp/image.png")], Some(ring_center));
+        rt.drop_files(vec![PathBuf::from("/tmp/image.png")], Some(root));
         rt.frame(2.0 / 60.0);
         assert_eq!(rt.state.phase, OverlayPhase::Summoned);
+        assert_eq!(rt.state.category, RingCategory::Images);
         assert_eq!(rt.state.files, vec![PathBuf::from("/tmp/image.png")]);
+
+        // Dropping mixed files switches automatically to Files ring.
+        rt.drop_files(
+            vec![PathBuf::from("/tmp/image.png"), PathBuf::from("/tmp/doc.pdf")],
+            Some(root),
+        );
+        rt.frame(3.0 / 60.0);
+        assert_eq!(rt.state.category, RingCategory::Files);
 
         // Escape dismisses overlay cleanly.
         let handled = on_key(
@@ -439,5 +823,63 @@ mod tests {
         );
         assert!(handled);
         assert_eq!(rt.state.phase, OverlayPhase::Hidden);
+    }
+
+    #[test]
+    fn summon_request_routes_empty_images_and_files() {
+        let mut state = AppState::default();
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Starter);
+        assert_eq!(state.phase, OverlayPhase::Summoned);
+
+        state.summon_with(
+            SummonRequest {
+                paths: vec![PathBuf::from("photo.webp")],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Images);
+
+        state.summon_with(
+            SummonRequest {
+                paths: vec![PathBuf::from("photo.webp"), PathBuf::from("notes.txt")],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Files);
+    }
+
+    #[test]
+    fn digit_key_triggers_toast_and_undo_recovers() {
+        let mut state = AppState::default();
+        state.phase = OverlayPhase::Summoned;
+        state.category = RingCategory::Images;
+
+        let handled = on_key(
+            &mut state,
+            &KeyEvent {
+                key: Key::Text("2".into()),
+                mods: Mods::default(),
+            },
+            &mut Tx::default(),
+        );
+        assert!(handled);
+        let OverlayPhase::ToastFeedback(undo_id) = state.phase else {
+            panic!("expected ToastFeedback, got {:?}", state.phase);
+        };
+
+        state.handle_toast_action(ToastAction::Reveal(undo_id));
+        assert!(state.toast_message.contains("Revealed"));
+
+        state.handle_toast_action(ToastAction::Undo(undo_id));
+        assert_eq!(state.phase, OverlayPhase::Summoned);
     }
 }
