@@ -5,7 +5,6 @@ mod panels;
 mod radial;
 mod shelf;
 
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -18,8 +17,8 @@ use panels::{
 use shelf::{FileShelfState, ShelfPanelAction, render_file_shelf_panel};
 use radial::look_renderer::RadialFxState;
 use radial::{
-    CANVAS_SIZE, RadialCompositor, RadialRenderParams, ToastAction, ToastViewData,
-    render_ring_style,
+    CANVAS_SIZE, RadialCompositor, RadialRenderParams, TOAST_EXTRA_HEIGHT, ToastAction,
+    ToastViewData, render_ring_style,
 };
 use rune::machine::{Attempt, Effects, Seq};
 use rune::{
@@ -306,6 +305,46 @@ impl AppState {
         [CANVAS_SIZE * 0.5, CANVAS_SIZE * 0.5]
     }
 
+    /// Computes the exact responsive overlay dimensions for the active view/panel.
+    pub fn desired_overlay_size(&self) -> (f32, f32) {
+        match self.active_panel {
+            ActivePanel::None => {
+                if matches!(self.phase, OverlayPhase::ToastFeedback(_)) {
+                    (CANVAS_SIZE, CANVAS_SIZE + TOAST_EXTRA_HEIGHT)
+                } else {
+                    (CANVAS_SIZE, CANVAS_SIZE)
+                }
+            }
+            ActivePanel::Settings => (456.0, 520.0),
+            ActivePanel::Clipboard => {
+                let h = (180.0 + self.clipboard.entries().len().min(6) as f32 * 52.0)
+                    .clamp(260.0, 480.0);
+                (456.0, h)
+            }
+            ActivePanel::Shelf => {
+                let h = (175.0 + self.shelf.pinned_files.len().min(6) as f32 * 56.0)
+                    .clamp(240.0, 460.0);
+                (456.0, h)
+            }
+            ActivePanel::ToolParams => (436.0, 410.0),
+            ActivePanel::SliceEditor => {
+                let h = (345.0
+                    + self.config.slices_for(self.slice_editor.category).len().min(8) as f32
+                        * 38.0)
+                    .clamp(440.0, 620.0);
+                (492.0, h)
+            }
+        }
+    }
+
+    fn sync_overlay_size(&self) {
+        if let Ok(guard) = self.handles.lock() {
+            if let Some(ring) = &guard.ring {
+                ring.resize(self.desired_overlay_size());
+            }
+        }
+    }
+
     fn geometry(&self) -> RadialGeometry {
         self.look.geometry()
     }
@@ -354,6 +393,9 @@ impl AppState {
         }
 
         self.apply_effects(effects, tx);
+        if prev != next {
+            self.sync_overlay_size();
+        }
     }
 
     fn apply_effects(&mut self, effects: Effects<MachineEffect>, mut tx: Option<&mut Tx>) {
@@ -362,6 +404,7 @@ impl AppState {
                 MachineEffect::ShowOverlay => {
                     if let Ok(guard) = self.handles.lock() {
                         if let Some(ring) = &guard.ring {
+                            ring.resize(self.desired_overlay_size());
                             ring.show();
                             ring.request_keys();
                         }
@@ -409,6 +452,7 @@ impl AppState {
         self.active_panel = ActivePanel::None;
         self.tool_params = None;
         self.category = route_files(&self.files);
+        self.sync_overlay_size();
         self.transition(OverlayEvent::Summon, tx);
     }
 
@@ -417,12 +461,14 @@ impl AppState {
         self.active_panel = ActivePanel::None;
         self.tool_params = None;
         self.category = route_files(&self.files);
+        self.sync_overlay_size();
         self.transition(OverlayEvent::DropCommitted, tx);
     }
 
     fn dismiss(&mut self, tx: Option<&mut Tx>) {
         self.active_panel = ActivePanel::None;
         self.tool_params = None;
+        self.sync_overlay_size();
         self.transition(OverlayEvent::Dismiss, tx);
     }
 
@@ -515,6 +561,9 @@ impl AppState {
             if !already_latest {
                 self.clipboard.push(kind, text.clone(), unix_now_secs());
                 self.persist_clipboard_async();
+                if self.active_panel == ActivePanel::Clipboard {
+                    self.sync_overlay_size();
+                }
             }
             if announce {
                 self.toast_message = format!("Captured: {text}");
@@ -640,6 +689,7 @@ impl AppState {
                 } else {
                     ActivePanel::None
                 };
+                self.sync_overlay_size();
                 if opening {
                     Self::request_os_clipboard_capture(tx);
                 }
@@ -651,11 +701,13 @@ impl AppState {
                 } else {
                     ActivePanel::Settings
                 };
+                self.sync_overlay_size();
                 return;
             }
             SliceKind::BuiltIn(ToolId::FilePinToShelf) => {
                 self.shelf.pin_files(&self.files);
                 self.active_panel = ActivePanel::Shelf;
+                self.sync_overlay_size();
                 return;
             }
             SliceKind::BuiltIn(tool @ (ToolId::FileMove | ToolId::FileCopy)) => {
@@ -705,10 +757,12 @@ impl AppState {
                             .map(|m| m.len());
                         self.tool_params = Some(tp);
                         self.active_panel = ActivePanel::ToolParams;
+                        self.sync_overlay_size();
                         self.request_compress_estimate(quality);
                     } else {
                         self.tool_params = Some(tp);
                         self.active_panel = ActivePanel::ToolParams;
+                        self.sync_overlay_size();
                     }
                     return;
                 }
@@ -874,6 +928,7 @@ impl AppState {
             }
             ClipboardPanelAction::Close => {
                 self.active_panel = ActivePanel::None;
+                self.sync_overlay_size();
             }
         }
     }
@@ -894,6 +949,7 @@ impl AppState {
             }
             SettingsPanelAction::OpenSliceEditor => {
                 self.active_panel = ActivePanel::SliceEditor;
+                self.sync_overlay_size();
             }
             SettingsPanelAction::ToggleAutoCheckUpdates => {
                 self.config.auto_check_updates = !self.config.auto_check_updates;
@@ -914,6 +970,7 @@ impl AppState {
             }
             SettingsPanelAction::Close => {
                 self.active_panel = ActivePanel::None;
+                self.sync_overlay_size();
             }
         }
     }
@@ -1063,6 +1120,7 @@ impl AppState {
         match action {
             SliceEditorAction::SelectCategory(next_cat) => {
                 self.slice_editor.category = next_cat;
+                self.sync_overlay_size();
             }
             SliceEditorAction::MoveUp(idx) => {
                 if idx > 0 && self.config.move_slice(cat, idx, idx - 1) {
@@ -1078,6 +1136,7 @@ impl AppState {
             SliceEditorAction::Remove(idx) => {
                 if self.config.remove_slice(cat, idx) {
                     self.persist_rings_config_async();
+                    self.sync_overlay_size();
                 }
             }
             SliceEditorAction::SelectIcon(icon_idx) => {
@@ -1119,13 +1178,16 @@ impl AppState {
                 self.slice_editor.label_edit = TextEdit::new("");
                 self.slice_editor.cmd_edit = TextEdit::new("");
                 self.persist_rings_config_async();
+                self.sync_overlay_size();
                 self.toast_message = format!("Added slice '{label}'");
             }
             SliceEditorAction::BackToSettings => {
                 self.active_panel = ActivePanel::Settings;
+                self.sync_overlay_size();
             }
             SliceEditorAction::Close => {
                 self.active_panel = ActivePanel::None;
+                self.sync_overlay_size();
             }
         }
     }
@@ -1174,13 +1236,16 @@ impl AppState {
             ToolParamsAction::Cancel => {
                 self.active_panel = ActivePanel::None;
                 self.tool_params = None;
+                self.sync_overlay_size();
             }
             ToolParamsAction::Run => {
                 let Some(tp) = self.tool_params.take() else {
                     self.active_panel = ActivePanel::None;
+                    self.sync_overlay_size();
                     return;
                 };
                 self.active_panel = ActivePanel::None;
+                self.sync_overlay_size();
                 let params = if tp.tool == ToolId::FileRename {
                     ToolParams::FileRename {
                         new_name: tp.rename_edit.text.clone(),
@@ -1208,12 +1273,15 @@ impl AppState {
         match action {
             ShelfPanelAction::Remove(idx) => {
                 self.shelf.remove(idx);
+                self.sync_overlay_size();
             }
             ShelfPanelAction::ClearAll => {
                 self.shelf.clear();
+                self.sync_overlay_size();
             }
             ShelfPanelAction::Close => {
                 self.active_panel = ActivePanel::None;
+                self.sync_overlay_size();
             }
         }
     }
@@ -1268,6 +1336,7 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             if s.active_panel != ActivePanel::None {
                 s.active_panel = ActivePanel::None;
                 s.tool_params = None;
+                s.sync_overlay_size();
             } else {
                 s.dismiss(Some(tx));
             }
@@ -1644,7 +1713,6 @@ fn app_spec() -> AppSpec<AppState> {
                     RingCategory::Images,
                     Some(0),
                 );
-                s.bulge_angle = Some(-FRAC_PI_2 + FRAC_PI_8);
             }),
             ("frosted", |s| {
                 configure_scene(
@@ -2634,5 +2702,73 @@ mod tests {
             state.update_state,
             UpdateUiState::PackageManaged { .. }
         ));
+    }
+
+    #[test]
+    fn desired_overlay_size_scales_responsively_across_all_panels() {
+        let mut state = AppState {
+            active_panel: ActivePanel::None,
+            phase: OverlayPhase::Summoned,
+            ..Default::default()
+        };
+
+        // ActivePanel::None without toast -> square CANVAS_SIZE (384x384).
+        assert_eq!(state.desired_overlay_size(), (384.0, 384.0));
+
+        // ActivePanel::None with ToastFeedback -> adds 36px below the wheel.
+        state.phase = OverlayPhase::ToastFeedback(1);
+        assert_eq!(state.desired_overlay_size(), (384.0, 420.0));
+
+        // ActivePanel::Settings -> fixed spacious 456x520.
+        state.active_panel = ActivePanel::Settings;
+        assert_eq!(state.desired_overlay_size(), (456.0, 520.0));
+
+        // ActivePanel::ToolParams -> 436x410.
+        state.active_panel = ActivePanel::ToolParams;
+        assert_eq!(state.desired_overlay_size(), (436.0, 410.0));
+
+        // ActivePanel::Clipboard -> scales with entry count and clamps to [260, 480].
+        state.active_panel = ActivePanel::Clipboard;
+        state.clipboard = ClipboardHistory::new(50);
+        assert_eq!(state.desired_overlay_size(), (456.0, 260.0));
+        for i in 0..4 {
+            state
+                .clipboard
+                .push(ClipboardKind::Text, format!("item {i}"), 100 + i);
+        }
+        assert_eq!(state.desired_overlay_size(), (456.0, 388.0));
+        for i in 4..10 {
+            state
+                .clipboard
+                .push(ClipboardKind::Text, format!("item {i}"), 100 + i);
+        }
+        assert_eq!(state.desired_overlay_size(), (456.0, 480.0));
+
+        // ActivePanel::Shelf -> scales with pinned file count and clamps to [240, 460].
+        state.active_panel = ActivePanel::Shelf;
+        state.shelf.clear();
+        assert_eq!(state.desired_overlay_size(), (456.0, 240.0));
+        state.shelf.pin_files(&[
+            PathBuf::from("/tmp/a.png"),
+            PathBuf::from("/tmp/b.pdf"),
+            PathBuf::from("/tmp/c.txt"),
+        ]);
+        assert_eq!(state.desired_overlay_size(), (456.0, 343.0));
+        state.shelf.pin_files(&[
+            PathBuf::from("/tmp/d.txt"),
+            PathBuf::from("/tmp/e.txt"),
+            PathBuf::from("/tmp/f.txt"),
+            PathBuf::from("/tmp/g.txt"),
+        ]);
+        assert_eq!(state.desired_overlay_size(), (456.0, 460.0));
+
+        // ActivePanel::SliceEditor -> scales with active category slice count and clamps to [440, 620].
+        state.active_panel = ActivePanel::SliceEditor;
+        state.slice_editor.category = RingCategory::Files;
+        let files_len = state.config.slices_for(RingCategory::Files).len().min(8) as f32;
+        assert_eq!(
+            state.desired_overlay_size(),
+            (492.0, (345.0 + files_len * 38.0).clamp(440.0, 620.0))
+        );
     }
 }

@@ -335,10 +335,10 @@ pub fn render_clipboard_panel<S: 'static>(
                 ),
         );
     } else {
-        for entry in ordered.into_iter().take(5) {
+        for entry in ordered.into_iter().take(6) {
             let entry_id = entry.id;
             let pinned = entry.pinned;
-            let preview = truncate_preview(&entry.content, 26);
+            let preview = truncate_preview(&entry.content, 34);
 
             let row_fill = if pinned {
                 accent.alpha(0.11)
@@ -449,18 +449,26 @@ pub fn render_clipboard_panel<S: 'static>(
         .font(TextStyle::new(9.5, 480.0))
         .color(Color::WHITE.alpha(0.48));
 
-    col()
-        .key("clipboard-panel")
-        .size(384.0, 384.0)
-        .px(18.0)
-        .py(18.0)
-        .gap(12.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x0D111A).alpha(0.95))
-        .border(1.25, accent.alpha(0.42))
-        .child(header)
-        .child(list)
-        .child(footer)
+    el().key("clipboard-panel-frame")
+        .w_full()
+        .h_full()
+        .px(8.0)
+        .py(8.0)
+        .child(
+            col()
+                .key("clipboard-panel")
+                .w_full()
+                .h_full()
+                .px(18.0)
+                .py(16.0)
+                .gap(12.0)
+                .radius(20.0)
+                .fill(Color::srgb(0x0D111A).alpha(0.96))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .child(header)
+                .child(list)
+                .child(footer),
+        )
 }
 
 /// Renders the Starter Ring Settings panel with live Style, Material, Accent, and Update controls.
@@ -876,62 +884,71 @@ pub fn render_settings_panel<S: 'static>(
         .font(TextStyle::new(9.5, 480.0))
         .color(Color::WHITE.alpha(0.48));
 
-    col()
-        .key("settings-panel")
-        .size(384.0, 444.0)
-        .px(16.0)
-        .py(15.0)
-        .gap(10.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x0D111A).alpha(0.95))
-        .border(1.25, accent.alpha(0.42))
-        .child(header)
-        .child(preview_banner)
+    el().key("settings-panel-frame")
+        .w_full()
+        .h_full()
+        .px(8.0)
+        .py(8.0)
         .child(
             col()
+                .key("settings-panel")
                 .w_full()
-                .gap(5.0)
+                .h_full()
+                .px(18.0)
+                .py(16.0)
+                .gap(12.0)
+                .radius(20.0)
+                .fill(Color::srgb(0x0D111A).alpha(0.96))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .child(header)
+                .child(preview_banner)
                 .child(
-                    text("STYLE")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            text("STYLE")
+                                .font(TextStyle::new(9.5, 680.0))
+                                .color(Color::WHITE.alpha(0.55)),
+                        )
+                        .child(style_row),
                 )
-                .child(style_row),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(5.0)
                 .child(
-                    text("MATERIAL")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            text("MATERIAL")
+                                .font(TextStyle::new(9.5, 680.0))
+                                .color(Color::WHITE.alpha(0.55)),
+                        )
+                        .child(material_row),
                 )
-                .child(material_row),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(5.0)
                 .child(
-                    text("ACCENT")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            text("ACCENT")
+                                .font(TextStyle::new(9.5, 680.0))
+                                .color(Color::WHITE.alpha(0.55)),
+                        )
+                        .child(accent_row),
                 )
-                .child(accent_row),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(5.0)
                 .child(
-                    text("UPDATES")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            text("UPDATES")
+                                .font(TextStyle::new(9.5, 680.0))
+                                .color(Color::WHITE.alpha(0.55)),
+                        )
+                        .child(updates_card),
                 )
-                .child(updates_card),
+                .child(el().grow(1.0))
+                .child(footer),
         )
-        .child(footer)
 }
 
 fn tool_params_heading(tool: ToolId, fallback: &str) -> String {
@@ -1396,20 +1413,28 @@ pub fn render_tool_params_panel<S: 'static>(
         .font(TextStyle::new(9.5, 480.0))
         .color(Color::WHITE.alpha(0.48));
 
-    col()
-        .key("tool-params-panel")
-        .size(384.0, 384.0)
-        .px(18.0)
-        .py(18.0)
-        .gap(14.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x0D111A).alpha(0.95))
-        .border(1.25, accent.alpha(0.42))
-        .child(header)
-        .child(body)
-        .child(el().grow(1.0))
-        .child(actions)
-        .child(footer)
+    el().key("tool-params-panel-frame")
+        .w_full()
+        .h_full()
+        .px(8.0)
+        .py(8.0)
+        .child(
+            col()
+                .key("tool-params-panel")
+                .w_full()
+                .h_full()
+                .px(18.0)
+                .py(18.0)
+                .gap(14.0)
+                .radius(20.0)
+                .fill(Color::srgb(0x0D111A).alpha(0.96))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .child(header)
+                .child(body)
+                .child(el().grow(1.0))
+                .child(actions)
+                .child(footer),
+        )
 }
 
 const EDITOR_CATEGORIES: [RingCategory; 6] = [
@@ -1535,7 +1560,7 @@ pub fn render_slice_editor_panel<S: 'static>(
         );
     }
 
-    let mut list_col = col().key("slice-editor-list").w_full().grow(1.0).gap(4.0);
+    let mut list_col = col().key("slice-editor-list").w_full().grow(1.0).gap(5.0);
     if slices.is_empty() {
         list_col = list_col.child(
             el().key("slice-editor-empty")
@@ -1553,20 +1578,20 @@ pub fn render_slice_editor_panel<S: 'static>(
         );
     } else {
         let count = slices.len();
-        for (idx, slice) in slices.iter().take(6).enumerate() {
+        for (idx, slice) in slices.iter().take(8).enumerate() {
             let icon_shape = slice_icon_shape(&slice.icon, accent.alpha(0.92));
-            let label_preview = truncate_preview(&slice.label, 22);
+            let label_preview = truncate_preview(&slice.label, 28);
             let can_up = idx > 0;
             let can_down = idx + 1 < count;
 
             let item_row = row()
                 .key(format!("se-slice-row-{idx}"))
                 .w_full()
-                .h(26.0)
-                .px(8.0)
-                .gap(6.0)
+                .h(30.0)
+                .px(10.0)
+                .gap(8.0)
                 .center_y()
-                .radius(8.0)
+                .radius(9.0)
                 .fill(Color::WHITE.alpha(0.05))
                 .border(1.0, Color::WHITE.alpha(0.10))
                 .child(
@@ -1795,18 +1820,26 @@ pub fn render_slice_editor_panel<S: 'static>(
         .font(TextStyle::new(9.5, 480.0))
         .color(Color::WHITE.alpha(0.48));
 
-    col()
-        .key("slice-editor-panel")
-        .size(424.0, 488.0)
-        .px(16.0)
-        .py(14.0)
-        .gap(8.0)
-        .radius(20.0)
-        .fill(Color::srgb(0x0D111A).alpha(0.95))
-        .border(1.25, accent.alpha(0.42))
-        .child(header)
-        .child(tabs_row)
-        .child(list_col)
-        .child(add_form)
-        .child(footer)
+    el().key("slice-editor-panel-frame")
+        .w_full()
+        .h_full()
+        .px(8.0)
+        .py(8.0)
+        .child(
+            col()
+                .key("slice-editor-panel")
+                .w_full()
+                .h_full()
+                .px(18.0)
+                .py(16.0)
+                .gap(10.0)
+                .radius(20.0)
+                .fill(Color::srgb(0x0D111A).alpha(0.96))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .child(header)
+                .child(tabs_row)
+                .child(list_col)
+                .child(add_form)
+                .child(footer),
+        )
 }

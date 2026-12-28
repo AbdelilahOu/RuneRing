@@ -1,8 +1,8 @@
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 use rune::shape::{FillRule, Gradient as ShapeGradient, LineCap, Path, Shape};
 use rune::{BackdropBlur, Color, El, TextStyle, Tx, canvas, col, effect, el, row, text};
-use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, GlowParams, GlowStyle, Rgb, Shape as FxShape};
+use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, GlowParams, GlowStyle, Shape as FxShape};
 use rune_light::{Glass, GlassSettings};
 use runering_core::{
     AccentColor, LIQUID_BULGE_PX, LookConfig, OverlayPhase, RadialGeometry, RingCategory,
@@ -10,7 +10,9 @@ use runering_core::{
 };
 
 /// Default logical square canvas size for the radial overlay.
-pub const CANVAS_SIZE: f32 = 360.0;
+pub const CANVAS_SIZE: f32 = 384.0;
+/// Extra vertical space appended below the wheel when the toast pill is active.
+pub const TOAST_EXTRA_HEIGHT: f32 = 36.0;
 /// Effect slot mark used by `RadialCompositor` to render `rune-fx` glow/aura passes behind the wheel.
 pub const FX_MARK_UNDERLAY: u32 = 101;
 /// Effect slot mark for `rune-fx` specular/liquid highlight accents above the ring body.
@@ -48,11 +50,6 @@ pub struct RadialRenderParams<'a> {
 pub fn accent_to_color(accent: AccentColor) -> Color {
     let [r, g, b, a] = accent.to_rgba_f32();
     Color { r, g, b, a }
-}
-
-pub fn accent_to_fx_rgb(accent: AccentColor) -> Rgb {
-    let [r, g, b, _] = accent.to_rgba_f32();
-    Rgb([r, g, b])
 }
 
 /// Returns a matching `rune-light` thick-glass slab & settings preset for in-window
@@ -376,58 +373,93 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
 
     match p.look.style {
         RingStyle::Ring => {
-            let shadow_outer = geo.circle_polygon(center, geo.outer_radius + 4.0, 72);
-            let shadow_inner = geo.circle_polygon(center, (geo.inner_radius - 2.0).max(4.0), 48);
-            let shadow_path = push_closed_contour(
-                push_closed_contour(Path::new(), &shadow_outer),
-                &shadow_inner,
+            // Deep smoked obsidian wheel body with subtle radial depth gradient (zero outer shadow).
+            let outer = geo.circle_polygon(center, geo.outer_radius, 88);
+            let inner = geo.circle_polygon(center, geo.inner_radius, 60);
+            let body_path = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
+            let inner_t = (geo.inner_radius / geo.outer_radius.max(1.0)).clamp(0.1, 0.85);
+            let body_grad = ShapeGradient::radial(
+                center,
+                geo.outer_radius.max(4.0),
+                [
+                    (inner_t, Color::srgb(0x10131C).alpha(mat_alpha)),
+                    (
+                        inner_t + (1.0 - inner_t) * 0.55,
+                        Color::srgb(0x181D2B).alpha(mat_alpha),
+                    ),
+                    (1.0, Color::srgb(0x0E111A).alpha((mat_alpha + 0.04).min(0.96))),
+                ],
             );
-            shape = shape.fill_path_with(
-                &shadow_path,
-                FillRule::EvenOdd,
-                Color::BLACK.alpha(0.32 * alpha),
-            );
+            shape = shape.fill_path_gradient_with(&body_path, FillRule::EvenOdd, body_grad);
 
-            let gap_rad = 0.016_f32;
-            let base_fill = Color::srgb(0x141720).alpha(mat_alpha);
+            // Crisp 0.75px hairline sector dividers.
             for i in 0..n {
-                let Some((a0, a1)) = RadialGeometry::sector_angles(i, n) else {
+                let Some((a0, _)) = RadialGeometry::sector_angles(i, n) else {
                     continue;
                 };
-                let is_hovered = p.hovered == Some(i);
-                let pad_out = if is_hovered { 3.5 * p.bloom } else { 0.0 };
-                let wedge = geo.sector_wedge_polygon(
-                    center,
-                    a0 + gap_rad,
-                    a1 - gap_rad,
-                    geo.inner_radius + 2.0,
-                    geo.outer_radius + pad_out,
-                    14,
-                );
-                let fill = if is_hovered {
-                    Color {
-                        r: base_fill.r * 0.45 + accent.r * 0.34,
-                        g: base_fill.g * 0.45 + accent.g * 0.34,
-                        b: base_fill.b * 0.45 + accent.b * 0.34,
-                        a: (mat_alpha + 0.14).min(0.96),
-                    }
-                } else {
-                    base_fill
-                };
-                shape = shape.fill(wedge, fill);
+                let (s, c) = a0.sin_cos();
+                let p0 = [
+                    center[0] + (geo.inner_radius + 1.5) * c,
+                    center[1] + (geo.inner_radius + 1.5) * s,
+                ];
+                let p1 = [
+                    center[0] + (geo.outer_radius - 1.2) * c,
+                    center[1] + (geo.outer_radius - 1.2) * s,
+                ];
+                shape = shape.segment(p0, p1, 0.75, LineCap::Butt, Color::WHITE.alpha(0.11 * alpha));
+            }
 
-                if is_hovered {
-                    let arc = geo.arc_polyline(
+            // Luminous hovered wedge strictly clipped inside the wheel contour.
+            if let Some(idx) = p.hovered {
+                if let Some((a0, a1)) = RadialGeometry::sector_angles(idx, n) {
+                    let gap_rad = 0.008_f32;
+                    let mid_a = (a0 + a1) * 0.5;
+                    let (ms, mc) = mid_a.sin_cos();
+                    let wedge = geo.sector_wedge_polygon(
                         center,
-                        a0 + gap_rad * 1.5,
-                        a1 - gap_rad * 1.5,
-                        geo.outer_radius + pad_out - 1.5,
-                        18,
+                        a0 + gap_rad,
+                        a1 - gap_rad,
+                        geo.inner_radius + 1.5,
+                        geo.outer_radius - 1.0,
+                        20,
+                    );
+                    let wedge_path = push_closed_contour(Path::new(), &wedge);
+                    let focus_r = geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.72;
+                    let focus = [center[0] + focus_r * mc, center[1] + focus_r * ms];
+                    let wedge_grad = ShapeGradient::radial(
+                        focus,
+                        (geo.outer_radius - geo.inner_radius).max(8.0) * 1.15,
+                        [
+                            (0.0, accent.alpha(0.46 * alpha)),
+                            (0.55, accent.alpha(0.24 * alpha)),
+                            (1.0, accent.alpha(0.11 * alpha)),
+                        ],
+                    );
+                    shape = shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, wedge_grad);
+
+                    // Crisp inner specular highlight arc across the outer band of the active wedge.
+                    let sheen_wedge = geo.sector_wedge_polygon(
+                        center,
+                        a0 + gap_rad * 1.8,
+                        a1 - gap_rad * 1.8,
+                        geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.62,
+                        geo.outer_radius - 2.6,
+                        16,
+                    );
+                    shape = shape.fill(sheen_wedge, Color::WHITE.alpha(0.11 * alpha));
+
+                    // Luminous outer and inner accent rim arcs strictly inside the wedge.
+                    let outer_arc = geo.arc_polyline(
+                        center,
+                        a0 + gap_rad * 1.4,
+                        a1 - gap_rad * 1.4,
+                        geo.outer_radius - 1.6,
+                        20,
                     );
                     shape = shape.stroke_with(
-                        arc,
+                        outer_arc,
                         false,
-                        3.2,
+                        2.6,
                         LineCap::Round,
                         accent.alpha(0.96 * alpha),
                     );
@@ -436,41 +468,93 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         center,
                         a0 + gap_rad * 2.0,
                         a1 - gap_rad * 2.0,
-                        geo.inner_radius + 3.0,
-                        12,
+                        geo.inner_radius + 2.4,
+                        14,
                     );
                     shape = shape.stroke_with(
                         inner_arc,
                         false,
-                        1.8,
+                        1.6,
                         LineCap::Round,
-                        accent.alpha(0.70 * alpha),
+                        accent.alpha(0.74 * alpha),
                     );
                 }
             }
 
-            let rim = geo.circle_polygon(center, geo.outer_radius, 72);
+            // Directional top-left glass specular outer bevel + subtle full rim.
             let rim_color = if drop_active {
-                accent.alpha(0.90 * alpha)
+                accent.alpha(0.92 * alpha)
             } else {
-                Color::WHITE.alpha(rim_alpha)
+                Color::WHITE.alpha(0.08 * alpha)
             };
             shape = shape.stroke_with(
-                rim,
+                outer,
                 true,
-                if drop_active { 2.4 } else { 1.1 },
+                if drop_active { 2.2 } else { 1.0 },
                 LineCap::Round,
                 rim_color,
             );
+            let bevel_arc = geo.arc_polyline(
+                center,
+                -FRAC_PI_2 - 1.10,
+                -FRAC_PI_2 + 0.75,
+                geo.outer_radius - 0.6,
+                28,
+            );
+            shape = shape.stroke_with(
+                bevel_arc,
+                false,
+                1.35,
+                LineCap::Round,
+                Color::WHITE.alpha(0.24 * alpha),
+            );
+            let bottom_bevel = geo.arc_polyline(
+                center,
+                FRAC_PI_2 - 0.90,
+                FRAC_PI_2 + 0.90,
+                geo.outer_radius - 0.6,
+                20,
+            );
+            shape = shape.stroke_with(
+                bottom_bevel,
+                false,
+                1.0,
+                LineCap::Round,
+                Color::WHITE.alpha(0.06 * alpha),
+            );
 
-            let hub = geo.circle_polygon(center, geo.inner_radius - 1.0, 56);
-            shape = shape.fill(hub.clone(), Color::srgb(0x0B0D12).alpha(0.92 * alpha));
+            // Deep dark inner hub with crisp 1px specular rim.
+            let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
+            let hub_path = push_closed_contour(Path::new(), &hub);
+            let hub_grad = ShapeGradient::radial(
+                [center[0] - geo.inner_radius * 0.22, center[1] - geo.inner_radius * 0.22],
+                (geo.inner_radius * 1.35).max(4.0),
+                [
+                    (0.0, Color::srgb(0x141824).alpha(0.95 * alpha)),
+                    (1.0, Color::srgb(0x090B10).alpha(0.96 * alpha)),
+                ],
+            );
+            shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
             shape = shape.stroke_with(
                 hub,
                 true,
-                1.2,
+                1.05,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha + 0.04).min(0.45)),
+                Color::WHITE.alpha((rim_alpha + 0.04).min(0.28)),
+            );
+            let hub_spec = geo.arc_polyline(
+                center,
+                -FRAC_PI_2 - 0.95,
+                -FRAC_PI_2 + 0.65,
+                geo.inner_radius - 0.8,
+                18,
+            );
+            shape = shape.stroke_with(
+                hub_spec,
+                false,
+                1.1,
+                LineCap::Round,
+                Color::WHITE.alpha(0.28 * alpha),
             );
         }
 
@@ -480,21 +564,20 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             let base_orb_r = solar_orb_radius(geo, n);
 
             // Subtle orbital guide circle connecting the orbiting orbs.
-            let orbit_guide = geo.circle_polygon(center, orbit_r, 80);
+            let orbit_guide = geo.circle_polygon(center, orbit_r, 84);
             shape = shape.stroke_with(
                 orbit_guide,
                 true,
-                1.0,
+                0.9,
                 LineCap::Round,
                 if drop_active {
-                    accent.alpha(0.65 * alpha)
+                    accent.alpha(0.68 * alpha)
                 } else {
-                    Color::WHITE.alpha(0.08 * alpha)
+                    Color::WHITE.alpha(0.09 * alpha)
                 },
             );
 
-            // Orbiting circular orbs positioned at mid-radius.
-            let base_fill = Color::srgb(0x141720).alpha(mat_alpha);
+            // Orbiting circular glass orbs with subtle radial glass sheen (ZERO dark drop shadows).
             let bulge_k = p.bulge.clamp(0.0, 1.35);
             for i in 0..n {
                 let Some(mid) = RadialGeometry::sector_mid_angle(i, n) else {
@@ -509,251 +592,406 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     base_orb_r
                 };
 
-                // Soft shadow behind each orb.
-                let shadow = geo.circle_polygon(orb_center, orb_r + 2.5, 44);
-                shape = shape.fill(shadow, Color::BLACK.alpha(0.32 * alpha));
-
-                let orb_poly = geo.circle_polygon(orb_center, orb_r, 48);
-                let fill = if is_hovered {
-                    Color {
-                        r: base_fill.r * 0.42 + accent.r * 0.36,
-                        g: base_fill.g * 0.42 + accent.g * 0.36,
-                        b: base_fill.b * 0.42 + accent.b * 0.36,
-                        a: (mat_alpha + 0.14).min(0.96),
-                    }
-                } else {
-                    base_fill
-                };
-                shape = shape.fill(orb_poly.clone(), fill);
+                let orb_poly = geo.circle_polygon(orb_center, orb_r, 52);
+                let orb_path = push_closed_contour(Path::new(), &orb_poly);
+                let sheen_origin = [orb_center[0] - orb_r * 0.28, orb_center[1] - orb_r * 0.30];
 
                 if is_hovered {
-                    // Inner accent sheen + crisp accent border + detached outer accent ring.
-                    let sheen_grad = ShapeGradient::radial(
-                        orb_center,
-                        orb_r.max(4.0),
+                    let orb_grad = ShapeGradient::radial(
+                        sheen_origin,
+                        (orb_r * 1.45).max(4.0),
                         [
-                            (0.0, accent.alpha(0.28 * alpha)),
-                            (1.0, Color::TRANSPARENT),
+                            (
+                                0.0,
+                                Color {
+                                    r: (0.14 + accent.r * 0.54).min(1.0),
+                                    g: (0.16 + accent.g * 0.54).min(1.0),
+                                    b: (0.22 + accent.b * 0.54).min(1.0),
+                                    a: (mat_alpha + 0.14).min(0.96),
+                                },
+                            ),
+                            (
+                                0.60,
+                                Color {
+                                    r: 0.08 + accent.r * 0.34,
+                                    g: 0.10 + accent.g * 0.34,
+                                    b: 0.14 + accent.b * 0.34,
+                                    a: (mat_alpha + 0.12).min(0.95),
+                                },
+                            ),
+                            (
+                                1.0,
+                                Color::srgb(0x0E121B).alpha((mat_alpha + 0.10).min(0.95)),
+                            ),
                         ],
                     );
-                    let orb_path = push_closed_contour(Path::new(), &orb_poly);
-                    shape = shape.fill_path_gradient_with(
-                        &orb_path,
-                        FillRule::EvenOdd,
-                        sheen_grad,
+                    shape = shape.fill_path_gradient_with(&orb_path, FillRule::EvenOdd, orb_grad);
+
+                    // Top-left glass specular crescent inside hovered orb.
+                    let orb_spec = geo.arc_polyline(
+                        orb_center,
+                        -FRAC_PI_2 - 1.05,
+                        -FRAC_PI_2 + 0.55,
+                        orb_r - 1.4,
+                        16,
                     );
+                    shape = shape.stroke_with(
+                        orb_spec,
+                        false,
+                        1.4,
+                        LineCap::Round,
+                        Color::WHITE.alpha(0.42 * alpha),
+                    );
+
+                    // Crisp double concentric accent halo strictly around the orb.
                     shape = shape.stroke_with(
                         orb_poly,
                         true,
-                        2.1,
+                        2.0,
                         LineCap::Round,
                         accent.alpha(0.96 * alpha),
                     );
-                    let outer_halo = geo.circle_polygon(orb_center, orb_r + 4.2, 52);
+                    let outer_halo = geo.circle_polygon(orb_center, orb_r + 3.8, 56);
                     shape = shape.stroke_with(
                         outer_halo,
                         true,
-                        1.5,
+                        1.3,
                         LineCap::Round,
-                        accent.alpha(0.58 * alpha),
+                        accent.alpha(0.56 * alpha),
                     );
                 } else {
+                    let orb_grad = ShapeGradient::radial(
+                        sheen_origin,
+                        (orb_r * 1.45).max(4.0),
+                        [
+                            (0.0, Color::srgb(0x212738).alpha(mat_alpha)),
+                            (0.55, Color::srgb(0x141824).alpha(mat_alpha)),
+                            (1.0, Color::srgb(0x0C0F18).alpha((mat_alpha + 0.04).min(0.95))),
+                        ],
+                    );
+                    shape = shape.fill_path_gradient_with(&orb_path, FillRule::EvenOdd, orb_grad);
                     shape = shape.stroke_with(
                         orb_poly,
                         true,
+                        1.0,
+                        LineCap::Round,
+                        Color::WHITE.alpha((rim_alpha + 0.04).min(0.32)),
+                    );
+                    let orb_spec = geo.arc_polyline(
+                        orb_center,
+                        -FRAC_PI_2 - 0.95,
+                        -FRAC_PI_2 + 0.50,
+                        orb_r - 0.8,
+                        14,
+                    );
+                    shape = shape.stroke_with(
+                        orb_spec,
+                        false,
                         1.1,
                         LineCap::Round,
-                        Color::WHITE.alpha((rim_alpha + 0.02).min(0.38)),
+                        Color::WHITE.alpha(0.24 * alpha),
                     );
                 }
             }
 
-            // Detached dark center hub.
-            let hub_shadow = geo.circle_polygon(center, hub_r + 3.5, 56);
-            shape = shape.fill(hub_shadow, Color::BLACK.alpha(0.36 * alpha));
-            let hub = geo.circle_polygon(center, hub_r, 56);
-            shape = shape.fill(hub.clone(), Color::srgb(0x0B0D12).alpha(0.94 * alpha));
+            // Detached obsidian center hub with crisp specular rim (ZERO dark shadow blob).
+            let hub = geo.circle_polygon(center, hub_r, 60);
+            let hub_path = push_closed_contour(Path::new(), &hub);
+            let hub_grad = ShapeGradient::radial(
+                [center[0] - hub_r * 0.24, center[1] - hub_r * 0.24],
+                (hub_r * 1.4).max(4.0),
+                [
+                    (0.0, Color::srgb(0x161B28).alpha(0.95 * alpha)),
+                    (1.0, Color::srgb(0x090B10).alpha(0.96 * alpha)),
+                ],
+            );
+            shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
             shape = shape.stroke_with(
                 hub,
                 true,
-                if drop_active { 2.2 } else { 1.3 },
+                if drop_active { 2.0 } else { 1.25 },
                 LineCap::Round,
                 if drop_active || p.hovered.is_some() {
-                    accent.alpha(0.60 * alpha)
+                    accent.alpha(0.66 * alpha)
                 } else {
-                    Color::WHITE.alpha((rim_alpha + 0.06).min(0.42))
+                    Color::WHITE.alpha((rim_alpha + 0.08).min(0.38))
                 },
+            );
+            let hub_spec = geo.arc_polyline(
+                center,
+                -FRAC_PI_2 - 0.90,
+                -FRAC_PI_2 + 0.60,
+                hub_r - 0.8,
+                16,
+            );
+            shape = shape.stroke_with(
+                hub_spec,
+                false,
+                1.15,
+                LineCap::Round,
+                Color::WHITE.alpha(0.30 * alpha),
             );
         }
 
         RingStyle::Glass => {
-            let outer = geo.circle_polygon(center, geo.outer_radius, 80);
-            let inner = geo.circle_polygon(center, geo.inner_radius, 56);
+            // Smoked translucent dark wheel with subtle radial glass depth.
+            let outer = geo.circle_polygon(center, geo.outer_radius, 88);
+            let inner = geo.circle_polygon(center, geo.inner_radius, 60);
             let body = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
-            shape = shape.fill_path_with(
-                &body,
-                FillRule::EvenOdd,
-                Color::srgb(0x11151E).alpha((mat_alpha * 0.88).min(0.88)),
+            let inner_t = (geo.inner_radius / geo.outer_radius.max(1.0)).clamp(0.1, 0.85);
+            let glass_alpha = (mat_alpha * 0.86).min(0.88);
+            let body_grad = ShapeGradient::radial(
+                center,
+                geo.outer_radius.max(4.0),
+                [
+                    (inner_t, Color::srgb(0x192030).alpha(glass_alpha)),
+                    (
+                        inner_t + (1.0 - inner_t) * 0.45,
+                        Color::srgb(0x101520).alpha(glass_alpha),
+                    ),
+                    (1.0, Color::srgb(0x151B29).alpha((glass_alpha + 0.04).min(0.92))),
+                ],
             );
+            shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
 
+            // Strictly interior frosted-white halo radiating outward from inner center ring into the glass body.
+            let inner_glow_grad = ShapeGradient::radial(
+                center,
+                (geo.inner_radius + 18.0 * p.bloom).max(4.0),
+                [
+                    (
+                        (geo.inner_radius / (geo.inner_radius + 18.0 * p.bloom).max(1.0))
+                            .clamp(0.1, 0.95),
+                        Color::WHITE.alpha(0.24 * alpha),
+                    ),
+                    (1.0, Color::TRANSPARENT),
+                ],
+            );
+            shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, inner_glow_grad);
+
+            // Subtle glass radial dividers.
             for i in 0..n {
                 let Some((a0, _)) = RadialGeometry::sector_angles(i, n) else {
                     continue;
                 };
                 let (s, c) = a0.sin_cos();
                 let p0 = [
-                    center[0] + (geo.inner_radius + 4.0) * c,
-                    center[1] + (geo.inner_radius + 4.0) * s,
+                    center[0] + (geo.inner_radius + 3.5) * c,
+                    center[1] + (geo.inner_radius + 3.5) * s,
                 ];
                 let p1 = [
-                    center[0] + (geo.outer_radius - 2.0) * c,
-                    center[1] + (geo.outer_radius - 2.0) * s,
+                    center[0] + (geo.outer_radius - 1.5) * c,
+                    center[1] + (geo.outer_radius - 1.5) * s,
                 ];
-                shape = shape.segment(p0, p1, 1.0, LineCap::Butt, Color::WHITE.alpha(0.11 * alpha));
+                shape = shape.segment(p0, p1, 0.85, LineCap::Butt, Color::WHITE.alpha(0.12 * alpha));
             }
 
+            // Glossy solid-accent active sector with directional glass sheen highlight.
             if let Some(idx) = p.hovered {
                 if let Some((a0, a1)) = RadialGeometry::sector_angles(idx, n) {
                     let wedge = geo.sector_wedge_polygon(
                         center,
-                        a0 + 0.012,
-                        a1 - 0.012,
+                        a0 + 0.010,
+                        a1 - 0.010,
                         geo.inner_radius + 3.0,
-                        geo.outer_radius - 2.0,
-                        18,
+                        geo.outer_radius - 1.5,
+                        20,
                     );
-                    shape = shape.fill(wedge, accent.alpha(0.32 * alpha));
+                    let wedge_path = push_closed_contour(Path::new(), &wedge);
+                    let mid_a = (a0 + a1) * 0.5;
+                    let (ms, mc) = mid_a.sin_cos();
+                    let p_out = [
+                        center[0] + geo.outer_radius * mc,
+                        center[1] + geo.outer_radius * ms,
+                    ];
+                    let p_in = [
+                        center[0] + geo.inner_radius * mc,
+                        center[1] + geo.inner_radius * ms,
+                    ];
+                    let active_grad = ShapeGradient::linear(
+                        p_out,
+                        p_in,
+                        [
+                            (0.0, accent.alpha(0.54 * alpha)),
+                            (0.55, accent.alpha(0.36 * alpha)),
+                            (1.0, accent.alpha(0.22 * alpha)),
+                        ],
+                    );
+                    shape = shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, active_grad);
 
+                    // Directional glass sheen highlight across the upper arc of the active sector.
                     let sheen = geo.sector_wedge_polygon(
                         center,
-                        a0 + 0.025,
-                        a1 - 0.025,
-                        geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.56,
-                        geo.outer_radius - 3.5,
-                        16,
+                        a0 + 0.020,
+                        a1 - 0.020,
+                        geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.54,
+                        geo.outer_radius - 2.6,
+                        18,
                     );
-                    shape = shape.fill(sheen, Color::WHITE.alpha(0.14 * alpha));
+                    let sheen_path = push_closed_contour(Path::new(), &sheen);
+                    let sheen_grad = ShapeGradient::linear(
+                        p_out,
+                        p_in,
+                        [
+                            (0.0, Color::WHITE.alpha(0.22 * alpha)),
+                            (0.55, Color::WHITE.alpha(0.05 * alpha)),
+                            (1.0, Color::TRANSPARENT),
+                        ],
+                    );
+                    shape = shape.fill_path_gradient_with(&sheen_path, FillRule::EvenOdd, sheen_grad);
 
                     let hi_arc = geo.arc_polyline(
                         center,
-                        a0 + 0.015,
-                        a1 - 0.015,
-                        geo.outer_radius - 1.5,
-                        18,
+                        a0 + 0.014,
+                        a1 - 0.014,
+                        geo.outer_radius - 1.4,
+                        20,
                     );
                     shape = shape.stroke_with(
                         hi_arc,
                         false,
-                        2.8,
+                        2.6,
                         LineCap::Round,
-                        accent.alpha(0.95 * alpha),
+                        accent.alpha(0.96 * alpha),
                     );
                 }
             }
 
+            // Crisp outer glass rim + directional top-left reflection arc.
+            shape = shape.stroke_with(
+                outer,
+                true,
+                if drop_active { 2.2 } else { 1.1 },
+                LineCap::Round,
+                if drop_active {
+                    accent.alpha(0.92 * alpha)
+                } else {
+                    Color::WHITE.alpha((rim_alpha + 0.08).min(0.42))
+                },
+            );
             let top_spec = geo.arc_polyline(
                 center,
                 -FRAC_PI_2 - 1.15,
-                -FRAC_PI_2 + 0.85,
-                geo.outer_radius - 0.8,
+                -FRAC_PI_2 + 0.80,
+                geo.outer_radius - 0.7,
                 28,
             );
             shape = shape.stroke_with(
                 top_spec,
                 false,
-                1.8,
+                1.7,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha + 0.32).min(0.70)),
-            );
-            shape = shape.stroke_with(
-                outer,
-                true,
-                if drop_active { 2.4 } else { 1.15 },
-                LineCap::Round,
-                if drop_active {
-                    accent.alpha(0.92 * alpha)
-                } else {
-                    Color::WHITE.alpha((rim_alpha + 0.06).min(0.42))
-                },
+                Color::WHITE.alpha((rim_alpha + 0.34).min(0.72)),
             );
 
-            let hub_fill = geo.circle_polygon(center, geo.inner_radius - 2.0, 56);
-            shape = shape.fill(hub_fill, Color::srgb(0x161B26).alpha(0.84 * alpha));
-            let frosted_ring_outer = geo.circle_polygon(center, geo.inner_radius + 1.5, 64);
-            let frosted_ring_inner = geo.circle_polygon(center, geo.inner_radius - 1.5, 64);
+            // Signature bright frosted-white luminous inner center ring (layered specular white rim).
+            let hub_fill = geo.circle_polygon(center, geo.inner_radius - 2.0, 60);
+            let hub_path = push_closed_contour(Path::new(), &hub_fill);
+            let hub_grad = ShapeGradient::radial(
+                [center[0] - geo.inner_radius * 0.2, center[1] - geo.inner_radius * 0.2],
+                (geo.inner_radius * 1.3).max(4.0),
+                [
+                    (0.0, Color::srgb(0x181E2B).alpha(0.88 * alpha)),
+                    (1.0, Color::srgb(0x0C1018).alpha(0.92 * alpha)),
+                ],
+            );
+            shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
+
+            let frosted_ring_outer = geo.circle_polygon(center, geo.inner_radius + 1.6, 68);
+            let frosted_ring_core = geo.circle_polygon(center, geo.inner_radius, 68);
+            let frosted_ring_inner = geo.circle_polygon(center, geo.inner_radius - 1.8, 68);
             shape = shape.stroke_with(
                 frosted_ring_outer,
                 true,
-                3.2,
+                3.4,
                 LineCap::Round,
-                Color::WHITE.alpha(0.34 * alpha),
+                Color::WHITE.alpha(0.36 * alpha),
+            );
+            shape = shape.stroke_with(
+                frosted_ring_core,
+                true,
+                1.8,
+                LineCap::Round,
+                Color::WHITE.alpha(0.92 * alpha),
             );
             shape = shape.stroke_with(
                 frosted_ring_inner,
                 true,
-                1.8,
+                1.0,
                 LineCap::Round,
-                Color::WHITE.alpha(0.86 * alpha),
+                Color::WHITE.alpha(0.45 * alpha),
             );
         }
 
         RingStyle::Liquid => {
+            // Divider-free obsidian wheel with organic Gaussian bulge (+14px, 128 segments) — ZERO outer box halo!
             let outer_liquid =
                 geo.liquid_outer_polygon(center, p.bulge_angle, p.bulge, n, 128);
             let inner_circle = geo.circle_polygon(center, geo.inner_radius, 64);
-
-            let halo_geo = RadialGeometry {
-                outer_radius: geo.outer_radius + 3.0,
-                ..geo
-            };
-            let halo_outer =
-                halo_geo.liquid_outer_polygon(center, p.bulge_angle, p.bulge, n, 96);
-            let halo_path = push_closed_contour(
-                push_closed_contour(Path::new(), &halo_outer),
-                &inner_circle,
-            );
-            shape = shape.fill_path_with(
-                &halo_path,
-                FillRule::EvenOdd,
-                Color::BLACK.alpha(0.34 * alpha),
-            );
 
             let liquid_path = push_closed_contour(
                 push_closed_contour(Path::new(), &outer_liquid),
                 &inner_circle,
             );
-            shape = shape.fill_path_with(
-                &liquid_path,
-                FillRule::EvenOdd,
-                Color::srgb(0x0E1017).alpha((mat_alpha + 0.08).min(0.95)),
+            let inner_t = (geo.inner_radius / (geo.outer_radius + LIQUID_BULGE_PX).max(1.0))
+                .clamp(0.1, 0.85);
+            let base_grad = ShapeGradient::radial(
+                center,
+                (geo.outer_radius + LIQUID_BULGE_PX * p.bloom).max(8.0),
+                [
+                    (inner_t, Color::srgb(0x141824).alpha((mat_alpha + 0.08).min(0.95))),
+                    (1.0, Color::srgb(0x0B0D14).alpha((mat_alpha + 0.10).min(0.96))),
+                ],
             );
+            shape = shape.fill_path_gradient_with(&liquid_path, FillRule::EvenOdd, base_grad);
 
             if let Some(bulge_a) = p.bulge_angle {
                 let b_strength = p.bulge.clamp(0.0, 1.35);
                 let pool_r = geo.inner_radius
                     + (geo.outer_radius - geo.inner_radius) * 0.68
-                    + LIQUID_BULGE_PX * b_strength * p.bloom * 0.45;
+                    + LIQUID_BULGE_PX * b_strength * p.bloom * 0.48;
                 let (sin, cos) = bulge_a.sin_cos();
                 let pool_center = [center[0] + pool_r * cos, center[1] + pool_r * sin];
                 let grad = ShapeGradient::radial(
                     pool_center,
-                    (92.0 * p.bloom).max(8.0),
+                    (96.0 * p.bloom).max(8.0),
                     [
-                        (0.0, accent.alpha(0.44 * b_strength.min(1.0) * alpha)),
-                        (0.48, accent.alpha(0.18 * b_strength.min(1.0) * alpha)),
+                        (0.0, accent.alpha(0.52 * b_strength.min(1.0) * alpha)),
+                        (0.42, accent.alpha(0.24 * b_strength.min(1.0) * alpha)),
+                        (0.82, accent.alpha(0.07 * b_strength.min(1.0) * alpha)),
                         (1.0, Color::TRANSPARENT),
                     ],
                 );
                 shape = shape.fill_path_gradient_with(&liquid_path, FillRule::EvenOdd, grad);
 
-                let crest: Vec<[f32; 2]> = (-12..=12)
+                // Soft internal glossy liquid highlight strictly clipped inside `liquid_path`.
+                let spec_r = geo.outer_radius + LIQUID_BULGE_PX * b_strength * p.bloom * 0.62 - 6.0;
+                let spec_center = [center[0] + spec_r * cos, center[1] + spec_r * sin];
+                let spec_grad = ShapeGradient::radial(
+                    spec_center,
+                    (42.0 * p.bloom).max(6.0),
+                    [
+                        (0.0, Color::WHITE.alpha(0.18 * b_strength.min(1.0) * alpha)),
+                        (1.0, Color::TRANSPARENT),
+                    ],
+                );
+                shape = shape.fill_path_gradient_with(&liquid_path, FillRule::EvenOdd, spec_grad);
+
+                // Crisp glossy liquid specular arc tracing the exact `liquid_outer_polygon` contour.
+                let sigma = if n > 0 {
+                    (TAU / n as f32) * 0.72
+                } else {
+                    0.55
+                };
+                let amp = LIQUID_BULGE_PX * b_strength;
+                let crest: Vec<[f32; 2]> = (-16..=16)
                     .map(|k| {
-                        let t = k as f32 / 12.0;
-                        let a = bulge_a + t * 0.46;
-                        let local_bulge = (-t * t * 2.2).exp();
-                        let r = geo.outer_radius
-                            + (LIQUID_BULGE_PX * b_strength * p.bloom * local_bulge)
-                            - 1.4;
+                        let t = k as f32 / 16.0;
+                        let da = t * 0.50;
+                        let a = bulge_a + da;
+                        let norm = da / sigma;
+                        let local_bulge = (-norm * norm * 1.15).exp();
+                        let r = geo.outer_radius + amp * local_bulge - 1.3;
                         let (s, c) = a.sin_cos();
                         [center[0] + r * c, center[1] + r * s]
                     })
@@ -761,72 +999,109 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 shape = shape.stroke_with(
                     crest,
                     false,
-                    3.0,
+                    2.8,
                     LineCap::Round,
-                    accent.alpha(0.92 * alpha),
+                    accent.alpha(0.95 * alpha),
+                );
+
+                let specular_filament: Vec<[f32; 2]> = (-12..=12)
+                    .map(|k| {
+                        let t = k as f32 / 12.0;
+                        let da = t * 0.34;
+                        let a = bulge_a + da;
+                        let norm = da / sigma;
+                        let local_bulge = (-norm * norm * 1.15).exp();
+                        let r = geo.outer_radius + amp * local_bulge - 3.6;
+                        let (s, c) = a.sin_cos();
+                        [center[0] + r * c, center[1] + r * s]
+                    })
+                    .collect();
+                shape = shape.stroke_with(
+                    specular_filament,
+                    false,
+                    1.1,
+                    LineCap::Round,
+                    Color::WHITE.alpha(0.48 * b_strength.min(1.0) * alpha),
                 );
             }
 
             shape = shape.stroke_with(
                 outer_liquid,
                 true,
-                if drop_active { 2.4 } else { 1.25 },
+                if drop_active { 2.2 } else { 1.15 },
                 LineCap::Round,
                 if drop_active {
                     accent.alpha(0.92 * alpha)
                 } else {
-                    Color::WHITE.alpha(rim_alpha)
+                    Color::WHITE.alpha((rim_alpha + 0.02).min(0.32))
                 },
             );
 
-            let hub = geo.circle_polygon(center, geo.inner_radius - 1.5, 56);
-            shape = shape.fill(hub.clone(), Color::srgb(0x090B10).alpha(0.92 * alpha));
+            let hub = geo.circle_polygon(center, geo.inner_radius - 1.2, 60);
+            let hub_path = push_closed_contour(Path::new(), &hub);
+            let hub_grad = ShapeGradient::radial(
+                [center[0] - geo.inner_radius * 0.2, center[1] - geo.inner_radius * 0.2],
+                (geo.inner_radius * 1.3).max(4.0),
+                [
+                    (0.0, Color::srgb(0x131622).alpha(0.95 * alpha)),
+                    (1.0, Color::srgb(0x080A10).alpha(0.96 * alpha)),
+                ],
+            );
+            shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
             shape = shape.stroke_with(
                 hub,
                 true,
-                1.35,
+                1.25,
                 LineCap::Round,
-                accent.alpha(0.45 * alpha),
+                accent.alpha(0.46 * alpha),
             );
         }
 
         RingStyle::Mono => {
-            // Minimal flat dark circular ring with NO wedge dividers.
-            let shadow_outer = geo.circle_polygon(center, geo.outer_radius + 3.0, 72);
-            let shadow_inner = geo.circle_polygon(center, (geo.inner_radius - 1.5).max(4.0), 48);
-            let shadow_path = push_closed_contour(
-                push_closed_contour(Path::new(), &shadow_outer),
-                &shadow_inner,
-            );
-            shape = shape.fill_path_with(
-                &shadow_path,
-                FillRule::EvenOdd,
-                Color::BLACK.alpha(0.28 * alpha),
-            );
-
-            let outer = geo.circle_polygon(center, geo.outer_radius, 80);
-            let inner = geo.circle_polygon(center, geo.inner_radius, 56);
+            // Ultra-clean matte obsidian divider-free wheel (ZERO outer shadow).
+            let outer = geo.circle_polygon(center, geo.outer_radius, 88);
+            let inner = geo.circle_polygon(center, geo.inner_radius, 60);
             let body = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
-            shape = shape.fill_path_with(
-                &body,
-                FillRule::EvenOdd,
-                Color::srgb(0x101218).alpha((mat_alpha + 0.05).min(0.94)),
+            let inner_t = (geo.inner_radius / geo.outer_radius.max(1.0)).clamp(0.1, 0.85);
+            let body_grad = ShapeGradient::radial(
+                center,
+                geo.outer_radius.max(4.0),
+                [
+                    (inner_t, Color::srgb(0x12141B).alpha((mat_alpha + 0.06).min(0.95))),
+                    (1.0, Color::srgb(0x0C0E14).alpha((mat_alpha + 0.08).min(0.96))),
+                ],
             );
+            shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
 
-            // Clean minimal outer rim.
+            // Subtle tonal highlight wedge on hovered sector (divider-free).
+            if let Some(idx) = p.hovered {
+                if let Some((a0, a1)) = RadialGeometry::sector_angles(idx, n) {
+                    let wedge = geo.sector_wedge_polygon(
+                        center,
+                        a0,
+                        a1,
+                        geo.inner_radius + 1.0,
+                        geo.outer_radius - 1.0,
+                        18,
+                    );
+                    shape = shape.fill(wedge, Color::WHITE.alpha(0.055 * alpha));
+                }
+            }
+
+            // Razor-sharp 1px silver outer rim.
             shape = shape.stroke_with(
                 outer,
                 true,
-                if drop_active { 2.2 } else { 1.0 },
+                if drop_active { 2.0 } else { 1.0 },
                 LineCap::Round,
                 if drop_active {
                     accent.alpha(0.92 * alpha)
                 } else {
-                    Color::WHITE.alpha((rim_alpha * 0.85).max(0.14))
+                    Color::srgb(0xCBD5E1).alpha(0.26 * alpha)
                 },
             );
 
-            // Thin crisp radial tick indicator on the outer rim tracking the hovered sector angle.
+            // Crisp precision radial tick indicator on the outer rim tracking the hovered angle.
             let tick_angle = p
                 .hovered
                 .and_then(|idx| RadialGeometry::sector_mid_angle(idx, n))
@@ -834,37 +1109,37 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             if let Some(angle) = tick_angle {
                 let (sin, cos) = angle.sin_cos();
                 let r0 = geo.outer_radius - 11.0 * p.bloom;
-                let r1 = geo.outer_radius + 2.0 * p.bloom;
+                let r1 = geo.outer_radius - 0.5 * p.bloom;
                 let p0 = [center[0] + r0 * cos, center[1] + r0 * sin];
                 let p1 = [center[0] + r1 * cos, center[1] + r1 * sin];
-                shape = shape.segment(p0, p1, 2.4, LineCap::Round, accent.alpha(0.96 * alpha));
+                shape = shape.segment(p0, p1, 2.2, LineCap::Round, Color::WHITE.alpha(0.96 * alpha));
 
-                // Subtle short rim arc framing the tick.
+                // Precision rim arc framing the tick.
                 let rim_arc = geo.arc_polyline(
                     center,
                     angle - 0.14,
                     angle + 0.14,
-                    geo.outer_radius,
-                    12,
+                    geo.outer_radius - 0.4,
+                    14,
                 );
                 shape = shape.stroke_with(
                     rim_arc,
                     false,
-                    1.8,
+                    1.7,
                     LineCap::Round,
-                    accent.alpha(0.72 * alpha),
+                    Color::WHITE.alpha(0.84 * alpha),
                 );
             }
 
-            // Minimal flat dark center hub.
-            let hub = geo.circle_polygon(center, geo.inner_radius - 1.0, 56);
-            shape = shape.fill(hub.clone(), Color::srgb(0x090B0F).alpha(0.95 * alpha));
+            // Matte obsidian center hub with razor-sharp 1px silver rim.
+            let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
+            shape = shape.fill(hub.clone(), Color::srgb(0x090B0F).alpha(0.96 * alpha));
             shape = shape.stroke_with(
                 hub,
                 true,
                 1.0,
                 LineCap::Round,
-                Color::WHITE.alpha(0.14 * alpha),
+                Color::srgb(0xCBD5E1).alpha(0.18 * alpha),
             );
         }
     }
@@ -872,169 +1147,46 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
     shape
 }
 
-/// Builds the `rune-fx` GPU effect layers (glow / aura / liquid halo) for the compositor.
+/// Builds the `rune-fx` GPU effect layers for the compositor.
+///
+/// ZERO outer underlay halos are emitted so no glow ever spills outside `R_outer`
+/// or clips against the overlay bounds. Only `Glass` emits a strictly interior,
+/// radius-clamped frosted-white hub highlight well inside `R_outer`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_fx_layers(
     geo: RadialGeometry,
     center: [f32; 2],
     look: LookConfig,
     bloom: f32,
-    bulge: f32,
-    bulge_angle: Option<f32>,
+    _bulge: f32,
+    _bulge_angle: Option<f32>,
     time: f32,
 ) -> (Vec<FxLayer>, Vec<FxLayer>) {
     let sgeo = geo.scaled(bloom);
     let alpha = bloom.clamp(0.0, 1.0);
-    let accent_rgb = accent_to_fx_rgb(look.accent);
     let white_rgb = rune_fx::rgb(0xFFFFFF);
-    let ice_rgb = rune_fx::rgb(0x93C5FD);
 
-    let mut underlay = Vec::new();
+    let underlay = Vec::new();
     let mut highlight = Vec::new();
 
-    match look.style {
-        RingStyle::Ring => {
-            let ring_glow = GlowParams {
-                style: GlowStyle::Soft,
-                color: accent_rgb,
-                radius: 22.0 * bloom,
-                intensity: 0.42 * alpha,
-                occlusion: 0.0,
-                ..Default::default()
-            };
-            let mut l = Fx::glow(ring_glow)
-                .on(FxShape::circle(center[0], center[1], sgeo.outer_radius - 2.0));
-            l.time = time;
-            l.opacity = alpha;
-            underlay.push(l);
-        }
-        RingStyle::Solar => {
-            let hub_r = solar_hub_radius(sgeo);
-            let hub_glow = GlowParams {
-                style: GlowStyle::Soft,
-                color: accent_rgb,
-                radius: 18.0 * bloom,
-                intensity: 0.34 * alpha,
-                occlusion: 0.0,
-                ..Default::default()
-            };
-            let mut hl = Fx::glow(hub_glow).on(FxShape::circle(center[0], center[1], hub_r));
-            hl.time = time;
-            hl.opacity = alpha;
-            underlay.push(hl);
-
-            if let Some(angle) = bulge_angle {
-                let orbit_r = solar_orbit_radius(sgeo);
-                let (sin, cos) = angle.sin_cos();
-                let ox = center[0] + orbit_r * cos;
-                let oy = center[1] + orbit_r * sin;
-
-                let orb_glow = GlowParams {
-                    style: GlowStyle::Soft,
-                    color: accent_rgb,
-                    radius: 26.0 * bloom,
-                    intensity: (0.68 * bulge.clamp(0.25, 1.2)) * alpha,
-                    occlusion: 0.0,
-                    ..Default::default()
-                };
-                let mut ol = Fx::glow(orb_glow).on(FxShape::circle(ox, oy, 20.0 * bloom));
-                ol.time = time;
-                ol.opacity = alpha;
-                underlay.push(ol);
-            }
-        }
-        RingStyle::Glass => {
-            let aura = GlowParams {
-                style: GlowStyle::Aura,
-                color: accent_rgb,
-                core: white_rgb,
-                third: ice_rgb,
-                radius: 16.0 * bloom,
-                intensity: 0.52 * alpha,
-                rim_width: 1.1,
-                occlusion: 0.0,
-                ..Default::default()
-            };
-            let mut l =
-                Fx::glow(aura).on(FxShape::circle(center[0], center[1], sgeo.outer_radius));
-            l.time = time;
-            l.opacity = alpha;
-            underlay.push(l);
-
-            let hub_glow = GlowParams {
-                style: GlowStyle::Neon,
-                color: white_rgb,
-                core: white_rgb,
-                radius: 10.0 * bloom,
-                intensity: 0.42 * alpha,
-                hot: 0.75,
-                occlusion: 0.0,
-                ..Default::default()
-            };
-            let mut hl =
-                Fx::glow(hub_glow).on(FxShape::circle(center[0], center[1], sgeo.inner_radius));
-            hl.time = time;
-            hl.opacity = alpha;
-            highlight.push(hl);
-        }
-        RingStyle::Liquid => {
-            let base_glow = GlowParams {
-                style: GlowStyle::Aura,
-                color: accent_rgb,
-                core: white_rgb,
-                third: accent_rgb,
-                radius: 22.0 * bloom,
-                intensity: 0.58 * alpha,
-                rim_width: 1.2,
-                occlusion: 0.0,
-                ..Default::default()
-            };
-            let mut l = Fx::glow(base_glow)
-                .on(FxShape::circle(center[0], center[1], sgeo.outer_radius + 2.0));
-            l.time = time;
-            l.opacity = alpha;
-            underlay.push(l);
-
-            if let Some(angle) = bulge_angle {
-                let r = sgeo.outer_radius + LIQUID_BULGE_PX * bulge * bloom * 0.4;
-                let (sin, cos) = angle.sin_cos();
-                let bx = center[0] + r * cos;
-                let by = center[1] + r * sin;
-
-                let drop_glow = GlowParams {
-                    style: GlowStyle::Soft,
-                    color: accent_rgb,
-                    radius: 30.0 * bloom,
-                    intensity: (0.72 * bulge.clamp(0.25, 1.2)) * alpha,
-                    occlusion: 0.0,
-                    ..Default::default()
-                };
-                let mut dl = Fx::glow(drop_glow).on(FxShape::circle(bx, by, 14.0 * bloom));
-                dl.time = time;
-                dl.opacity = alpha;
-                underlay.push(dl);
-            }
-        }
-        RingStyle::Mono => {
-            if let Some(angle) = bulge_angle {
-                let (sin, cos) = angle.sin_cos();
-                let tx = center[0] + sgeo.outer_radius * cos;
-                let ty = center[1] + sgeo.outer_radius * sin;
-
-                let tick_glow = GlowParams {
-                    style: GlowStyle::Soft,
-                    color: accent_rgb,
-                    radius: 14.0 * bloom,
-                    intensity: 0.36 * alpha,
-                    occlusion: 0.0,
-                    ..Default::default()
-                };
-                let mut tl = Fx::glow(tick_glow).on(FxShape::circle(tx, ty, 5.0 * bloom));
-                tl.time = time;
-                tl.opacity = alpha;
-                underlay.push(tl);
-            }
-        }
+    if look.style == RingStyle::Glass {
+        // Strictly interior frosted-white hub glow (radius 8px around inner_radius ~54px,
+        // remaining well inside outer_radius 148px with zero outer bleed).
+        let hub_glow = GlowParams {
+            style: GlowStyle::Neon,
+            color: white_rgb,
+            core: white_rgb,
+            radius: 8.0 * bloom,
+            intensity: 0.36 * alpha,
+            hot: 0.78,
+            occlusion: 0.0,
+            ..Default::default()
+        };
+        let mut hl =
+            Fx::glow(hub_glow).on(FxShape::circle(center[0], center[1], sgeo.inner_radius));
+        hl.time = time;
+        hl.opacity = alpha;
+        highlight.push(hl);
     }
 
     (underlay, highlight)
@@ -1050,18 +1202,22 @@ pub fn build_radial_wheel_el<S: 'static>(
     let accent = accent_to_color(p.look.accent);
     let tokens = p.look.material_tokens();
     let n = p.slices.len();
+    let total_h = if p.toast.is_some() {
+        CANVAS_SIZE + TOAST_EXTRA_HEIGHT
+    } else {
+        CANVAS_SIZE
+    };
 
     let mut root = el()
         .key("radial-wheel-canvas")
-        .size(CANVAS_SIZE, CANVAS_SIZE);
+        .size(CANVAS_SIZE, total_h);
 
-    // 1. GPU `rune-fx` underlay glow/aura slot.
+    // 1. GPU `rune-fx` underlay slot (kept wired for RadialCompositor, emits zero outer bleed).
     root = root.child(
         effect(FX_MARK_UNDERLAY)
             .key("fx-underlay")
             .absolute(0.0, 0.0)
-            .size(CANVAS_SIZE, CANVAS_SIZE)
-            .effect_bleed(28.0),
+            .size(CANVAS_SIZE, CANVAS_SIZE),
     );
 
     // 2. Backdrop blur layer governed by MaterialTokens (`Clear` / `Frosted` / `Solid`).
@@ -1098,13 +1254,12 @@ pub fn build_radial_wheel_el<S: 'static>(
             .size(CANVAS_SIZE, CANVAS_SIZE),
     );
 
-    // 4. GPU `rune-fx` highlight slot.
+    // 4. GPU `rune-fx` strictly interior highlight slot.
     root = root.child(
         effect(FX_MARK_HIGHLIGHT)
             .key("fx-highlight")
             .absolute(0.0, 0.0)
-            .size(CANVAS_SIZE, CANVAS_SIZE)
-            .effect_bleed(28.0),
+            .size(CANVAS_SIZE, CANVAS_SIZE),
     );
 
     // 5. Slice icons & labels positioned at each sector's radial anchor.
@@ -1125,16 +1280,20 @@ pub fn build_radial_wheel_el<S: 'static>(
                 continue;
             };
             let icon_color = if is_hovered {
-                accent.alpha(content_alpha)
+                if p.look.style == RingStyle::Mono {
+                    Color::WHITE.alpha(content_alpha)
+                } else {
+                    accent.alpha(content_alpha)
+                }
             } else if p.look.style == RingStyle::Mono {
-                Color::WHITE.alpha(0.62 * content_alpha)
+                Color::WHITE.alpha(0.50 * content_alpha)
             } else {
                 Color::WHITE.alpha(0.84 * content_alpha)
             };
             let label_color = if is_hovered {
                 Color::WHITE.alpha(content_alpha)
             } else if p.look.style == RingStyle::Mono {
-                Color::WHITE.alpha(0.48 * content_alpha)
+                Color::WHITE.alpha(0.38 * content_alpha)
             } else {
                 Color::WHITE.alpha(0.68 * content_alpha)
             };
@@ -1185,13 +1344,13 @@ pub fn build_radial_wheel_el<S: 'static>(
                         format!("{} · {}", p.category.name(), p.look.style.name())
                     };
                     (p.slices[idx].label.clone(), sub)
+                } else if p.look.style == RingStyle::Mono {
+                    ("Action".to_owned(), mono_count_sub)
                 } else {
-                    let sub = if p.look.style == RingStyle::Mono {
-                        mono_count_sub
-                    } else {
-                        format!("{} · {}", p.look.style.name(), p.look.material.name())
-                    };
-                    (p.category.name().to_owned(), sub)
+                    (
+                        p.category.name().to_owned(),
+                        format!("{} · {}", p.look.style.name(), p.look.material.name()),
+                    )
                 }
             }
         };
@@ -1203,6 +1362,11 @@ pub fn build_radial_wheel_el<S: 'static>(
         };
         let hub_w = (hub_base_r * 1.72).max(20.0);
         let hub_h = (hub_base_r * 1.72).max(20.0);
+        let hub_sub_color = if p.look.style == RingStyle::Mono {
+            Color::WHITE.alpha(0.58 * content_alpha)
+        } else {
+            accent.alpha(0.92 * content_alpha)
+        };
         let hub_content = col()
             .key("center-hub")
             .absolute(center[0] - hub_w * 0.5, center[1] - hub_h * 0.5)
@@ -1219,26 +1383,26 @@ pub fn build_radial_wheel_el<S: 'static>(
                 text(hub_sub)
                     .key("hub-subtitle")
                     .font(TextStyle::new(9.0, 550.0))
-                    .color(accent.alpha(0.92 * content_alpha)),
+                    .color(hub_sub_color),
             );
         root = root.child(hub_content);
     }
 
-    // 7. In-overlay toast feedback pill (Reveal + Undo actions).
+    // 7. In-overlay toast feedback pill positioned cleanly below the wheel with zero overlap.
     if let Some(toast) = &p.toast {
         let undo_id = toast.undo_id;
-        let pill_w = 264.0;
-        let pill_h = 38.0;
+        let pill_w = 286.0;
+        let pill_h = 36.0;
         let pill = row()
             .key("toast-pill")
-            .absolute((CANVAS_SIZE - pill_w) * 0.5, CANVAS_SIZE - pill_h - 10.0)
+            .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 8.0)
             .size(pill_w, pill_h)
             .px(12.0)
             .gap(8.0)
             .center()
-            .radius(19.0)
-            .fill(Color::srgb(0x0D111A).alpha(0.94))
-            .border(1.2, accent.alpha(0.65))
+            .radius(18.0)
+            .fill(Color::srgb(0x0D111A).alpha(0.95))
+            .border(1.0, Color::WHITE.alpha(0.18))
             .child(
                 el().key("toast-dot")
                     .size(7.0, 7.0)
