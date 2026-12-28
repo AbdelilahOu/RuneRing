@@ -23,6 +23,7 @@ pub enum ToolId {
     ImageQrDecode,
     ImageRedact,
     ImageAddBackground,
+    ImageCollage,
     // PDF Ring
     PdfMerge,
     PdfSplit,
@@ -36,6 +37,9 @@ pub enum ToolId {
     VideoToGif,
     VideoExtractAudio,
     VideoChangeSpeed,
+    VideoRemoveAudio,
+    VideoSaveFrames,
+    VideoJoinClips,
     // Audio Ring
     AudioConvert,
     AudioTrim,
@@ -47,6 +51,8 @@ pub enum ToolId {
     FileCopyPath,
     FileRename,
     FilePinToShelf,
+    FileInfo,
+    FileOrganizeFolder,
     // Starter Ring
     StarterClipboard,
     StarterScreenshot,
@@ -140,6 +146,7 @@ impl RingsConfig {
                     builtin_slice("vid-gif", "To GIF", "gif", ToolId::VideoToGif, 3),
                     builtin_slice("vid-audio", "Audio", "audio", ToolId::VideoExtractAudio, 4),
                     builtin_slice("vid-speed", "Speed", "speed", ToolId::VideoChangeSpeed, 5),
+                    builtin_slice("vid-mute", "Mute", "mute", ToolId::VideoRemoveAudio, 6),
                 ],
             },
             RingDefinition {
@@ -173,6 +180,8 @@ impl RingsConfig {
                     builtin_slice("file-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 4),
                     builtin_slice("file-rename", "Rename", "rename", ToolId::FileRename, 5),
                     builtin_slice("file-pin-shelf", "Pin to Shelf", "pin", ToolId::FilePinToShelf, 6),
+                    builtin_slice("file-info", "Info", "info", ToolId::FileInfo, 7),
+                    builtin_slice("file-organize", "Organize", "folder", ToolId::FileOrganizeFolder, 8),
                 ],
             },
             RingDefinition {

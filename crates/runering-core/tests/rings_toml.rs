@@ -41,6 +41,7 @@ fn builtin_defaults_populate_all_six_rings() {
     assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoToGif)));
     assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoExtractAudio)));
     assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoChangeSpeed)));
+    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoRemoveAudio)));
 
     assert!(audio.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioConvert)));
     assert!(audio.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioTrim)));
@@ -57,6 +58,8 @@ fn builtin_defaults_populate_all_six_rings() {
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileZip)));
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopyPath)));
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileRename)));
+    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileInfo)));
+    assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileOrganizeFolder)));
 
     assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterClipboard)));
     assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterScreenshot)));
