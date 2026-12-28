@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 use serde::Deserialize;
 
 pub use crate::ipc::SummonIpc;
+use crate::drag_peek::{DragPeekMonitor, DragPeekSample, DragPeekSupport};
 use crate::{BridgeError, CursorPos, PlatformCapabilities, ShellBridge};
 
 /// Default single-instance Unix domain socket path: `$XDG_RUNTIME_DIR/runering.sock`,
@@ -136,5 +137,28 @@ impl ShellBridge for WaylandBridge {
 
     fn default_socket_path(&self) -> PathBuf {
         default_runtime_socket_path()
+    }
+}
+
+/// Wayland drag+modifier peek monitor.
+///
+/// Wayland intentionally isolates clients from global modifier and drag-source probing, so this
+/// monitor honestly reports [`DragPeekSupport::UnsupportedOnWayland`].
+#[derive(Clone, Debug, Default)]
+pub struct WaylandDragPeekMonitor;
+
+impl WaylandDragPeekMonitor {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl DragPeekMonitor for WaylandDragPeekMonitor {
+    fn support(&self) -> DragPeekSupport {
+        DragPeekSupport::UnsupportedOnWayland
+    }
+
+    fn poll_sample(&mut self, _now_ms: u64) -> Option<DragPeekSample> {
+        None
     }
 }
