@@ -5,8 +5,9 @@ use std::process::Command;
 use tempfile::tempdir;
 
 use runering_workers::tools::media::{
-    change_media_speed, compress_video, convert_audio, extract_audio, trim_media, video_to_gif,
-    AudioFormat, FfmpegRunner,
+    change_media_speed, compress_video, convert_audio, crop_video, extract_audio,
+    join_media_clips, remove_audio, save_video_frames, trim_media, video_to_gif, AudioFormat,
+    FfmpegRunner,
 };
 use runering_workers::{UndoStore, WorkerError};
 
@@ -82,6 +83,10 @@ fn missing_ffmpeg_binary_returns_command_failed() {
         runner.extract_audio(&dummy_video, AudioFormat::Mp3, &undo),
         runner.convert_audio(&dummy_audio, AudioFormat::Flac, &undo),
         runner.change_media_speed(&dummy_video, 1.5, &undo),
+        runner.remove_audio(&dummy_video, &undo),
+        runner.save_video_frames(&dummy_video, 1.0, &undo),
+        runner.join_media_clips(&[dummy_video.clone(), dummy_video.clone()], &undo),
+        runner.crop_video(&dummy_video, 80, 60, 0, 0, &undo),
     ] {
         match res {
             Err(WorkerError::CommandFailed { cmd, status, stderr }) => {
@@ -138,6 +143,34 @@ fn invalid_parameters_rejected_before_spawning_ffmpeg() {
     ));
     assert!(matches!(
         runner.change_media_speed(&dummy, f32::NAN, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.save_video_frames(&dummy, 0.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.save_video_frames(&dummy, -1.0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.save_video_frames(&dummy, f32::NAN, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.join_media_clips(&[], &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.join_media_clips(std::slice::from_ref(&dummy), &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.crop_video(&dummy, 0, 60, 0, 0, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        runner.crop_video(&dummy, 80, 0, 0, 0, &undo),
         Err(WorkerError::InvalidInput(_))
     ));
 }
@@ -255,4 +288,78 @@ fn end_to_end_audio_tools_and_undo() {
     }
 
     assert!(wav.exists());
+}
+
+#[test]
+fn end_to_end_extra_video_tools_and_undo() {
+    let runner = FfmpegRunner::new();
+    assert!(runner.is_available(), "host ffmpeg must be installed");
+
+    let dir = tempdir().unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+    let clip1 = dir.path().join("clip1.mp4");
+    let clip2 = dir.path().join("clip2.mp4");
+    generate_test_video(&clip1);
+    generate_test_video(&clip2);
+
+    // 1. remove_audio
+    let muted = remove_audio(&clip1, &undo).unwrap();
+    let muted_path = muted.primary_output.expect("muted output");
+    assert!(muted_path.exists());
+    assert!(fs::metadata(&muted_path).unwrap().len() > 0);
+    assert!(muted_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("_muted.mp4"));
+    undo.revert(muted.undo_id.unwrap()).unwrap();
+    assert!(!muted_path.exists());
+
+    // 2. save_video_frames
+    let frames = save_video_frames(&clip1, 2.0, &undo).unwrap();
+    let frames_dir = frames.primary_output.expect("frames dir");
+    assert!(frames_dir.is_dir());
+    let pngs: Vec<_> = fs::read_dir(&frames_dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("png"))
+        .collect();
+    assert!(
+        pngs.len() >= 2,
+        "expected at least 2 extracted PNG frames, got {}",
+        pngs.len()
+    );
+    let first_frame = pngs[0].clone();
+    undo.revert(frames.undo_id.unwrap()).unwrap();
+    assert!(!first_frame.exists());
+    assert!(!frames_dir.exists());
+
+    // 3. join_media_clips
+    let joined = join_media_clips(&[clip1.clone(), clip2.clone()], &undo).unwrap();
+    let joined_path = joined.primary_output.expect("joined output");
+    assert!(joined_path.exists());
+    assert!(fs::metadata(&joined_path).unwrap().len() > 0);
+    assert!(joined_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("_joined.mp4"));
+    undo.revert(joined.undo_id.unwrap()).unwrap();
+    assert!(!joined_path.exists());
+
+    // 4. crop_video
+    let cropped = crop_video(&clip1, 80, 60, 10, 10, &undo).unwrap();
+    let cropped_path = cropped.primary_output.expect("cropped output");
+    assert!(cropped_path.exists());
+    assert!(fs::metadata(&cropped_path).unwrap().len() > 0);
+    assert!(cropped_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("_cropped.mp4"));
+    undo.revert(cropped.undo_id.unwrap()).unwrap();
+    assert!(!cropped_path.exists());
+
+    assert!(clip1.exists());
+    assert!(clip2.exists());
 }

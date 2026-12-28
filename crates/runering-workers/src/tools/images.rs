@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fast_image_resize::images::Image as FirImage;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
@@ -313,6 +313,122 @@ pub fn decode_qr(input: &Path) -> Result<Vec<String>, WorkerError> {
     }
 
     Ok(payloads)
+}
+
+/// Arranges `inputs` (at least 2 images) into a `columns`-wide grid collage with `gap` px
+/// dark background spacing, cover-fitting each tile cleanly into uniform cells, and saves a
+/// non-destructive sibling `_collage.png` with an undo entry.
+pub fn create_collage(
+    inputs: &[PathBuf],
+    columns: u32,
+    gap: u32,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    if inputs.len() < 2 {
+        return Err(WorkerError::InvalidInput(format!(
+            "create_collage requires at least 2 input images (got {})",
+            inputs.len()
+        )));
+    }
+    if columns == 0 {
+        return Err(WorkerError::InvalidInput(
+            "columns must be > 0".into(),
+        ));
+    }
+
+    let mut images = Vec::with_capacity(inputs.len());
+    for path in inputs {
+        images.push(image::open(path)?);
+    }
+
+    let cell_w = images
+        .iter()
+        .map(DynamicImage::width)
+        .min()
+        .unwrap_or(1)
+        .max(1);
+    let cell_h = images
+        .iter()
+        .map(DynamicImage::height)
+        .min()
+        .unwrap_or(1)
+        .max(1);
+
+    let count = u32::try_from(images.len())
+        .map_err(|_| WorkerError::InvalidInput("too many input images for collage".into()))?;
+    let eff_cols = columns.min(count);
+    let rows = count.div_ceil(eff_cols);
+
+    let canvas_w = eff_cols
+        .checked_mul(cell_w)
+        .and_then(|w| eff_cols.checked_add(1).and_then(|g| g.checked_mul(gap)).and_then(|gp| w.checked_add(gp)))
+        .ok_or_else(|| WorkerError::InvalidInput("collage canvas width overflows u32".into()))?;
+    let canvas_h = rows
+        .checked_mul(cell_h)
+        .and_then(|h| rows.checked_add(1).and_then(|g| g.checked_mul(gap)).and_then(|gp| h.checked_add(gp)))
+        .ok_or_else(|| WorkerError::InvalidInput("collage canvas height overflows u32".into()))?;
+
+    let mut canvas = RgbaImage::from_pixel(canvas_w, canvas_h, image::Rgba([18, 18, 22, 255]));
+
+    for (idx, img) in images.iter().enumerate() {
+        let tile = cover_fit_rgba(img, cell_w, cell_h)?;
+        let idx_u32 = idx as u32;
+        let col = idx_u32 % eff_cols;
+        let row = idx_u32 / eff_cols;
+        let x = i64::from(gap) + i64::from(col) * i64::from(cell_w + gap);
+        let y = i64::from(gap) + i64::from(row) * i64::from(cell_h + gap);
+        image::imageops::overlay(&mut canvas, &tile, x, y);
+    }
+
+    let collage = DynamicImage::ImageRgba8(canvas);
+    let bytes = encode_target(&collage, ImageFormatTarget::Png, 90)?;
+    let out_path = unique_sibling_path(&inputs[0], "_collage", "png");
+    fs::write(&out_path, &bytes)?;
+
+    let undo_id = undo.record(&UndoEntry {
+        action: format!("Create collage ({} images)", inputs.len()),
+        created_outputs: vec![out_path.clone()],
+        moved_pairs: vec![],
+    })?;
+
+    Ok(JobOutcome {
+        summary: format!(
+            "Created {}x{} collage from {} images",
+            canvas_w,
+            canvas_h,
+            inputs.len()
+        ),
+        primary_output: Some(out_path),
+        undo_id: Some(undo_id),
+    })
+}
+
+fn cover_fit_rgba(img: &DynamicImage, target_w: u32, target_h: u32) -> Result<RgbaImage, WorkerError> {
+    let rgba = img.to_rgba8();
+    let (src_w, src_h) = (rgba.width(), rgba.height());
+    if src_w == target_w && src_h == target_h {
+        return Ok(rgba);
+    }
+
+    let scale = (f64::from(target_w) / f64::from(src_w))
+        .max(f64::from(target_h) / f64::from(src_h));
+    let scaled_w = ((f64::from(src_w) * scale).round() as u32).max(target_w);
+    let scaled_h = ((f64::from(src_h) * scale).round() as u32).max(target_h);
+
+    let src_fir = FirImage::from_vec_u8(src_w, src_h, rgba.into_raw(), PixelType::U8x4)
+        .map_err(|e| WorkerError::Image(e.to_string()))?;
+    let mut dst_fir = FirImage::new(scaled_w, scaled_h, PixelType::U8x4);
+    let mut resizer = Resizer::new();
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    resizer
+        .resize(&src_fir, &mut dst_fir, Some(&options))
+        .map_err(|e| WorkerError::Image(e.to_string()))?;
+
+    let scaled = RgbaImage::from_raw(scaled_w, scaled_h, dst_fir.into_vec())
+        .ok_or_else(|| WorkerError::Image("failed to reconstruct scaled RGBA buffer".into()))?;
+    let crop_x = (scaled_w - target_w) / 2;
+    let crop_y = (scaled_h - target_h) / 2;
+    Ok(image::imageops::crop_imm(&scaled, crop_x, crop_y, target_w, target_h).to_image())
 }
 
 fn target_from_path(path: &Path) -> ImageFormatTarget {

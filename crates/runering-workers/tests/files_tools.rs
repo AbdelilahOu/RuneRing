@@ -3,9 +3,10 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use image::{Rgba, RgbaImage};
 use runering_workers::tools::files::{
-    copy_with_undo, expand_shell_template, format_copy_paths, move_with_undo, rename_file,
-    run_shell_slice, zip_files,
+    copy_with_undo, expand_shell_template, file_info, format_copy_paths, move_with_undo,
+    organize_folder, rename_file, run_shell_slice, zip_files,
 };
 use runering_workers::{UndoStore, WorkerError};
 use tempfile::tempdir;
@@ -186,4 +187,111 @@ fn run_shell_slice_expands_args_and_handles_exit_status() {
             ..
         }) if stderr.contains("boom")
     ));
+}
+
+#[test]
+fn file_info_reports_metadata_for_image_text_and_directory() {
+    let dir = tempdir().unwrap();
+
+    let img_path = dir.path().join("banner.PNG");
+    RgbaImage::from_pixel(32, 16, Rgba([10, 20, 30, 255]))
+        .save(&img_path)
+        .unwrap();
+    let img_report = file_info(&img_path).unwrap();
+    assert_eq!(img_report.name, "banner.PNG");
+    assert_eq!(img_report.extension, "png");
+    assert!(!img_report.is_dir);
+    assert!(img_report.size_bytes > 0);
+    assert_eq!(img_report.image_dimensions, Some((32, 16)));
+    assert!(img_report.summary.contains("32x16"));
+
+    let txt_path = dir.path().join("notes.txt");
+    fs::write(&txt_path, vec![b'a'; 2048]).unwrap();
+    let txt_report = file_info(&txt_path).unwrap();
+    assert_eq!(txt_report.name, "notes.txt");
+    assert_eq!(txt_report.extension, "txt");
+    assert!(!txt_report.is_dir);
+    assert_eq!(txt_report.size_bytes, 2048);
+    assert_eq!(txt_report.image_dimensions, None);
+    assert!(txt_report.summary.contains("2.0 KB"));
+
+    let dir_report = file_info(dir.path()).unwrap();
+    assert!(dir_report.is_dir);
+    assert_eq!(dir_report.extension, "");
+    assert_eq!(dir_report.image_dimensions, None);
+    assert!(dir_report.summary.contains("Directory"));
+
+    let missing = dir.path().join("does_not_exist.bin");
+    assert!(matches!(
+        file_info(&missing),
+        Err(WorkerError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn organize_folder_sorts_files_into_categories_and_full_undo_restores_root() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    let f_img = root.join("photo.jpg");
+    let f_vid = root.join("clip.mp4");
+    let f_aud = root.join("track.mp3");
+    let f_doc = root.join("report.pdf");
+    let f_arc = root.join("backup.zip");
+    let f_oth = root.join("mystery.xyz");
+    let nested_dir = root.join("KeepMe");
+    fs::create_dir_all(&nested_dir).unwrap();
+    let nested_file = nested_dir.join("inside.txt");
+
+    fs::write(&f_img, b"img").unwrap();
+    fs::write(&f_vid, b"vid").unwrap();
+    fs::write(&f_aud, b"aud").unwrap();
+    fs::write(&f_doc, b"doc").unwrap();
+    fs::write(&f_arc, b"arc").unwrap();
+    fs::write(&f_oth, b"oth").unwrap();
+    fs::write(&nested_file, b"nested").unwrap();
+
+    let undo = UndoStore::open_in_memory().unwrap();
+
+    // Non-directory must be rejected.
+    assert!(matches!(
+        organize_folder(&f_img, &undo),
+        Err(WorkerError::InvalidInput(_))
+    ));
+
+    let outcome = organize_folder(root, &undo).unwrap();
+    assert!(outcome.undo_id.is_some());
+
+    // All 6 files moved to their respective category subfolders.
+    assert!(!f_img.exists());
+    assert!(!f_vid.exists());
+    assert!(!f_aud.exists());
+    assert!(!f_doc.exists());
+    assert!(!f_arc.exists());
+    assert!(!f_oth.exists());
+
+    assert_eq!(fs::read(root.join("Images/photo.jpg")).unwrap(), b"img");
+    assert_eq!(fs::read(root.join("Videos/clip.mp4")).unwrap(), b"vid");
+    assert_eq!(fs::read(root.join("Audio/track.mp3")).unwrap(), b"aud");
+    assert_eq!(fs::read(root.join("Documents/report.pdf")).unwrap(), b"doc");
+    assert_eq!(fs::read(root.join("Archives/backup.zip")).unwrap(), b"arc");
+    assert_eq!(fs::read(root.join("Other/mystery.xyz")).unwrap(), b"oth");
+    // Existing subdirectory and its contents untouched.
+    assert_eq!(fs::read(&nested_file).unwrap(), b"nested");
+
+    // Full Undo restores every single file back to root.
+    undo.revert(outcome.undo_id.unwrap()).unwrap();
+    assert_eq!(fs::read(&f_img).unwrap(), b"img");
+    assert_eq!(fs::read(&f_vid).unwrap(), b"vid");
+    assert_eq!(fs::read(&f_aud).unwrap(), b"aud");
+    assert_eq!(fs::read(&f_doc).unwrap(), b"doc");
+    assert_eq!(fs::read(&f_arc).unwrap(), b"arc");
+    assert_eq!(fs::read(&f_oth).unwrap(), b"oth");
+
+    assert!(!root.join("Images/photo.jpg").exists());
+    assert!(!root.join("Videos/clip.mp4").exists());
+    assert!(!root.join("Audio/track.mp3").exists());
+    assert!(!root.join("Documents/report.pdf").exists());
+    assert!(!root.join("Archives/backup.zip").exists());
+    assert!(!root.join("Other/mystery.xyz").exists());
 }

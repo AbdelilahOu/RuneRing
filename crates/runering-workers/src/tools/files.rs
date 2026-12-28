@@ -304,6 +304,158 @@ pub fn run_shell_slice(
     })
 }
 
+/// Metadata summary returned by [`file_info`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileInfoReport {
+    pub name: String,
+    pub size_bytes: u64,
+    pub extension: String,
+    pub is_dir: bool,
+    pub image_dimensions: Option<(u32, u32)>,
+    pub summary: String,
+}
+
+/// Reads metadata for `input`, formats a human-readable size, and detects image dimensions
+/// if `input` is an image file.
+pub fn file_info(input: &Path) -> Result<FileInfoReport, WorkerError> {
+    if !path_exists(input) {
+        return Err(WorkerError::InvalidInput(format!(
+            "path does not exist: {}",
+            input.display()
+        )));
+    }
+
+    let meta = fs::metadata(input)?;
+    let is_dir = meta.is_dir();
+    let size_bytes = if is_dir { 0 } else { meta.len() };
+    let name = input
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| input.display().to_string());
+    let extension = if is_dir {
+        String::new()
+    } else {
+        input
+            .extension()
+            .and_then(OsStr::to_str)
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    let image_dimensions = if is_dir {
+        None
+    } else {
+        image::image_dimensions(input).ok()
+    };
+
+    let summary = if is_dir {
+        format!("{name} (Directory)")
+    } else {
+        let human = format_human_size(size_bytes);
+        if let Some((w, h)) = image_dimensions {
+            format!("{name} — {human} ({w}x{h})")
+        } else {
+            format!("{name} — {human}")
+        }
+    };
+
+    Ok(FileInfoReport {
+        name,
+        size_bytes,
+        extension,
+        is_dir,
+        image_dimensions,
+        summary,
+    })
+}
+
+/// Classifies top-level regular files in `dir` into `Images/`, `Videos/`, `Audio/`,
+/// `Documents/`, `Archives/`, and `Other/`, moving them non-destructively and recording
+/// every `(from, to)` move in `undo` so one-click Undo restores the entire folder.
+pub fn organize_folder(dir: &Path, undo: &UndoStore) -> Result<JobOutcome, WorkerError> {
+    if !dir.exists() || !dir.is_dir() {
+        return Err(WorkerError::InvalidInput(format!(
+            "path is not an existing directory: {}",
+            dir.display()
+        )));
+    }
+
+    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+
+    let mut moved_pairs = Vec::new();
+    for entry in entries {
+        let file_type = entry.file_type()?;
+        if !file_type.is_file() {
+            continue;
+        }
+        let src = entry.path();
+        let category = classify_extension(src.extension().and_then(OsStr::to_str));
+        let dest_dir = dir.join(category);
+        fs::create_dir_all(&dest_dir)?;
+        let dst = unique_path_in_dir(&dest_dir, &entry.file_name());
+        move_path(&src, &dst)?;
+        moved_pairs.push((src, dst));
+    }
+
+    if moved_pairs.is_empty() {
+        return Ok(JobOutcome {
+            summary: format!("No files to organize in {}", dir.display()),
+            primary_output: Some(dir.to_path_buf()),
+            undo_id: None,
+        });
+    }
+
+    let count = moved_pairs.len();
+    let undo_id = undo.record(&UndoEntry {
+        action: format!("Organize folder ({count} file(s))"),
+        created_outputs: vec![],
+        moved_pairs,
+    })?;
+
+    Ok(JobOutcome {
+        summary: format!("Organized {count} file(s) in {}", dir.display()),
+        primary_output: Some(dir.to_path_buf()),
+        undo_id: Some(undo_id),
+    })
+}
+
+fn format_human_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.2} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn classify_extension(ext: Option<&str>) -> &'static str {
+    let Some(ext) = ext else {
+        return "Other";
+    };
+    match ext.to_ascii_lowercase().as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tiff" | "tif" | "svg" | "ico"
+        | "heic" | "heif" | "avif" => "Images",
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "flv" | "wmv" | "m4v" | "mpg" | "mpeg" => {
+            "Videos"
+        }
+        "mp3" | "wav" | "flac" | "m4a" | "aac" | "ogg" | "opus" | "wma" | "aiff" => "Audio",
+        "pdf" | "doc" | "docx" | "txt" | "md" | "rtf" | "odt" | "xls" | "xlsx" | "csv"
+        | "ppt" | "pptx" | "epub" | "json" | "toml" | "yaml" | "yml" | "xml" | "html" | "htm" => {
+            "Documents"
+        }
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" => "Archives",
+        _ => "Other",
+    }
+}
+
 fn ensure_dest_dir(dest_dir: &Path) -> Result<(), WorkerError> {
     if dest_dir.exists() {
         if !dest_dir.is_dir() {
