@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use runering_core::{FolderMode, SliceKind, ToolId};
-use runering_workers::tools::{files, images};
+use runering_workers::tools::{files, images, media, pdf};
 use runering_workers::{JobOutcome, UndoStore, WorkerError};
 
 /// Executes a triggered radial slice off the UI thread.
@@ -167,71 +167,61 @@ fn execute_builtin(
             };
             files::rename_file(input, &new_name, undo)
         }
-        ToolId::PdfMerge => Ok(JobOutcome {
-            summary: format!("PDF Merge queued ({} file(s))", inputs.len()),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::PdfSplit => Ok(JobOutcome {
-            summary: "PDF Split queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::PdfCompress => Ok(JobOutcome {
-            summary: "PDF Compress queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::PdfPagesToImages => Ok(JobOutcome {
-            summary: "PDF To Images queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::PdfExtractText => Ok(JobOutcome {
-            summary: "PDF Extract Text queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::VideoCompress => Ok(JobOutcome {
-            summary: "Video Compress queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::VideoTrim => Ok(JobOutcome {
-            summary: "Video Trim queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::VideoToGif => Ok(JobOutcome {
-            summary: "Video To GIF queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::VideoExtractAudio => Ok(JobOutcome {
-            summary: "Video Extract Audio queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::VideoChangeSpeed => Ok(JobOutcome {
-            summary: "Video Speed queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::AudioConvert => Ok(JobOutcome {
-            summary: "Audio Convert queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::AudioTrim => Ok(JobOutcome {
-            summary: "Audio Trim queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
-        ToolId::AudioChangeSpeed => Ok(JobOutcome {
-            summary: "Audio Speed queued".to_owned(),
-            primary_output: inputs.first().cloned(),
-            undo_id: None,
-        }),
+        ToolId::PdfMerge => pdf::merge_pdfs(inputs, undo),
+        ToolId::PdfSplit => {
+            let input = require_first(inputs, "PDF Split")?;
+            pdf::split_pdf(input, 1, 1, undo)
+        }
+        ToolId::PdfCompress => {
+            let input = require_first(inputs, "PDF Compress")?;
+            pdf::compress_pdf(input, undo)
+        }
+        ToolId::PdfPagesToImages => {
+            let input = require_first(inputs, "PDF To Images")?;
+            pdf::pdf_pages_to_images(input, undo)
+        }
+        ToolId::PdfExtractText => {
+            let input = require_first(inputs, "PDF Extract Text")?;
+            let text = pdf::extract_pdf_text(input)?;
+            let chars = text.chars().count();
+            Ok(JobOutcome {
+                summary: format!("Extracted {chars} chars from PDF"),
+                primary_output: Some(input.clone()),
+                undo_id: None,
+            })
+        }
+        ToolId::VideoCompress => {
+            let input = require_first(inputs, "Video Compress")?;
+            media::compress_video(input, 28, undo)
+        }
+        ToolId::VideoTrim => {
+            let input = require_first(inputs, "Video Trim")?;
+            media::trim_media(input, 0.0, 10.0, undo)
+        }
+        ToolId::VideoToGif => {
+            let input = require_first(inputs, "Video To GIF")?;
+            media::video_to_gif(input, 12, 480, undo)
+        }
+        ToolId::VideoExtractAudio => {
+            let input = require_first(inputs, "Extract Audio")?;
+            media::extract_audio(input, media::AudioFormat::M4a, undo)
+        }
+        ToolId::VideoChangeSpeed => {
+            let input = require_first(inputs, "Video Speed")?;
+            media::change_media_speed(input, 1.5, undo)
+        }
+        ToolId::AudioConvert => {
+            let input = require_first(inputs, "Audio Convert")?;
+            media::convert_audio(input, media::AudioFormat::Mp3, undo)
+        }
+        ToolId::AudioTrim => {
+            let input = require_first(inputs, "Audio Trim")?;
+            media::trim_media(input, 0.0, 10.0, undo)
+        }
+        ToolId::AudioChangeSpeed => {
+            let input = require_first(inputs, "Audio Speed")?;
+            media::change_media_speed(input, 1.5, undo)
+        }
         ToolId::StarterScreenshot => run_starter_screenshot(),
         ToolId::StarterColorPicker => run_starter_color_picker(),
         ToolId::StarterClipboard => Ok(JobOutcome {
