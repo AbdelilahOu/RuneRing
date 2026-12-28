@@ -237,6 +237,42 @@ pub fn load_rings_config(path: &Path) -> (RingsConfig, Option<String>) {
     }
 }
 
+/// Serializes `config` as pretty TOML and writes it cleanly to `path`,
+/// creating parent directories as needed.
+pub fn save_rings_config(path: &Path, config: &RingsConfig) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                format!(
+                    "Failed to create config directory {}: {err}",
+                    parent.display()
+                )
+            })?;
+        }
+    }
+
+    let toml_str = toml::to_string_pretty(config)
+        .map_err(|err| format!("Failed to serialize rings.toml: {err}"))?;
+
+    let tmp_name = format!(
+        ".{}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("rings.toml")
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+
+    if std::fs::write(&tmp_path, &toml_str).is_ok() {
+        if std::fs::rename(&tmp_path, path).is_ok() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    std::fs::write(path, toml_str)
+        .map_err(|err| format!("Failed to write {}: {err}", path.display()))
+}
+
 /// Expands `{path}`, `{dir}`, `{stem}`, and `{ext}` placeholders for custom shell commands.
 pub fn expand_shell_template(template: &str, path: &Path) -> String {
     let full = path.to_string_lossy();

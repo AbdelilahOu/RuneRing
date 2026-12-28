@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use runering_core::{
-    FolderMode, RingCategory, RingStyle, RingsConfig, SliceKind, ToolId, expand_shell_template,
-    load_rings_config, load_rings_config_str,
+    AccentColor, FolderMode, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
+    SliceKind, ToolId, expand_shell_template, load_rings_config, load_rings_config_str,
+    save_rings_config,
 };
 
 #[test]
@@ -158,4 +159,40 @@ fn expand_shell_template_substitutes_all_placeholders() {
         expand_shell_template("{dir}|{stem}|{ext}|{path}", no_ext),
         "/tmp|Makefile||/tmp/Makefile"
     );
+}
+
+#[test]
+fn save_and_load_rings_config_round_trips_look_and_all_six_rings() {
+    let base = std::env::temp_dir().join(format!(
+        "runering-save-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let nested_path = base.join("nested").join("config").join("rings.toml");
+
+    for (style, material, accent) in [
+        (RingStyle::Solar, RingMaterial::Frosted, AccentColor::Amber),
+        (RingStyle::Mono, RingMaterial::Solid, AccentColor::Ice),
+        (RingStyle::Liquid, RingMaterial::Clear, AccentColor::Champagne),
+    ] {
+        let mut cfg = RingsConfig::builtin_defaults();
+        cfg.look = LookConfig {
+            style,
+            material,
+            accent,
+            radius: 152.0,
+            follow_cursor: false,
+        };
+
+        save_rings_config(&nested_path, &cfg).expect("save_rings_config should succeed");
+        let (loaded, warning) = load_rings_config(&nested_path);
+        assert!(warning.is_none(), "unexpected warning: {warning:?}");
+        assert_eq!(loaded.look, cfg.look);
+        assert_eq!(loaded.rings.len(), 6);
+        assert_eq!(loaded, cfg);
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
 }
