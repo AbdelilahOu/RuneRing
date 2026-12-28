@@ -35,19 +35,33 @@ pub fn step_overlay_phase(phase: &mut OverlayPhase, event: OverlayEvent) {
         (OverlayPhase::DropTargetActive, OverlayEvent::DropHover(false)) => OverlayPhase::Summoned,
         (_, OverlayEvent::DropCommitted) => OverlayPhase::Summoned,
         (
-            OverlayPhase::Summoned | OverlayPhase::HoveringSlice(_),
+            OverlayPhase::Summoned
+            | OverlayPhase::HoveringSlice(_)
+            | OverlayPhase::Executing(_)
+            | OverlayPhase::ToastFeedback(_),
             OverlayEvent::PointerHit(HitResult::Slice(idx)),
         ) => OverlayPhase::HoveringSlice(idx),
-        (OverlayPhase::HoveringSlice(_), OverlayEvent::PointerHit(_)) => OverlayPhase::Summoned,
+        (
+            OverlayPhase::HoveringSlice(_)
+            | OverlayPhase::Executing(_)
+            | OverlayPhase::ToastFeedback(_),
+            OverlayEvent::PointerHit(_),
+        ) => OverlayPhase::Summoned,
         (
             OverlayPhase::Summoned
             | OverlayPhase::HoveringSlice(_)
-            | OverlayPhase::DropTargetActive,
+            | OverlayPhase::DropTargetActive
+            | OverlayPhase::Executing(_)
+            | OverlayPhase::ToastFeedback(_),
             OverlayEvent::StartExecution(job_id),
         ) => OverlayPhase::Executing(job_id),
-        (OverlayPhase::Executing(_), OverlayEvent::FinishExecution { undo_id }) => {
-            OverlayPhase::ToastFeedback(undo_id)
-        }
+        (
+            OverlayPhase::Summoned
+            | OverlayPhase::HoveringSlice(_)
+            | OverlayPhase::Executing(_)
+            | OverlayPhase::ToastFeedback(_),
+            OverlayEvent::FinishExecution { undo_id },
+        ) => OverlayPhase::ToastFeedback(undo_id),
         (current, _) => current,
     };
 }

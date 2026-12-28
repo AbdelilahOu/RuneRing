@@ -1,9 +1,90 @@
+use std::io::Read;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use runering_core::{FolderMode, SliceKind, ToolId};
 use runering_workers::tools::{ai, files, images, media, pdf};
 use runering_workers::{JobOutcome, UndoStore, WorkerError};
+
+const CANCELLED_MARKER: &str = "__RUNERING_CANCELLED__";
+
+/// Returns `true` for interactive screen-grab tools (`hyprpicker`, `hyprshot`/`slurp`) that take
+/// a compositor pointer grab and should hide the overlay + be auto-cancelled when switching tools.
+pub fn is_interactive_screen_tool(kind: &SliceKind) -> bool {
+    matches!(
+        kind,
+        SliceKind::BuiltIn(ToolId::StarterColorPicker | ToolId::StarterScreenshot)
+    )
+}
+
+/// Returns `true` if a worker failure string represents an intentional cancellation.
+pub fn is_cancelled_error(err: &str) -> bool {
+    err.contains(CANCELLED_MARKER)
+}
+
+struct ActiveInteractiveChild {
+    child: Arc<Mutex<Option<Child>>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+/// Tracks the currently running interactive screen-grab child process so switching tools,
+/// re-summoning, or pressing Escape cancels it cleanly without leaving pointer grabs behind.
+#[derive(Clone, Default)]
+pub struct InteractiveProcessSlot {
+    inner: Arc<Mutex<Option<ActiveInteractiveChild>>>,
+}
+
+impl InteractiveProcessSlot {
+    /// Cancels and reaps any currently active interactive child process.
+    /// Returns `true` if an active process was cancelled.
+    pub fn cancel_active(&self) -> bool {
+        let prev = match self.inner.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(_) => return false,
+        };
+        if let Some(active) = prev {
+            active.cancelled.store(true, Ordering::Release);
+            if let Ok(mut child_guard) = active.child.lock() {
+                if let Some(mut child) = child_guard.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_active(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
+    fn replace(&self, child: Arc<Mutex<Option<Child>>>, cancelled: Arc<AtomicBool>) {
+        self.cancel_active();
+        if let Ok(mut guard) = self.inner.lock() {
+            *guard = Some(ActiveInteractiveChild { child, cancelled });
+        }
+    }
+
+    fn clear_if_same(&self, child: &Arc<Mutex<Option<Child>>>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(&active.child, child))
+            {
+                *guard = None;
+            }
+        }
+    }
+}
 
 /// User-selected parameters for inline-configurable built-in tools.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -115,7 +196,13 @@ pub fn execute_slice(
     inputs: &[PathBuf],
     undo: &UndoStore,
 ) -> Result<JobOutcome, WorkerError> {
-    execute_slice_with_params(kind, inputs, &ToolParams::Default, undo)
+    execute_slice_with_params(
+        kind,
+        inputs,
+        &ToolParams::Default,
+        undo,
+        &InteractiveProcessSlot::default(),
+    )
 }
 
 /// Executes a triggered radial slice off the UI thread with explicit [`ToolParams`].
@@ -124,9 +211,10 @@ pub fn execute_slice_with_params(
     inputs: &[PathBuf],
     params: &ToolParams,
     undo: &UndoStore,
+    interactive_slot: &InteractiveProcessSlot,
 ) -> Result<JobOutcome, WorkerError> {
     match kind {
-        SliceKind::BuiltIn(tool) => execute_builtin(*tool, inputs, params, undo),
+        SliceKind::BuiltIn(tool) => execute_builtin(*tool, inputs, params, undo, interactive_slot),
         SliceKind::ShellCommand { cmd, args } => {
             let first = require_first(inputs, "Shell command")?;
             files::run_shell_slice(cmd, args, first)
@@ -198,6 +286,7 @@ fn execute_builtin(
     inputs: &[PathBuf],
     params: &ToolParams,
     undo: &UndoStore,
+    interactive_slot: &InteractiveProcessSlot,
 ) -> Result<JobOutcome, WorkerError> {
     match tool {
         ToolId::ImageConvert => {
@@ -446,8 +535,8 @@ fn execute_builtin(
             };
             media::change_media_speed(input, factor, undo)
         }
-        ToolId::StarterScreenshot => run_starter_screenshot(),
-        ToolId::StarterColorPicker => run_starter_color_picker(),
+        ToolId::StarterScreenshot => run_starter_screenshot(interactive_slot),
+        ToolId::StarterColorPicker => run_starter_color_picker(interactive_slot),
         ToolId::StarterClipboard => Ok(JobOutcome {
             summary: "Clipboard History toggled".to_owned(),
             primary_output: None,
@@ -459,6 +548,88 @@ fn execute_builtin(
             undo_id: None,
         }),
     }
+}
+
+enum CancellableOutput {
+    Finished(Output),
+    Cancelled,
+    SpawnError(std::io::Error),
+}
+
+fn run_cancellable_command(mut cmd: Command, slot: &InteractiveProcessSlot) -> CancellableOutput {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err) => return CancellableOutput::SpawnError(err),
+    };
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let child_arc = Arc::new(Mutex::new(Some(child)));
+    slot.replace(Arc::clone(&child_arc), Arc::clone(&cancelled));
+
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout_pipe.take() {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr_pipe.take() {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let status = loop {
+        if cancelled.load(Ordering::Acquire) {
+            slot.clear_if_same(&child_arc);
+            break None;
+        }
+        let poll_res = {
+            let Ok(mut guard) = child_arc.lock() else {
+                break None;
+            };
+            match guard.as_mut() {
+                Some(c) => c.try_wait(),
+                None => break None,
+            }
+        };
+        match poll_res {
+            Ok(Some(st)) => {
+                slot.clear_if_same(&child_arc);
+                break Some(st);
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => {
+                slot.clear_if_same(&child_arc);
+                break None;
+            }
+        }
+    };
+
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+
+    if cancelled.load(Ordering::Acquire) {
+        return CancellableOutput::Cancelled;
+    }
+
+    match status {
+        Some(status) => CancellableOutput::Finished(Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        None => CancellableOutput::Cancelled,
+    }
+}
+
+fn cancelled_worker_error(tool: &str) -> WorkerError {
+    WorkerError::InvalidInput(format!("{CANCELLED_MARKER}:{tool}"))
 }
 
 fn default_screenshot_path() -> PathBuf {
@@ -475,18 +646,20 @@ fn default_screenshot_path() -> PathBuf {
     base.join(format!("runering-{ts}.png"))
 }
 
-fn run_starter_screenshot() -> Result<JobOutcome, WorkerError> {
+fn run_starter_screenshot(slot: &InteractiveProcessSlot) -> Result<JobOutcome, WorkerError> {
     // Prefer hyprshot on Hyprland, falling back to slurp + grim on generic Wayland.
-    let hyprshot = Command::new("hyprshot").args(["-m", "region"]).output();
-    match hyprshot {
-        Ok(out) if out.status.success() => {
+    let mut hyprshot_cmd = Command::new("hyprshot");
+    hyprshot_cmd.args(["-m", "region"]);
+    match run_cancellable_command(hyprshot_cmd, slot) {
+        CancellableOutput::Cancelled => return Err(cancelled_worker_error("hyprshot")),
+        CancellableOutput::Finished(out) if out.status.success() => {
             return Ok(JobOutcome {
                 summary: "Screenshot captured".to_owned(),
                 primary_output: None,
                 undo_id: None,
             });
         }
-        Ok(out) => {
+        CancellableOutput::Finished(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
             if !stderr.is_empty() {
                 return Err(WorkerError::CommandFailed {
@@ -495,29 +668,37 @@ fn run_starter_screenshot() -> Result<JobOutcome, WorkerError> {
                     stderr,
                 });
             }
+            // User pressed Escape in hyprshot/slurp without stderr -> treat as quiet cancel.
+            return Err(cancelled_worker_error("hyprshot"));
         }
-        Err(_) => {}
+        CancellableOutput::SpawnError(_) => {}
     }
 
-    let slurp = Command::new("slurp")
-        .output()
-        .map_err(|err| WorkerError::CommandFailed {
-            cmd: "hyprshot / slurp".to_owned(),
-            status: None,
-            stderr: format!("Screenshot tool unavailable ({err})"),
-        })?;
+    let slurp = match run_cancellable_command(Command::new("slurp"), slot) {
+        CancellableOutput::Cancelled => return Err(cancelled_worker_error("slurp")),
+        CancellableOutput::SpawnError(err) => {
+            return Err(WorkerError::CommandFailed {
+                cmd: "hyprshot / slurp".to_owned(),
+                status: None,
+                stderr: format!("Screenshot tool unavailable ({err})"),
+            });
+        }
+        CancellableOutput::Finished(out) => out,
+    };
     if !slurp.status.success() {
+        let stderr = String::from_utf8_lossy(&slurp.stderr).trim().to_owned();
+        if stderr.is_empty() || stderr.contains("selection cancelled") {
+            return Err(cancelled_worker_error("slurp"));
+        }
         return Err(WorkerError::CommandFailed {
             cmd: "slurp".to_owned(),
             status: slurp.status.code(),
-            stderr: String::from_utf8_lossy(&slurp.stderr).trim().to_owned(),
+            stderr,
         });
     }
     let region = String::from_utf8_lossy(&slurp.stdout).trim().to_owned();
     if region.is_empty() {
-        return Err(WorkerError::InvalidInput(
-            "Screenshot region cancelled".to_owned(),
-        ));
+        return Err(cancelled_worker_error("slurp"));
     }
 
     let out_path = default_screenshot_path();
@@ -551,20 +732,29 @@ fn run_starter_screenshot() -> Result<JobOutcome, WorkerError> {
     })
 }
 
-fn run_starter_color_picker() -> Result<JobOutcome, WorkerError> {
-    let out = Command::new("hyprpicker")
-        .arg("-a")
-        .output()
-        .map_err(|err| WorkerError::CommandFailed {
-            cmd: "hyprpicker".to_owned(),
-            status: None,
-            stderr: format!("hyprpicker unavailable ({err})"),
-        })?;
+fn run_starter_color_picker(slot: &InteractiveProcessSlot) -> Result<JobOutcome, WorkerError> {
+    let mut cmd = Command::new("hyprpicker");
+    cmd.arg("-a");
+    let out = match run_cancellable_command(cmd, slot) {
+        CancellableOutput::Cancelled => return Err(cancelled_worker_error("hyprpicker")),
+        CancellableOutput::SpawnError(err) => {
+            return Err(WorkerError::CommandFailed {
+                cmd: "hyprpicker".to_owned(),
+                status: None,
+                stderr: format!("hyprpicker unavailable ({err})"),
+            });
+        }
+        CancellableOutput::Finished(out) => out,
+    };
     if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        if stderr.is_empty() {
+            return Err(cancelled_worker_error("hyprpicker"));
+        }
         return Err(WorkerError::CommandFailed {
             cmd: "hyprpicker".to_owned(),
             status: out.status.code(),
-            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            stderr,
         });
     }
     let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
@@ -578,4 +768,38 @@ fn run_starter_color_picker() -> Result<JobOutcome, WorkerError> {
         primary_output: None,
         undo_id: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interactive_process_slot_cancels_running_child_immediately() {
+        let slot = InteractiveProcessSlot::default();
+        let slot_bg = slot.clone();
+        let handle = std::thread::spawn(move || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("30");
+            run_cancellable_command(cmd, &slot_bg)
+        });
+
+        // Wait until the child is registered in the slot.
+        for _ in 0..100 {
+            if slot.has_active() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(slot.has_active(), "sleep child should be active in slot");
+
+        assert!(
+            slot.cancel_active(),
+            "cancel_active should kill active child"
+        );
+        assert!(!slot.has_active(), "slot should be empty after cancel");
+
+        let res = handle.join().expect("worker thread join");
+        assert!(matches!(res, CancellableOutput::Cancelled));
+    }
 }

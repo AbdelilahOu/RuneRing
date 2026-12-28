@@ -69,6 +69,8 @@ pub struct RadialRenderParams<'a> {
     pub bulge: f32,
     pub bulge_angle: Option<f32>,
     pub toast: Option<ToastViewData<'a>>,
+    pub busy_label: Option<&'a str>,
+    pub loading_angle: Option<f32>,
 }
 
 pub fn accent_to_color(accent: AccentColor) -> Color {
@@ -481,7 +483,7 @@ fn solar_orb_radius(geo: RadialGeometry, n: usize) -> f32 {
 fn hub_alpha(material: RingMaterial, bloom_alpha: f32) -> f32 {
     let base = match material {
         RingMaterial::Clear => 0.42,
-        RingMaterial::Frosted => 0.66,
+        RingMaterial::Frosted => 0.74,
         RingMaterial::Solid => 0.95,
     };
     base * bloom_alpha
@@ -493,6 +495,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
     let center = p.center;
     let alpha = p.bloom.clamp(0.0, 1.0);
     let accent = accent_to_color(p.look.accent);
+    let neutral_white_accent = matches!(p.look.accent, AccentColor::White);
     let tokens = p.look.material_tokens();
     let mat_alpha = tokens.surface_alpha * alpha;
     let rim_alpha = tokens.rim_alpha * alpha;
@@ -504,7 +507,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
 
     match p.look.style {
         RingStyle::Ring => {
-            // Neutral Apple dark vibrancy obsidian wheel body (zero blue cast, zero outer shadow).
+            // Neutral iOS frosted smoky charcoal wheel body (~75% opacity in Frosted, zero blue cast).
             let outer = geo.circle_polygon(center, geo.outer_radius, 88);
             let inner = geo.circle_polygon(center, geo.inner_radius, 60);
             let body_path = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
@@ -513,14 +516,14 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 center,
                 geo.outer_radius.max(4.0),
                 [
-                    (inner_t, Color::srgb(0x18181A).alpha(mat_alpha)),
+                    (inner_t, Color::srgb(0x1C1C1F).alpha(mat_alpha)),
                     (
                         inner_t + (1.0 - inner_t) * 0.55,
-                        Color::srgb(0x232325).alpha(mat_alpha),
+                        Color::srgb(0x252528).alpha(mat_alpha),
                     ),
                     (
                         1.0,
-                        Color::srgb(0x161618).alpha((mat_alpha + 0.04).min(0.96)),
+                        Color::srgb(0x1A1A1D).alpha((mat_alpha + 0.03).min(0.96)),
                     ),
                 ],
             );
@@ -545,7 +548,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     p1,
                     0.75,
                     LineCap::Butt,
-                    Color::WHITE.alpha(0.09 * alpha),
+                    Color::WHITE.alpha(0.10 * alpha),
                 );
             }
 
@@ -566,13 +569,19 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     let wedge_path = push_closed_contour(Path::new(), &wedge);
                     let focus_r = geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.72;
                     let focus = [center[0] + focus_r * mc, center[1] + focus_r * ms];
+                    let (w0, w1, w2) = if neutral_white_accent {
+                        // Velvety frosted-white elevation lift (no harsh blowout, zero blue).
+                        (0.22 * alpha, 0.13 * alpha, 0.06 * alpha)
+                    } else {
+                        (0.44 * alpha, 0.22 * alpha, 0.10 * alpha)
+                    };
                     let wedge_grad = ShapeGradient::radial(
                         focus,
                         (geo.outer_radius - geo.inner_radius).max(8.0) * 1.15,
                         [
-                            (0.0, accent.alpha(0.44 * alpha)),
-                            (0.55, accent.alpha(0.22 * alpha)),
-                            (1.0, accent.alpha(0.10 * alpha)),
+                            (0.0, accent.alpha(w0)),
+                            (0.55, accent.alpha(w1)),
+                            (1.0, accent.alpha(w2)),
                         ],
                     );
                     shape =
@@ -587,7 +596,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         geo.outer_radius - 2.6,
                         16,
                     );
-                    shape = shape.fill(sheen_wedge, Color::WHITE.alpha(0.10 * alpha));
+                    shape = shape.fill(sheen_wedge, Color::WHITE.alpha(0.08 * alpha));
 
                     // Luminous outer and inner accent rim arcs strictly inside the wedge.
                     let outer_arc = geo.arc_polyline(
@@ -600,9 +609,13 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     shape = shape.stroke_with(
                         outer_arc,
                         false,
-                        2.5,
+                        if neutral_white_accent { 2.0 } else { 2.5 },
                         LineCap::Round,
-                        accent.alpha(0.96 * alpha),
+                        accent.alpha(if neutral_white_accent {
+                            0.78 * alpha
+                        } else {
+                            0.96 * alpha
+                        }),
                     );
 
                     let inner_arc = geo.arc_polyline(
@@ -615,56 +628,60 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     shape = shape.stroke_with(
                         inner_arc,
                         false,
-                        1.5,
+                        1.4,
                         LineCap::Round,
-                        accent.alpha(0.72 * alpha),
+                        accent.alpha(if neutral_white_accent {
+                            0.48 * alpha
+                        } else {
+                            0.72 * alpha
+                        }),
                     );
                 }
             }
 
-            // Directional top-left glass specular outer bevel + subtle full rim.
+            // Crisp iOS frosted-capsule silver-white outer rim + top/bottom specular catch-lights.
             let rim_color = if drop_active {
                 accent.alpha(0.92 * alpha)
             } else {
-                Color::WHITE.alpha(0.09 * alpha)
+                Color::WHITE.alpha(0.19 * alpha)
             };
             shape = shape.stroke_with(
                 outer,
                 true,
-                if drop_active { 2.2 } else { 1.0 },
+                if drop_active { 2.2 } else { 1.05 },
                 LineCap::Round,
                 rim_color,
             );
             let bevel_arc = geo.arc_polyline(
                 center,
-                -FRAC_PI_2 - 1.10,
-                -FRAC_PI_2 + 0.75,
+                -FRAC_PI_2 - 1.15,
+                -FRAC_PI_2 + 0.85,
                 geo.outer_radius - 0.6,
                 28,
             );
             shape = shape.stroke_with(
                 bevel_arc,
                 false,
-                1.3,
+                1.35,
                 LineCap::Round,
-                Color::WHITE.alpha(0.24 * alpha),
+                Color::WHITE.alpha(0.32 * alpha),
             );
             let bottom_bevel = geo.arc_polyline(
                 center,
-                FRAC_PI_2 - 0.90,
-                FRAC_PI_2 + 0.90,
+                FRAC_PI_2 - 0.95,
+                FRAC_PI_2 + 0.95,
                 geo.outer_radius - 0.6,
                 20,
             );
             shape = shape.stroke_with(
                 bottom_bevel,
                 false,
-                1.0,
+                1.05,
                 LineCap::Round,
-                Color::WHITE.alpha(0.06 * alpha),
+                Color::WHITE.alpha(0.14 * alpha),
             );
 
-            // Neutral dark obsidian inner hub with crisp 1px specular rim.
+            // Neutral smoky frosted inner hub with crisp 1px silver-white specular rim.
             let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
             let hub_path = push_closed_contour(Path::new(), &hub);
             let hub_grad = ShapeGradient::radial(
@@ -684,7 +701,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 true,
                 1.0,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha + 0.04).min(0.26)),
+                Color::WHITE.alpha((rim_alpha + 0.04).min(0.28)),
             );
             let hub_spec = geo.arc_polyline(
                 center,
@@ -696,9 +713,9 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             shape = shape.stroke_with(
                 hub_spec,
                 false,
-                1.1,
+                1.15,
                 LineCap::Round,
-                Color::WHITE.alpha(0.24 * alpha),
+                Color::WHITE.alpha(0.30 * alpha),
             );
         }
 
@@ -1288,6 +1305,39 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
         }
     }
 
+    // Smooth rotating inner-ring loading indicator along the center hub rim while background jobs run.
+    if let Some(spin_angle) = p.loading_angle {
+        let spinner_r = if p.look.style == RingStyle::Solar {
+            solar_hub_radius(geo)
+        } else {
+            geo.inner_radius - 0.8
+        };
+        if spinner_r > 4.0 && alpha > 0.05 {
+            let spinner_color = if p.look.style == RingStyle::Mono {
+                LABEL_PRIMARY
+            } else {
+                accent
+            };
+            // Subtle trailing glow arc + crisp leading accent arc.
+            let tail_arc = geo.arc_polyline(center, spin_angle - 2.15, spin_angle, spinner_r, 24);
+            shape = shape.stroke_with(
+                tail_arc,
+                false,
+                2.0,
+                LineCap::Round,
+                spinner_color.alpha(0.28 * alpha),
+            );
+            let lead_arc = geo.arc_polyline(center, spin_angle - 1.05, spin_angle, spinner_r, 18);
+            shape = shape.stroke_with(
+                lead_arc,
+                false,
+                2.3,
+                LineCap::Round,
+                spinner_color.alpha(0.95 * alpha),
+            );
+        }
+    }
+
     shape
 }
 
@@ -1441,32 +1491,33 @@ pub fn build_radial_wheel_el<S: 'static>(
         } else {
             format!("{n} actions")
         };
-        let (hub_title, hub_sub) = match p.phase {
-            OverlayPhase::DropTargetActive => {
-                ("Drop Files".to_owned(), p.category.name().to_owned())
-            }
-            OverlayPhase::Executing(id) => (format!("Job #{id}"), "Running".to_owned()),
-            OverlayPhase::ToastFeedback(_) => (
+        let (hub_title, hub_sub) = if matches!(p.phase, OverlayPhase::DropTargetActive) {
+            ("Drop Files".to_owned(), p.category.name().to_owned())
+        } else if let Some(idx) = p.hovered.filter(|&i| i < n) {
+            let sub = if let Some(busy) = p.busy_label {
+                format!("{busy}…")
+            } else if p.look.style == RingStyle::Mono {
+                mono_count_sub
+            } else {
+                format!("{} · {}", p.category.name(), p.look.style.name())
+            };
+            (p.slices[idx].label.clone(), sub)
+        } else if let Some(busy) = p.busy_label {
+            (busy.to_owned(), "Running…".to_owned())
+        } else if matches!(p.phase, OverlayPhase::Executing(_)) {
+            ("Working".to_owned(), "Running…".to_owned())
+        } else if p.toast.is_some() {
+            (
                 "Done".to_owned(),
                 format!("{} · {}", p.look.style.name(), p.look.material.name()),
-            ),
-            _ => {
-                if let Some(idx) = p.hovered.filter(|&i| i < n) {
-                    let sub = if p.look.style == RingStyle::Mono {
-                        mono_count_sub
-                    } else {
-                        format!("{} · {}", p.category.name(), p.look.style.name())
-                    };
-                    (p.slices[idx].label.clone(), sub)
-                } else if p.look.style == RingStyle::Mono {
-                    ("Action".to_owned(), mono_count_sub)
-                } else {
-                    (
-                        p.category.name().to_owned(),
-                        format!("{} · {}", p.look.style.name(), p.look.material.name()),
-                    )
-                }
-            }
+            )
+        } else if p.look.style == RingStyle::Mono {
+            ("Action".to_owned(), mono_count_sub)
+        } else {
+            (
+                p.category.name().to_owned(),
+                format!("{} · {}", p.look.style.name(), p.look.material.name()),
+            )
         };
 
         let hub_base_r = if p.look.style == RingStyle::Solar {

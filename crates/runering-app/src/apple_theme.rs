@@ -27,7 +27,7 @@ pub const SHEET_BG: Color = Color {
 pub const fn sheet_bg(material: RingMaterial) -> Color {
     let a = match material {
         RingMaterial::Clear => 0.62,
-        RingMaterial::Frosted => 0.78,
+        RingMaterial::Frosted => 0.75,
         RingMaterial::Solid => 0.95,
     };
     Color {
@@ -108,20 +108,20 @@ pub const SEGMENT_THUMB_BG: Color = Color {
     a: 0.16,
 };
 
-/// Crisp 1px outer sheet specular rim (`rgba(255, 255, 255, 0.14)`).
+/// Crisp 1px outer sheet specular rim (`rgba(255, 255, 255, 0.22)`).
 pub const SPECULAR_RIM: Color = Color {
     r: 1.0,
     g: 1.0,
     b: 1.0,
-    a: 0.14,
+    a: 0.22,
 };
 
-/// Subtle 1px inner hairline divider (`rgba(255, 255, 255, 0.08)`).
+/// Subtle 1px inner hairline divider (`rgba(255, 255, 255, 0.11)`).
 pub const HAIRLINE: Color = Color {
     r: 1.0,
     g: 1.0,
     b: 1.0,
-    a: 0.08,
+    a: 0.11,
 };
 
 // ---------------------------------------------------------------------------
@@ -181,6 +181,7 @@ pub const SYSTEM_ORANGE: Color = Color {
 };
 
 /// Apple dark `systemBlue` (`#0A84FF`).
+#[allow(dead_code)]
 pub const SYSTEM_BLUE: Color = Color {
     r: 0.003_035_3,
     g: 0.230_74,
@@ -192,11 +193,11 @@ pub const SYSTEM_BLUE: Color = Color {
 // Concentric Corner Radii (R_inner = R_outer - padding)
 // ---------------------------------------------------------------------------
 
-pub const RADIUS_SHEET: f32 = 20.0;
-pub const RADIUS_CARD: f32 = 12.0;
-pub const RADIUS_TRACK: f32 = 10.0;
-pub const RADIUS_CONTROL: f32 = 8.0;
-pub const RADIUS_SEGMENT_THUMB: f32 = 7.0;
+pub const RADIUS_SHEET: f32 = 26.0;
+pub const RADIUS_CARD: f32 = 16.0;
+pub const RADIUS_TRACK: f32 = 999.0;
+pub const RADIUS_CONTROL: f32 = 999.0;
+pub const RADIUS_SEGMENT_THUMB: f32 = 999.0;
 pub const RADIUS_PILL: f32 = 999.0;
 
 // ---------------------------------------------------------------------------
