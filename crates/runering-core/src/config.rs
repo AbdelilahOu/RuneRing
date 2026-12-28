@@ -24,6 +24,8 @@ pub enum ToolId {
     ImageRedact,
     ImageAddBackground,
     ImageCollage,
+    ImageRemoveBackground,
+    ImageShareSafely,
     // PDF Ring
     PdfMerge,
     PdfSplit,
@@ -31,6 +33,7 @@ pub enum ToolId {
     PdfPagesToImages,
     PdfExtractText,
     PdfProtect,
+    PdfOcr,
     // Video Ring
     VideoCompress,
     VideoTrim,
@@ -135,6 +138,8 @@ impl RingsConfig {
                     builtin_slice("img-crop", "Crop", "crop", ToolId::ImageCrop, 4),
                     builtin_slice("img-qr", "QR Decode", "qr", ToolId::ImageQrDecode, 5),
                     builtin_slice("img-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 6),
+                    builtin_slice("img-remove-bg", "Remove BG", "cutout", ToolId::ImageRemoveBackground, 7),
+                    builtin_slice("img-share-safely", "Share Safely", "shield", ToolId::ImageShareSafely, 8),
                 ],
             },
             RingDefinition {
@@ -168,6 +173,7 @@ impl RingsConfig {
                     builtin_slice("pdf-compress", "Compress", "compress", ToolId::PdfCompress, 3),
                     builtin_slice("pdf-images", "To Images", "pdf-images", ToolId::PdfPagesToImages, 4),
                     builtin_slice("pdf-text", "Extract", "pdf-text", ToolId::PdfExtractText, 5),
+                    builtin_slice("pdf-ocr", "OCR", "ocr", ToolId::PdfOcr, 6),
                 ],
             },
             RingDefinition {

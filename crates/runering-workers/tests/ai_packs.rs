@@ -1,6 +1,6 @@
 use std::fs;
 
-use runering_workers::{AiPackId, AiPackRegistry, WorkerError};
+use runering_workers::{AiPackId, AiPackRegistry, AiPackStatus, WorkerError};
 use tempfile::tempdir;
 
 #[test]
@@ -54,4 +54,34 @@ fn installed_pack_is_detected_and_returns_model_path() {
 
     let resolved = registry.require_installed(AiPackId::PdfOcr).unwrap();
     assert_eq!(resolved, expected_path);
+}
+
+#[test]
+fn status_and_remove_pack_report_installed_bytes_and_delete_cleanly() {
+    let dir = tempdir().unwrap();
+    let registry = AiPackRegistry::new(dir.path());
+
+    assert_eq!(
+        registry.status(AiPackId::ShareSafelyPii),
+        AiPackStatus::NotInstalled
+    );
+    assert!(!registry.remove_pack(AiPackId::ShareSafelyPii).unwrap());
+
+    let path = registry.model_path(AiPackId::ShareSafelyPii);
+    let payload = b"quantized-pii-weights-v1";
+    fs::write(&path, payload).unwrap();
+
+    assert_eq!(
+        registry.status(AiPackId::ShareSafelyPii),
+        AiPackStatus::Installed {
+            bytes: payload.len() as u64,
+        }
+    );
+
+    assert!(registry.remove_pack(AiPackId::ShareSafelyPii).unwrap());
+    assert_eq!(
+        registry.status(AiPackId::ShareSafelyPii),
+        AiPackStatus::NotInstalled
+    );
+    assert!(!path.exists());
 }

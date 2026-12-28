@@ -35,6 +35,8 @@ fn builtin_defaults_populate_all_six_rings() {
     assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageResize)));
     assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCrop)));
     assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageQrDecode)));
+    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageRemoveBackground)));
+    assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageShareSafely)));
 
     assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoCompress)));
     assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoTrim)));
@@ -52,6 +54,7 @@ fn builtin_defaults_populate_all_six_rings() {
     assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfCompress)));
     assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfPagesToImages)));
     assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfExtractText)));
+    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfOcr)));
 
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileMove)));
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopy)));
