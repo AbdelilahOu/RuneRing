@@ -1,0 +1,81 @@
+pub mod wayland;
+
+use std::fmt;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+pub use wayland::{
+    default_runtime_socket_path, parse_hyprctl_cursorpos, HyprlandCursorProvider, SummonIpc,
+    WaylandBridge,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CursorPos {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SummonRequest {
+    pub paths: Vec<PathBuf>,
+    pub cursor: Option<CursorPos>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlatformCapabilities {
+    pub global_shortcuts: bool,
+    pub modifier_double_press: bool,
+    pub cursor_ipc: bool,
+    pub layer_shell: bool,
+    pub incoming_file_drop: bool,
+}
+
+#[derive(Debug)]
+pub enum BridgeError {
+    Io(std::io::Error),
+    Json(serde_json::Error),
+    CommandFailed {
+        command: String,
+        code: Option<i32>,
+        stderr: String,
+    },
+    InvalidCursor(String),
+    SocketInUse(PathBuf),
+}
+
+impl fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(err) => write!(f, "bridge I/O error: {err}"),
+            Self::Json(err) => write!(f, "bridge JSON error: {err}"),
+            Self::CommandFailed {
+                command,
+                code,
+                stderr,
+            } => write!(f, "command `{command}` failed (code {code:?}): {stderr}"),
+            Self::InvalidCursor(msg) => write!(f, "invalid cursor position: {msg}"),
+            Self::SocketInUse(path) => write!(f, "summon socket already in use: {}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for BridgeError {}
+
+impl From<std::io::Error> for BridgeError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+impl From<serde_json::Error> for BridgeError {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Json(err)
+    }
+}
+
+pub trait ShellBridge: Send + Sync {
+    fn capabilities(&self) -> PlatformCapabilities;
+    fn query_cursor(&self) -> Result<Option<CursorPos>, BridgeError>;
+    fn default_socket_path(&self) -> PathBuf;
+}
