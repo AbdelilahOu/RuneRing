@@ -195,6 +195,109 @@ pub fn crop_image(
     })
 }
 
+/// Returns the `(width, height)` in pixels of `input` without decoding the full pixel buffer.
+pub fn image_dimensions(input: &Path) -> Result<(u32, u32), WorkerError> {
+    Ok(image::image_dimensions(input)?)
+}
+
+/// Blurs a rectangular region `(x, y, width, height)` in `input` with Gaussian `blur_sigma`,
+/// writing a non-destructive `_redacted.<ext>` sibling and recording an undo entry.
+pub fn redact_image(
+    input: &Path,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    blur_sigma: f32,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    if width == 0 || height == 0 {
+        return Err(WorkerError::InvalidInput(format!(
+            "redaction dimensions must be non-zero (got {width}x{height})"
+        )));
+    }
+    if !blur_sigma.is_finite() || blur_sigma <= 0.0 {
+        return Err(WorkerError::InvalidInput(format!(
+            "blur_sigma must be finite and > 0.0 (got {blur_sigma})"
+        )));
+    }
+
+    let img = image::open(input)?;
+    let (img_w, img_h) = (img.width(), img.height());
+    let right = x.saturating_add(width);
+    let bottom = y.saturating_add(height);
+
+    if x >= img_w || y >= img_h || right > img_w || bottom > img_h {
+        return Err(WorkerError::InvalidInput(format!(
+            "redaction rectangle ({x}, {y}, {width}x{height}) exceeds image bounds {img_w}x{img_h}"
+        )));
+    }
+
+    let mut rgba = img.to_rgba8();
+    let region = image::imageops::crop_imm(&rgba, x, y, width, height).to_image();
+    let blurred = image::imageops::blur(&region, blur_sigma);
+    image::imageops::replace(&mut rgba, &blurred, i64::from(x), i64::from(y));
+
+    let redacted = DynamicImage::ImageRgba8(rgba);
+    let target = target_from_path(input);
+    let bytes = encode_target(&redacted, target, 90)?;
+    let out_path = unique_sibling_path(input, "_redacted", target.extension());
+    fs::write(&out_path, &bytes)?;
+
+    let undo_id = undo.record(&UndoEntry {
+        action: format!("Redact image region ({width}x{height})"),
+        created_outputs: vec![out_path.clone()],
+        moved_pairs: vec![],
+    })?;
+
+    Ok(JobOutcome {
+        summary: format!("Redacted {width}x{height} region"),
+        primary_output: Some(out_path),
+        undo_id: Some(undo_id),
+    })
+}
+
+/// Composites `input` centered over a solid `bg_rgba` canvas with `padding` px on each side,
+/// writing a non-destructive `_framed.png` sibling and recording an undo entry.
+pub fn add_background(
+    input: &Path,
+    bg_rgba: [u8; 4],
+    padding: u32,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    let img = image::open(input)?;
+    let fg = img.to_rgba8();
+    let pad2 = padding.checked_mul(2).ok_or_else(|| {
+        WorkerError::InvalidInput(format!("padding {padding} overflows image dimensions"))
+    })?;
+    let out_w = fg.width().checked_add(pad2).ok_or_else(|| {
+        WorkerError::InvalidInput(format!("padded width overflows u32 (padding={padding})"))
+    })?;
+    let out_h = fg.height().checked_add(pad2).ok_or_else(|| {
+        WorkerError::InvalidInput(format!("padded height overflows u32 (padding={padding})"))
+    })?;
+
+    let mut canvas = RgbaImage::from_pixel(out_w, out_h, image::Rgba(bg_rgba));
+    image::imageops::overlay(&mut canvas, &fg, i64::from(padding), i64::from(padding));
+
+    let framed = DynamicImage::ImageRgba8(canvas);
+    let bytes = encode_target(&framed, ImageFormatTarget::Png, 90)?;
+    let out_path = unique_sibling_path(input, "_framed", "png");
+    fs::write(&out_path, &bytes)?;
+
+    let undo_id = undo.record(&UndoEntry {
+        action: format!("Add background ({padding}px padding)"),
+        created_outputs: vec![out_path.clone()],
+        moved_pairs: vec![],
+    })?;
+
+    Ok(JobOutcome {
+        summary: format!("Added background ({out_w}x{out_h})"),
+        primary_output: Some(out_path),
+        undo_id: Some(undo_id),
+    })
+}
+
 /// Decodes all QR code payloads found in `input` using `rqrr`.
 pub fn decode_qr(input: &Path) -> Result<Vec<String>, WorkerError> {
     let img = image::open(input)?;

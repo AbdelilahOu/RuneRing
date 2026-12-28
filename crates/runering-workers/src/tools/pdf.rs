@@ -338,3 +338,91 @@ pub fn pdf_pages_to_images_with_binary(
         undo_id: Some(undo_id),
     })
 }
+
+/// Password-protects `input` using AES-256 encryption via external `qpdf`, writing a
+/// non-destructive `_protected.pdf` sibling and recording an undo entry.
+pub fn protect_pdf(
+    input: &Path,
+    password: &str,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    protect_pdf_with_binary("qpdf", input, password, undo)
+}
+
+/// Same as [`protect_pdf`] with an explicit `qpdf` binary path (useful for testing).
+pub fn protect_pdf_with_binary(
+    binary: &str,
+    input: &Path,
+    password: &str,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    if password.trim().is_empty() {
+        return Err(WorkerError::InvalidInput(
+            "PDF password must not be empty".into(),
+        ));
+    }
+    if !path_exists(input) {
+        return Err(WorkerError::InvalidInput(format!(
+            "source PDF does not exist: {}",
+            input.display()
+        )));
+    }
+
+    let output_path = unique_sibling_path(input, "_protected", "pdf");
+
+    let output = match Command::new(binary)
+        .args(["--encrypt", password, password, "256", "--"])
+        .arg(input)
+        .arg(&output_path)
+        .output()
+    {
+        Ok(out) => out,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let _ = fs::remove_file(&output_path);
+            return Err(WorkerError::CommandFailed {
+                cmd: binary.to_string(),
+                status: None,
+                stderr: format!(
+                    "`{binary}` binary not found on PATH; install qpdf to password-protect PDFs"
+                ),
+            });
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&output_path);
+            return Err(WorkerError::Io(err));
+        }
+    };
+
+    if !output.status.success() {
+        let _ = fs::remove_file(&output_path);
+        return Err(WorkerError::CommandFailed {
+            cmd: binary.to_string(),
+            status: output.status.code(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+
+    let undo_id = undo.record(&UndoEntry {
+        action: format!(
+            "Password-protect PDF {}",
+            input
+                .file_name()
+                .and_then(OsStr::to_str)
+                .unwrap_or("document.pdf")
+        ),
+        created_outputs: vec![output_path.clone()],
+        moved_pairs: vec![],
+    })?;
+
+    Ok(JobOutcome {
+        summary: format!(
+            "Protected PDF as {}",
+            output_path
+                .file_name()
+                .and_then(OsStr::to_str)
+                .unwrap_or("protected.pdf")
+        ),
+        primary_output: Some(output_path),
+        undo_id: Some(undo_id),
+    })
+}

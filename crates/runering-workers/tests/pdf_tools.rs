@@ -7,7 +7,7 @@ use tempfile::tempdir;
 
 use runering_workers::tools::pdf::{
     compress_pdf, extract_pdf_text, merge_pdfs, pdf_pages_to_images,
-    pdf_pages_to_images_with_binary, split_pdf,
+    pdf_pages_to_images_with_binary, protect_pdf, protect_pdf_with_binary, split_pdf,
 };
 use runering_workers::{UndoStore, WorkerError};
 
@@ -275,4 +275,30 @@ fn pdf_pages_to_images_renders_pngs_and_supports_undo() {
     assert!(!first_png.exists());
     assert!(!dir.path().join("render_pages").exists());
     assert!(input.exists());
+}
+
+#[test]
+fn protect_pdf_rejects_empty_password_and_handles_missing_qpdf() {
+    let dir = tempdir().unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+    let input = dir.path().join("secret.pdf");
+    create_synthetic_pdf(&input, &["Confidential"]);
+
+    let err_empty = protect_pdf(&input, "", &undo).unwrap_err();
+    assert!(matches!(err_empty, WorkerError::InvalidInput(_)));
+
+    let err_ws = protect_pdf(&input, "   ", &undo).unwrap_err();
+    assert!(matches!(err_ws, WorkerError::InvalidInput(_)));
+
+    let err_missing = protect_pdf_with_binary("nonexistent-qpdf-bin", &input, "hunter2", &undo)
+        .unwrap_err();
+    match err_missing {
+        WorkerError::CommandFailed { cmd, status, stderr } => {
+            assert_eq!(cmd, "nonexistent-qpdf-bin");
+            assert_eq!(status, None);
+            assert!(stderr.contains("not found"));
+        }
+        other => panic!("expected CommandFailed, got {other:?}"),
+    }
+    assert!(!dir.path().join("secret_protected.pdf").exists());
 }
