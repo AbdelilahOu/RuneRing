@@ -1,12 +1,18 @@
-use rune::{Color, El, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{Color, El, TextEdit, TextStyle, Tx, canvas, col, el, row, text, text_input};
 use runering_core::{
-    AccentColor, ClipboardHistory, LookConfig, RingMaterial, RingStyle, ToolId,
+    AccentColor, ClipboardHistory, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
+    ToolId,
 };
 use runering_workers::tools::images::ImageFormatTarget;
 use runering_workers::tools::media::AudioFormat;
 
 use crate::dispatch::ToolParams;
-use crate::radial::look_renderer::accent_to_color;
+use crate::radial::look_renderer::{accent_to_color, slice_icon_shape};
+
+/// Selectable icon presets in the visual Slice Editor icon picker.
+pub const SLICE_ICON_PRESETS: [&str; 8] = [
+    "terminal", "folder", "link", "star", "pin", "compress", "convert", "crop",
+];
 
 /// Active floating panel opened from a ring action.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -15,6 +21,7 @@ pub enum ActivePanel {
     None,
     Clipboard,
     Settings,
+    SliceEditor,
     Shelf,
     ToolParams,
 }
@@ -24,6 +31,7 @@ pub enum ActivePanel {
 pub enum ClipboardPanelAction {
     Copy(u64),
     TogglePin(u64),
+    ToggleWatch,
     Capture,
     Close,
 }
@@ -34,7 +42,40 @@ pub enum SettingsPanelAction {
     SetStyle(RingStyle),
     SetMaterial(RingMaterial),
     SetAccent(AccentColor),
+    OpenSliceEditor,
     Close,
+}
+
+/// Interactive actions emitted by the visual `rings.toml` Slice Editor panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliceEditorAction {
+    SelectCategory(RingCategory),
+    MoveUp(usize),
+    MoveDown(usize),
+    Remove(usize),
+    SelectIcon(usize),
+    AddAndSave,
+    BackToSettings,
+    Close,
+}
+
+/// State backing `ActivePanel::SliceEditor`.
+pub struct SliceEditorState {
+    pub category: RingCategory,
+    pub label_edit: TextEdit,
+    pub cmd_edit: TextEdit,
+    pub selected_icon: usize,
+}
+
+impl Default for SliceEditorState {
+    fn default() -> Self {
+        Self {
+            category: RingCategory::Images,
+            label_edit: TextEdit::new(""),
+            cmd_edit: TextEdit::new(""),
+            selected_icon: 0,
+        }
+    }
 }
 
 /// Interactive actions emitted by the Inline Tool Parameter panel.
@@ -134,6 +175,7 @@ fn truncate_preview(raw: &str, max_chars: usize) -> String {
 /// Renders the Starter Ring Clipboard History panel.
 pub fn render_clipboard_panel<S: 'static>(
     history: &ClipboardHistory,
+    watching: bool,
     look: LookConfig,
     on_action: impl Fn(&mut S, ClipboardPanelAction, &mut Tx) + Copy + 'static,
 ) -> El {
@@ -141,18 +183,23 @@ pub fn render_clipboard_panel<S: 'static>(
     let ordered = history.search("");
     let total = ordered.len();
     let pinned_count = ordered.iter().filter(|e| e.pinned).count();
+    let watch_color = if watching {
+        Color::srgb(0x4ADE80)
+    } else {
+        Color::WHITE.alpha(0.50)
+    };
 
     let header = row()
         .key("clipboard-header")
         .w_full()
         .center_y()
-        .gap(6.0)
+        .gap(5.0)
         .child(
             col()
                 .grow(1.0)
                 .gap(2.0)
                 .child(
-                    text("Clipboard History")
+                    text("Clipboard")
                         .key("clipboard-title")
                         .font(TextStyle::new(14.0, 680.0))
                         .color(Color::WHITE),
@@ -166,11 +213,52 @@ pub fn render_clipboard_panel<S: 'static>(
         )
         .child(
             row()
+                .key("clipboard-watch-btn")
+                .role("button")
+                .label(if watching { "Watching" } else { "Paused" })
+                .h(26.0)
+                .px(8.0)
+                .gap(5.0)
+                .center()
+                .radius(13.0)
+                .fill(if watching {
+                    watch_color.alpha(0.16)
+                } else {
+                    Color::WHITE.alpha(0.07)
+                })
+                .border(
+                    1.0,
+                    if watching {
+                        watch_color.alpha(0.68)
+                    } else {
+                        Color::WHITE.alpha(0.18)
+                    },
+                )
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, ClipboardPanelAction::ToggleWatch, tx)
+                })
+                .child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(watch_color),
+                )
+                .child(
+                    text(if watching { "Watching" } else { "Paused" })
+                        .font(TextStyle::new(9.5, 640.0))
+                        .color(if watching {
+                            watch_color
+                        } else {
+                            Color::WHITE.alpha(0.72)
+                        }),
+                ),
+        )
+        .child(
+            row()
                 .key("clipboard-capture-btn")
                 .role("button")
                 .label("Capture")
                 .h(26.0)
-                .px(10.0)
+                .px(9.0)
                 .center()
                 .radius(13.0)
                 .fill(accent.alpha(0.20))
@@ -180,7 +268,7 @@ pub fn render_clipboard_panel<S: 'static>(
                 })
                 .child(
                     text("Capture")
-                        .font(TextStyle::new(10.0, 640.0))
+                        .font(TextStyle::new(9.5, 640.0))
                         .color(accent),
                 ),
         )
@@ -190,7 +278,7 @@ pub fn render_clipboard_panel<S: 'static>(
                 .role("button")
                 .label("Close")
                 .h(26.0)
-                .px(10.0)
+                .px(9.0)
                 .center()
                 .radius(13.0)
                 .fill(Color::WHITE.alpha(0.10))
@@ -200,7 +288,7 @@ pub fn render_clipboard_panel<S: 'static>(
                 })
                 .child(
                     text("Close")
-                        .font(TextStyle::new(10.5, 600.0))
+                        .font(TextStyle::new(10.0, 600.0))
                         .color(Color::WHITE),
                 ),
         );
@@ -378,6 +466,24 @@ pub fn render_settings_panel<S: 'static>(
                         .key("settings-subtitle")
                         .font(TextStyle::new(10.0, 500.0))
                         .color(Color::WHITE.alpha(0.62)),
+                ),
+        )
+        .child(
+            row()
+                .key("settings-edit-slices-btn")
+                .role("button")
+                .label("Edit Slices")
+                .h(26.0)
+                .px(10.0)
+                .center()
+                .radius(13.0)
+                .fill(accent.alpha(0.20))
+                .border(1.0, accent.alpha(0.65))
+                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenSliceEditor))
+                .child(
+                    text("Edit Slices")
+                        .font(TextStyle::new(10.0, 640.0))
+                        .color(accent),
                 ),
         )
         .child(
@@ -1082,5 +1188,404 @@ pub fn render_tool_params_panel<S: 'static>(
         .child(body)
         .child(el().grow(1.0))
         .child(actions)
+        .child(footer)
+}
+
+const EDITOR_CATEGORIES: [RingCategory; 6] = [
+    RingCategory::Images,
+    RingCategory::Video,
+    RingCategory::Audio,
+    RingCategory::Pdf,
+    RingCategory::Files,
+    RingCategory::Starter,
+];
+
+/// Renders the visual `rings.toml` Slice Editor & Icon Picker panel (`ActivePanel::SliceEditor`).
+pub fn render_slice_editor_panel<S: 'static>(
+    config: &RingsConfig,
+    editor: &SliceEditorState,
+    look: LookConfig,
+    get_label_edit: fn(&mut S) -> &mut TextEdit,
+    get_cmd_edit: fn(&mut S) -> &mut TextEdit,
+    on_action: impl Fn(&mut S, SliceEditorAction) + Copy + 'static,
+) -> El {
+    let accent = accent_to_color(look.accent);
+    let slices = config.slices_for(editor.category);
+
+    let header = row()
+        .key("slice-editor-header")
+        .w_full()
+        .center_y()
+        .gap(6.0)
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(
+                    text("Slice Editor")
+                        .key("slice-editor-title")
+                        .font(TextStyle::new(14.5, 700.0))
+                        .color(Color::WHITE),
+                )
+                .child(
+                    text(format!(
+                        "{} ring · {} slices",
+                        editor.category.name(),
+                        slices.len()
+                    ))
+                    .key("slice-editor-subtitle")
+                    .font(TextStyle::new(10.0, 500.0))
+                    .color(Color::WHITE.alpha(0.62)),
+                ),
+        )
+        .child(
+            row()
+                .key("slice-editor-back-btn")
+                .role("button")
+                .label("Settings")
+                .h(26.0)
+                .px(9.0)
+                .center()
+                .radius(13.0)
+                .fill(Color::WHITE.alpha(0.08))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .on_press(move |s: &mut S| on_action(s, SliceEditorAction::BackToSettings))
+                .child(
+                    text("Settings")
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(Color::WHITE.alpha(0.84)),
+                ),
+        )
+        .child(
+            row()
+                .key("slice-editor-close-btn")
+                .role("button")
+                .label("Close")
+                .h(26.0)
+                .px(9.0)
+                .center()
+                .radius(13.0)
+                .fill(Color::WHITE.alpha(0.10))
+                .border(1.0, Color::WHITE.alpha(0.18))
+                .on_press(move |s: &mut S| on_action(s, SliceEditorAction::Close))
+                .child(
+                    text("Close")
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(Color::WHITE),
+                ),
+        );
+
+    let mut tabs_row = row().key("slice-editor-tabs").w_full().gap(4.0);
+    for cat in EDITOR_CATEGORIES {
+        let active = editor.category == cat;
+        tabs_row = tabs_row.child(
+            row()
+                .key(format!("se-tab-{}", cat.name().to_ascii_lowercase()))
+                .role("button")
+                .label(cat.name())
+                .grow(1.0)
+                .h(28.0)
+                .px(4.0)
+                .center()
+                .radius(9.0)
+                .fill(if active {
+                    accent.alpha(0.24)
+                } else {
+                    Color::WHITE.alpha(0.06)
+                })
+                .border(
+                    if active { 1.3 } else { 1.0 },
+                    if active {
+                        accent.alpha(0.88)
+                    } else {
+                        Color::WHITE.alpha(0.13)
+                    },
+                )
+                .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectCategory(cat)))
+                .child(
+                    text(cat.name())
+                        .font(TextStyle::new(10.0, if active { 680.0 } else { 540.0 }))
+                        .color(if active {
+                            Color::WHITE
+                        } else {
+                            Color::WHITE.alpha(0.74)
+                        }),
+                ),
+        );
+    }
+
+    let mut list_col = col().key("slice-editor-list").w_full().grow(1.0).gap(4.0);
+    if slices.is_empty() {
+        list_col = list_col.child(
+            el().key("slice-editor-empty")
+                .w_full()
+                .grow(1.0)
+                .center()
+                .radius(10.0)
+                .fill(Color::WHITE.alpha(0.04))
+                .border(1.0, Color::WHITE.alpha(0.08))
+                .child(
+                    text("No slices in this ring yet")
+                        .font(TextStyle::new(11.0, 500.0))
+                        .color(Color::WHITE.alpha(0.55)),
+                ),
+        );
+    } else {
+        let count = slices.len();
+        for (idx, slice) in slices.iter().take(6).enumerate() {
+            let icon_shape = slice_icon_shape(&slice.icon, accent.alpha(0.92));
+            let label_preview = truncate_preview(&slice.label, 22);
+            let can_up = idx > 0;
+            let can_down = idx + 1 < count;
+
+            let item_row = row()
+                .key(format!("se-slice-row-{idx}"))
+                .w_full()
+                .h(26.0)
+                .px(8.0)
+                .gap(6.0)
+                .center_y()
+                .radius(8.0)
+                .fill(Color::WHITE.alpha(0.05))
+                .border(1.0, Color::WHITE.alpha(0.10))
+                .child(
+                    canvas(icon_shape)
+                        .key(format!("se-slice-icon-{idx}"))
+                        .size(16.0, 16.0),
+                )
+                .child(
+                    col().grow(1.0).child(
+                        text(label_preview)
+                            .font(TextStyle::new(10.5, 560.0))
+                            .color(Color::WHITE.alpha(0.92)),
+                    ),
+                )
+                .child(
+                    row()
+                        .key(format!("se-up-{idx}"))
+                        .role("button")
+                        .label("Move up")
+                        .size(22.0, 20.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(Color::WHITE.alpha(if can_up { 0.10 } else { 0.03 }))
+                        .border(1.0, Color::WHITE.alpha(if can_up { 0.18 } else { 0.07 }))
+                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveUp(idx)))
+                        .child(
+                            text("↑")
+                                .font(TextStyle::new(10.5, 680.0))
+                                .color(Color::WHITE.alpha(if can_up { 0.90 } else { 0.30 })),
+                        ),
+                )
+                .child(
+                    row()
+                        .key(format!("se-down-{idx}"))
+                        .role("button")
+                        .label("Move down")
+                        .size(22.0, 20.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(Color::WHITE.alpha(if can_down { 0.10 } else { 0.03 }))
+                        .border(1.0, Color::WHITE.alpha(if can_down { 0.18 } else { 0.07 }))
+                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveDown(idx)))
+                        .child(
+                            text("↓")
+                                .font(TextStyle::new(10.5, 680.0))
+                                .color(Color::WHITE.alpha(if can_down { 0.90 } else { 0.30 })),
+                        ),
+                )
+                .child(
+                    row()
+                        .key(format!("se-rm-{idx}"))
+                        .role("button")
+                        .label("Remove")
+                        .size(22.0, 20.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(Color::srgb(0xEF4444).alpha(0.16))
+                        .border(1.0, Color::srgb(0xEF4444).alpha(0.42))
+                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::Remove(idx)))
+                        .child(
+                            text("×")
+                                .font(TextStyle::new(11.0, 700.0))
+                                .color(Color::srgb(0xFCA5A5)),
+                        ),
+                );
+
+            list_col = list_col.child(item_row);
+        }
+    }
+
+    let label_box = col()
+        .grow(0.42)
+        .gap(3.0)
+        .child(
+            text("LABEL")
+                .font(TextStyle::new(8.5, 680.0))
+                .color(Color::WHITE.alpha(0.55)),
+        )
+        .child(
+            el().key("se-label-box")
+                .w_full()
+                .h(30.0)
+                .px(8.0)
+                .center_y()
+                .radius(8.0)
+                .fill(Color::WHITE.alpha(0.07))
+                .border(1.0, accent.alpha(0.45))
+                .child(
+                    text_input(&editor.label_edit, TextStyle::new(11.0, 540.0))
+                        .key("se-label-input")
+                        .label("Slice label")
+                        .w_full()
+                        .color(Color::WHITE)
+                        .on_edit(get_label_edit)
+                        .on_submit(move |s: &mut S, _tx: &mut Tx| {
+                            on_action(s, SliceEditorAction::AddAndSave)
+                        }),
+                ),
+        );
+
+    let cmd_box = col()
+        .grow(0.58)
+        .gap(3.0)
+        .child(
+            text("COMMAND (E.G. code {path})")
+                .font(TextStyle::new(8.5, 680.0))
+                .color(Color::WHITE.alpha(0.55)),
+        )
+        .child(
+            el().key("se-cmd-box")
+                .w_full()
+                .h(30.0)
+                .px(8.0)
+                .center_y()
+                .radius(8.0)
+                .fill(Color::WHITE.alpha(0.07))
+                .border(1.0, accent.alpha(0.45))
+                .child(
+                    text_input(&editor.cmd_edit, TextStyle::new(11.0, 540.0))
+                        .key("se-cmd-input")
+                        .label("Shell command")
+                        .w_full()
+                        .color(Color::WHITE)
+                        .on_edit(get_cmd_edit)
+                        .on_submit(move |s: &mut S, _tx: &mut Tx| {
+                            on_action(s, SliceEditorAction::AddAndSave)
+                        }),
+                ),
+        );
+
+    let mut icon_row = row().key("se-icon-picker-row").w_full().gap(5.0);
+    for (idx, preset) in SLICE_ICON_PRESETS.iter().enumerate() {
+        let active = editor.selected_icon == idx;
+        let icon_color = if active {
+            Color::WHITE
+        } else {
+            Color::WHITE.alpha(0.72)
+        };
+        icon_row = icon_row.child(
+            row()
+                .key(format!("se-icon-preset-{preset}"))
+                .role("button")
+                .label(*preset)
+                .grow(1.0)
+                .h(28.0)
+                .center()
+                .radius(8.0)
+                .fill(if active {
+                    accent.alpha(0.28)
+                } else {
+                    Color::WHITE.alpha(0.06)
+                })
+                .border(
+                    if active { 1.4 } else { 1.0 },
+                    if active {
+                        accent.alpha(0.92)
+                    } else {
+                        Color::WHITE.alpha(0.14)
+                    },
+                )
+                .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectIcon(idx)))
+                .child(canvas(slice_icon_shape(preset, icon_color)).size(16.0, 16.0)),
+        );
+    }
+
+    let add_form = col()
+        .key("slice-editor-add-form")
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(7.0)
+        .radius(13.0)
+        .fill(Color::WHITE.alpha(0.04))
+        .border(1.0, accent.alpha(0.32))
+        .child(
+            text("ADD CUSTOM SHELL SLICE")
+                .font(TextStyle::new(9.5, 700.0))
+                .color(accent.alpha(0.92)),
+        )
+        .child(row().w_full().gap(8.0).child(label_box).child(cmd_box))
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(
+                    text("ICON")
+                        .font(TextStyle::new(8.5, 680.0))
+                        .color(Color::WHITE.alpha(0.55)),
+                )
+                .child(icon_row),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    col().grow(1.0).child(
+                        text("Placeholders: {path} {dir} {stem} {ext}")
+                            .font(TextStyle::new(9.0, 500.0))
+                            .color(Color::WHITE.alpha(0.52)),
+                    ),
+                )
+                .child(
+                    row()
+                        .key("se-add-save-btn")
+                        .role("button")
+                        .label("Add & Save")
+                        .h(28.0)
+                        .px(14.0)
+                        .center()
+                        .radius(9.0)
+                        .fill(accent.alpha(0.28))
+                        .border(1.4, accent.alpha(0.90))
+                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::AddAndSave))
+                        .child(
+                            text("Add & Save")
+                                .font(TextStyle::new(10.5, 700.0))
+                                .color(Color::WHITE),
+                        ),
+                ),
+        );
+
+    let footer = text("Changes persist to rings.toml off the UI thread · Esc to close")
+        .key("slice-editor-footer")
+        .font(TextStyle::new(9.5, 480.0))
+        .color(Color::WHITE.alpha(0.48));
+
+    col()
+        .key("slice-editor-panel")
+        .size(424.0, 488.0)
+        .px(16.0)
+        .py(14.0)
+        .gap(8.0)
+        .radius(20.0)
+        .fill(Color::srgb(0x0D111A).alpha(0.95))
+        .border(1.25, accent.alpha(0.42))
+        .child(header)
+        .child(tabs_row)
+        .child(list_col)
+        .child(add_form)
         .child(footer)
 }

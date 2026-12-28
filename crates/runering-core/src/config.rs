@@ -21,12 +21,15 @@ pub enum ToolId {
     ImageResize,
     ImageCrop,
     ImageQrDecode,
+    ImageRedact,
+    ImageAddBackground,
     // PDF Ring
     PdfMerge,
     PdfSplit,
     PdfCompress,
     PdfPagesToImages,
     PdfExtractText,
+    PdfProtect,
     // Video Ring
     VideoCompress,
     VideoTrim,
@@ -191,6 +194,47 @@ impl RingsConfig {
             .or_else(|| self.rings.first())
             .map(|r| r.slices.as_slice())
             .unwrap_or(&[])
+    }
+
+    /// Appends `slice` to the ring matching `category` (creating the ring definition if absent).
+    pub fn add_slice(&mut self, category: RingCategory, slice: SliceAction) {
+        if let Some(ring) = self.rings.iter_mut().find(|r| r.category == category) {
+            ring.slices.push(slice);
+        } else {
+            self.rings.push(RingDefinition {
+                category,
+                name: category.name().to_owned(),
+                slices: vec![slice],
+            });
+        }
+    }
+
+    /// Removes the slice at `idx` from the ring matching `category`.
+    /// Returns `true` if a slice was removed.
+    pub fn remove_slice(&mut self, category: RingCategory, idx: usize) -> bool {
+        if let Some(ring) = self.rings.iter_mut().find(|r| r.category == category) {
+            if idx < ring.slices.len() {
+                ring.slices.remove(idx);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Reorders the slice at `from` to index `to` within the ring matching `category`.
+    /// Returns `true` if both indices were valid.
+    pub fn move_slice(&mut self, category: RingCategory, from: usize, to: usize) -> bool {
+        if let Some(ring) = self.rings.iter_mut().find(|r| r.category == category) {
+            let len = ring.slices.len();
+            if from < len && to < len {
+                if from != to {
+                    let item = ring.slices.remove(from);
+                    ring.slices.insert(to, item);
+                }
+                return true;
+            }
+        }
+        false
     }
 }
 

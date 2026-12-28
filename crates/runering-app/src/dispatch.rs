@@ -242,6 +242,19 @@ fn execute_builtin(
                 undo_id: None,
             })
         }
+        ToolId::ImageRedact => {
+            let input = require_first(inputs, "Redact")?;
+            let (img_w, img_h) = images::image_dimensions(input)?;
+            let x = img_w / 4;
+            let y = img_h / 4;
+            let w = (img_w / 2).max(1).min(img_w.saturating_sub(x));
+            let h = (img_h / 2).max(1).min(img_h.saturating_sub(y));
+            images::redact_image(input, x, y, w, h, 12.0, undo)
+        }
+        ToolId::ImageAddBackground => {
+            let input = require_first(inputs, "Add Background")?;
+            images::add_background(input, [20, 24, 34, 255], 48, undo)
+        }
         ToolId::FileZip => files::zip_files(inputs, None, undo),
         ToolId::FileCopyPath => {
             if inputs.is_empty() {
@@ -325,6 +338,10 @@ fn execute_builtin(
                 primary_output: Some(input.clone()),
                 undo_id: None,
             })
+        }
+        ToolId::PdfProtect => {
+            let input = require_first(inputs, "PDF Protect")?;
+            pdf::protect_pdf(input, "runering", undo)
         }
         ToolId::VideoCompress => {
             let input = require_first(inputs, "Video Compress")?;
