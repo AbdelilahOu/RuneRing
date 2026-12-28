@@ -87,6 +87,10 @@ fn default_rings() -> Vec<RingDefinition> {
     RingsConfig::builtin_rings()
 }
 
+fn default_auto_check_updates() -> bool {
+    true
+}
+
 /// Top-level `rings.toml` configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -94,6 +98,8 @@ pub struct RingsConfig {
     pub look: LookConfig,
     #[serde(default = "default_rings")]
     pub rings: Vec<RingDefinition>,
+    #[serde(default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for RingsConfig {
@@ -107,6 +113,7 @@ impl RingsConfig {
         Self {
             look: LookConfig::default(),
             rings: Self::builtin_rings(),
+            auto_check_updates: default_auto_check_updates(),
         }
     }
 

@@ -98,6 +98,15 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum \
+            runering-linux-x86_64.tar.gz \
+            runering-macos-arm64.zip \
+            runering-windows-x86_64.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
@@ -106,3 +115,4 @@ jobs:
             dist/runering-linux-x86_64.tar.gz
             dist/runering-macos-arm64.zip
             dist/runering-windows-x86_64.zip
+            dist/SHA256SUMS.txt

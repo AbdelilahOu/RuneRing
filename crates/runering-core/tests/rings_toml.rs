@@ -247,3 +247,40 @@ fn add_remove_and_move_slice_mutations_round_trip_through_rings_toml() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn auto_check_updates_defaults_to_true_and_round_trips_false() {
+    // Existing rings.toml files omitting `auto_check_updates` must deserialize cleanly with `true`.
+    let legacy_toml = r#"
+[look]
+style = "Ring"
+material = "Frosted"
+accent = "Amber"
+radius = 148.0
+follow_cursor = true
+"#;
+    let (cfg, warning) = load_rings_config_str(legacy_toml);
+    assert!(warning.is_none(), "unexpected warning: {warning:?}");
+    assert!(cfg.auto_check_updates);
+
+    // Persisting `false` round-trips cleanly via save_rings_config / load_rings_config.
+    let base = std::env::temp_dir().join(format!(
+        "runering-auto-update-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let path = base.join("rings.toml");
+
+    let mut disabled_cfg = RingsConfig::builtin_defaults();
+    assert!(disabled_cfg.auto_check_updates);
+    disabled_cfg.auto_check_updates = false;
+
+    save_rings_config(&path, &disabled_cfg).expect("save_rings_config should succeed");
+    let (loaded, warn) = load_rings_config(&path);
+    assert!(warn.is_none(), "unexpected warning: {warn:?}");
+    assert!(!loaded.auto_check_updates);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
