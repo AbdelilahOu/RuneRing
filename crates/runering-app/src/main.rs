@@ -1,12 +1,17 @@
 #![forbid(unsafe_code)]
 
 mod dispatch;
+mod panels;
 mod radial;
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use panels::{
+    ActivePanel, ClipboardPanelAction, SettingsPanelAction, render_clipboard_panel,
+    render_settings_panel,
+};
 use radial::look_renderer::RadialFxState;
 use radial::{
     CANVAS_SIZE, RadialCompositor, RadialRenderParams, ToastAction, ToastViewData,
@@ -23,9 +28,9 @@ use runering_bridge::{
     CursorPos, HyprlandCursorProvider, ShellBridge, SummonIpc, SummonRequest, WaylandBridge,
 };
 use runering_core::{
-    AccentColor, LookConfig, OverlayEvent, OverlayPhase, RadialGeometry, RingCategory,
-    RingMaterial, RingStyle, RingsConfig, SliceAction, load_rings_config, route_files,
-    step_overlay_phase,
+    AccentColor, ClipboardHistory, ClipboardKind, LookConfig, OverlayEvent, OverlayPhase,
+    RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction, SliceKind,
+    ToolId, load_rings_config, route_files, step_overlay_phase,
 };
 use runering_workers::{JobId, JobStatus, UndoStore, WorkerPool};
 
@@ -52,6 +57,8 @@ struct AppState {
     config_warning: Option<String>,
     look: LookConfig,
     category: RingCategory,
+    active_panel: ActivePanel,
+    clipboard: ClipboardHistory,
     files: Vec<PathBuf>,
     last_cursor: Option<CursorPos>,
     hovered_slice: Option<usize>,
@@ -111,6 +118,8 @@ impl Default for AppState {
             config_warning,
             look,
             category: RingCategory::Images,
+            active_panel: ActivePanel::None,
+            clipboard: sample_clipboard_history(),
             files: Vec::new(),
             last_cursor: None,
             hovered_slice: Some(1),
@@ -152,6 +161,32 @@ fn load_default_rings_config() -> (RingsConfig, Option<String>) {
     } else {
         (RingsConfig::builtin_defaults(), None)
     }
+}
+
+fn sample_clipboard_history() -> ClipboardHistory {
+    let mut history = ClipboardHistory::new(50);
+    let pinned_id = history.push(
+        ClipboardKind::Link,
+        "https://docs.runering.dev/phase-2".to_owned(),
+        1_735_390_000,
+    );
+    history.toggle_pin(pinned_id);
+    history.push(
+        ClipboardKind::Text,
+        "cargo test --offline --workspace".to_owned(),
+        1_735_390_120,
+    );
+    history.push(
+        ClipboardKind::ImagePath,
+        "/home/abdelilah/Pictures/shot_01.png".to_owned(),
+        1_735_390_240,
+    );
+    history.push(
+        ClipboardKind::FilePath,
+        "/home/abdelilah/Documents/design.pdf".to_owned(),
+        1_735_390_360,
+    );
+    history
 }
 
 impl AppState {
@@ -259,17 +294,20 @@ impl AppState {
     fn summon_with(&mut self, req: SummonRequest, tx: Option<&mut Tx>) {
         self.files = req.paths;
         self.last_cursor = req.cursor;
+        self.active_panel = ActivePanel::None;
         self.category = route_files(&self.files);
         self.transition(OverlayEvent::Summon, tx);
     }
 
     fn handle_dropped_files(&mut self, files: &[PathBuf], tx: Option<&mut Tx>) {
         self.files = files.to_vec();
+        self.active_panel = ActivePanel::None;
         self.category = route_files(&self.files);
         self.transition(OverlayEvent::DropCommitted, tx);
     }
 
     fn dismiss(&mut self, tx: Option<&mut Tx>) {
+        self.active_panel = ActivePanel::None;
         self.transition(OverlayEvent::Dismiss, tx);
     }
 
@@ -277,6 +315,26 @@ impl AppState {
         let Some(slice) = self.active_slices().get(idx).cloned() else {
             return;
         };
+        match slice.kind {
+            SliceKind::BuiltIn(ToolId::StarterClipboard) => {
+                self.active_panel = if self.active_panel == ActivePanel::Clipboard {
+                    ActivePanel::None
+                } else {
+                    ActivePanel::Clipboard
+                };
+                return;
+            }
+            SliceKind::BuiltIn(ToolId::StarterSettings) => {
+                self.active_panel = if self.active_panel == ActivePanel::Settings {
+                    ActivePanel::None
+                } else {
+                    ActivePanel::Settings
+                };
+                return;
+            }
+            _ => {}
+        }
+
         self.hovered_slice = Some(idx);
         self.bulge_angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
         self.toast_message = format!("Running {}…", slice.label);
@@ -417,6 +475,40 @@ impl AppState {
         }
     }
 
+    fn handle_clipboard_action(&mut self, action: ClipboardPanelAction) {
+        match action {
+            ClipboardPanelAction::TogglePin(id) => {
+                self.clipboard.toggle_pin(id);
+            }
+            ClipboardPanelAction::Copy(id) => {
+                if let Some(entry) = self.clipboard.entries().iter().find(|e| e.id == id).cloned() {
+                    self.clipboard.push(entry.kind, entry.content.clone(), self.now as u64);
+                    self.toast_message = format!("Copied: {}", entry.content);
+                }
+            }
+            ClipboardPanelAction::Close => {
+                self.active_panel = ActivePanel::None;
+            }
+        }
+    }
+
+    fn handle_settings_action(&mut self, action: SettingsPanelAction) {
+        match action {
+            SettingsPanelAction::SetStyle(style) => {
+                self.look.style = style;
+            }
+            SettingsPanelAction::SetMaterial(material) => {
+                self.look.material = material;
+            }
+            SettingsPanelAction::SetAccent(accent) => {
+                self.look.accent = accent;
+            }
+            SettingsPanelAction::Close => {
+                self.active_panel = ActivePanel::None;
+            }
+        }
+    }
+
     fn cycle_style(&mut self) {
         self.look.style = self.look.style.next();
     }
@@ -461,7 +553,11 @@ impl RadialFxState for AppState {
 fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match &ev.key {
         Key::Escape => {
-            s.dismiss(Some(tx));
+            if s.active_panel != ActivePanel::None {
+                s.active_panel = ActivePanel::None;
+            } else {
+                s.dismiss(Some(tx));
+            }
             true
         }
         Key::Text(ch) => match ch.as_str() {
@@ -544,6 +640,34 @@ fn on_global_summon(s: &mut AppState, tx: &mut Tx) {
 }
 
 fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+    match s.active_panel {
+        ActivePanel::Clipboard => {
+            let panel = render_clipboard_panel(&s.clipboard, s.look, |state: &mut AppState, act| {
+                state.handle_clipboard_action(act);
+            });
+            return el()
+                .key("runering-root")
+                .w_full()
+                .h_full()
+                .center()
+                .fill(Color::TRANSPARENT)
+                .child(panel);
+        }
+        ActivePanel::Settings => {
+            let panel = render_settings_panel(s.look, |state: &mut AppState, act| {
+                state.handle_settings_action(act);
+            });
+            return el()
+                .key("runering-root")
+                .w_full()
+                .h_full()
+                .center()
+                .fill(Color::TRANSPARENT)
+                .child(panel);
+        }
+        ActivePanel::None => {}
+    }
+
     let bloom = s.current_bloom();
     let bulge = s.current_bulge();
     let toast = match s.phase {
@@ -607,6 +731,7 @@ fn configure_scene(
     category: RingCategory,
     hovered: Option<usize>,
 ) {
+    s.active_panel = ActivePanel::None;
     s.look.style = style;
     s.look.material = material;
     s.look.accent = accent;
@@ -722,6 +847,69 @@ fn app_spec() -> AppSpec<AppState> {
                     None,
                 );
                 s.phase = OverlayPhase::DropTargetActive;
+            }),
+            ("pdf", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Pdf,
+                    Some(0),
+                );
+            }),
+            ("video", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Video,
+                    Some(1),
+                );
+            }),
+            ("audio", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Liquid,
+                    RingMaterial::Solid,
+                    AccentColor::Champagne,
+                    RingCategory::Audio,
+                    Some(0),
+                );
+            }),
+            ("starter", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::White,
+                    RingCategory::Starter,
+                    Some(0),
+                );
+            }),
+            ("clipboard", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Starter,
+                    None,
+                );
+                s.clipboard = sample_clipboard_history();
+                s.active_panel = ActivePanel::Clipboard;
+            }),
+            ("settings", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Starter,
+                    None,
+                );
+                s.active_panel = ActivePanel::Settings;
             }),
         ],
         on_key: Some(on_key),
@@ -1076,5 +1264,55 @@ mod tests {
             !zip_path.exists(),
             "undo should delete the created zip archive"
         );
+    }
+
+    #[test]
+    fn starter_ring_toggles_clipboard_and_settings_panels_live() {
+        let mut state = AppState::default();
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Starter);
+        assert_eq!(state.active_panel, ActivePanel::None);
+
+        let clip_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| matches!(s.kind, SliceKind::BuiltIn(ToolId::StarterClipboard)))
+            .expect("StarterClipboard slice");
+        state.trigger_slice(clip_idx, None);
+        assert_eq!(state.active_panel, ActivePanel::Clipboard);
+
+        let settings_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| matches!(s.kind, SliceKind::BuiltIn(ToolId::StarterSettings)))
+            .expect("StarterSettings slice");
+        state.trigger_slice(settings_idx, None);
+        assert_eq!(state.active_panel, ActivePanel::Settings);
+
+        state.handle_settings_action(SettingsPanelAction::SetStyle(RingStyle::Liquid));
+        state.handle_settings_action(SettingsPanelAction::SetMaterial(RingMaterial::Clear));
+        state.handle_settings_action(SettingsPanelAction::SetAccent(AccentColor::Ice));
+        assert_eq!(state.look.style, RingStyle::Liquid);
+        assert_eq!(state.look.material, RingMaterial::Clear);
+        assert_eq!(state.look.accent, AccentColor::Ice);
+
+        // Escape closes active panel before dismissing overlay.
+        let handled = on_key(
+            &mut state,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+            &mut Tx::default(),
+        );
+        assert!(handled);
+        assert_eq!(state.active_panel, ActivePanel::None);
+        assert_eq!(state.phase, OverlayPhase::Summoned);
     }
 }

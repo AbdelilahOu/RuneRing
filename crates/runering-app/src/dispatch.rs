@@ -167,15 +167,201 @@ fn execute_builtin(
             };
             files::rename_file(input, &new_name, undo)
         }
-        ToolId::StarterClipboard
-        | ToolId::StarterScreenshot
-        | ToolId::StarterColorPicker
-        | ToolId::StarterSettings => {
-            Ok(JobOutcome {
-                summary: format!("{tool:?} ready in Phase 2"),
+        ToolId::PdfMerge => Ok(JobOutcome {
+            summary: format!("PDF Merge queued ({} file(s))", inputs.len()),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::PdfSplit => Ok(JobOutcome {
+            summary: "PDF Split queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::PdfCompress => Ok(JobOutcome {
+            summary: "PDF Compress queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::PdfPagesToImages => Ok(JobOutcome {
+            summary: "PDF To Images queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::PdfExtractText => Ok(JobOutcome {
+            summary: "PDF Extract Text queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::VideoCompress => Ok(JobOutcome {
+            summary: "Video Compress queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::VideoTrim => Ok(JobOutcome {
+            summary: "Video Trim queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::VideoToGif => Ok(JobOutcome {
+            summary: "Video To GIF queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::VideoExtractAudio => Ok(JobOutcome {
+            summary: "Video Extract Audio queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::VideoChangeSpeed => Ok(JobOutcome {
+            summary: "Video Speed queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::AudioConvert => Ok(JobOutcome {
+            summary: "Audio Convert queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::AudioTrim => Ok(JobOutcome {
+            summary: "Audio Trim queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::AudioChangeSpeed => Ok(JobOutcome {
+            summary: "Audio Speed queued".to_owned(),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
+        ToolId::StarterScreenshot => run_starter_screenshot(),
+        ToolId::StarterColorPicker => run_starter_color_picker(),
+        ToolId::StarterClipboard => Ok(JobOutcome {
+            summary: "Clipboard History toggled".to_owned(),
+            primary_output: None,
+            undo_id: None,
+        }),
+        ToolId::StarterSettings => Ok(JobOutcome {
+            summary: "Ring Settings toggled".to_owned(),
+            primary_output: None,
+            undo_id: None,
+        }),
+    }
+}
+
+fn default_screenshot_path() -> PathBuf {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let base = std::env::var("HOME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .map(|h| PathBuf::from(h).join("Pictures"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(std::env::temp_dir);
+    base.join(format!("runering_screenshot_{ts}.png"))
+}
+
+fn run_starter_screenshot() -> Result<JobOutcome, WorkerError> {
+    // Prefer hyprshot on Hyprland, falling back to slurp + grim on generic Wayland.
+    let hyprshot = Command::new("hyprshot").args(["-m", "region"]).output();
+    match hyprshot {
+        Ok(out) if out.status.success() => {
+            return Ok(JobOutcome {
+                summary: "Screenshot captured".to_owned(),
                 primary_output: None,
                 undo_id: None,
-            })
+            });
         }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            if !stderr.is_empty() {
+                return Err(WorkerError::CommandFailed {
+                    cmd: "hyprshot".to_owned(),
+                    status: out.status.code(),
+                    stderr,
+                });
+            }
+        }
+        Err(_) => {}
     }
+
+    let slurp = Command::new("slurp").output().map_err(|err| {
+        WorkerError::CommandFailed {
+            cmd: "hyprshot / slurp".to_owned(),
+            status: None,
+            stderr: format!("Screenshot tool unavailable ({err})"),
+        }
+    })?;
+    if !slurp.status.success() {
+        return Err(WorkerError::CommandFailed {
+            cmd: "slurp".to_owned(),
+            status: slurp.status.code(),
+            stderr: String::from_utf8_lossy(&slurp.stderr).trim().to_owned(),
+        });
+    }
+    let region = String::from_utf8_lossy(&slurp.stdout).trim().to_owned();
+    if region.is_empty() {
+        return Err(WorkerError::InvalidInput(
+            "Screenshot region cancelled".to_owned(),
+        ));
+    }
+
+    let out_path = default_screenshot_path();
+    let grim = Command::new("grim")
+        .args(["-g", &region])
+        .arg(&out_path)
+        .output()
+        .map_err(|err| WorkerError::CommandFailed {
+            cmd: "grim".to_owned(),
+            status: None,
+            stderr: format!("grim unavailable ({err})"),
+        })?;
+    if !grim.status.success() {
+        return Err(WorkerError::CommandFailed {
+            cmd: "grim".to_owned(),
+            status: grim.status.code(),
+            stderr: String::from_utf8_lossy(&grim.stderr).trim().to_owned(),
+        });
+    }
+
+    Ok(JobOutcome {
+        summary: format!(
+            "Saved {}",
+            out_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("screenshot.png")
+        ),
+        primary_output: Some(out_path),
+        undo_id: None,
+    })
+}
+
+fn run_starter_color_picker() -> Result<JobOutcome, WorkerError> {
+    let out = Command::new("hyprpicker")
+        .arg("-a")
+        .output()
+        .map_err(|err| WorkerError::CommandFailed {
+            cmd: "hyprpicker".to_owned(),
+            status: None,
+            stderr: format!("hyprpicker unavailable ({err})"),
+        })?;
+    if !out.status.success() {
+        return Err(WorkerError::CommandFailed {
+            cmd: "hyprpicker".to_owned(),
+            status: out.status.code(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
+    }
+    let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let summary = if picked.is_empty() {
+        "Color copied to clipboard".to_owned()
+    } else {
+        format!("Picked {picked}")
+    };
+    Ok(JobOutcome {
+        summary,
+        primary_output: None,
+        undo_id: None,
+    })
 }

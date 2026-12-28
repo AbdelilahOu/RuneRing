@@ -187,6 +187,82 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 color,
             )
             .rounded_rect([6.5, 6.5, 3.0, 3.0], 1.5, color),
+        "pdf-merge" => s
+            .stroke_with(
+                [[2.5, 3.0], [7.5, 3.0], [7.5, 13.0], [2.5, 13.0]],
+                true,
+                1.4,
+                LineCap::Round,
+                color.alpha(0.75),
+            )
+            .stroke_with(
+                [[8.5, 3.0], [13.5, 3.0], [13.5, 13.0], [8.5, 13.0]],
+                true,
+                1.4,
+                LineCap::Round,
+                color,
+            )
+            .stroke([[5.5, 8.0], [10.5, 8.0]], w, color),
+        "pdf-split" => s
+            .stroke_with(
+                [[2.5, 3.0], [6.5, 3.0], [6.5, 13.0], [2.5, 13.0]],
+                true,
+                1.4,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[9.5, 3.0], [13.5, 3.0], [13.5, 13.0], [9.5, 13.0]],
+                true,
+                1.4,
+                LineCap::Round,
+                color,
+            )
+            .stroke([[8.0, 2.0], [8.0, 14.0]], 1.2, color.alpha(0.6)),
+        "pdf-images" => s
+            .stroke_with(
+                [[2.5, 3.0], [13.5, 3.0], [13.5, 13.0], [2.5, 13.0]],
+                true,
+                1.4,
+                LineCap::Round,
+                color,
+            )
+            .stroke([[3.5, 11.5], [6.8, 7.8], [9.2, 10.2], [11.2, 8.2], [13.0, 11.5]], 1.4, color)
+            .rounded_rect([4.5, 4.8, 2.2, 2.2], 1.1, color),
+        "pdf-text" => s
+            .stroke_with(
+                [[3.5, 2.5], [12.5, 2.5], [12.5, 13.5], [3.5, 13.5]],
+                true,
+                1.4,
+                LineCap::Round,
+                color.alpha(0.8),
+            )
+            .stroke([[5.5, 5.5], [10.5, 5.5]], 1.4, color)
+            .stroke([[5.5, 8.2], [10.5, 8.2]], 1.4, color)
+            .stroke([[5.5, 10.8], [8.8, 10.8]], 1.4, color),
+        "trim" => s
+            .stroke([[3.0, 3.5], [3.0, 12.5]], w, color)
+            .stroke([[13.0, 3.5], [13.0, 12.5]], w, color)
+            .stroke([[3.0, 5.5], [13.0, 5.5]], 1.3, color.alpha(0.75))
+            .stroke([[3.0, 10.5], [13.0, 10.5]], 1.3, color.alpha(0.75))
+            .stroke([[8.0, 2.5], [8.0, 13.5]], 1.5, color),
+        "gif" => s
+            .stroke_with(
+                [[2.5, 3.5], [13.5, 3.5], [13.5, 12.5], [2.5, 12.5]],
+                true,
+                1.4,
+                LineCap::Round,
+                color,
+            )
+            .stroke([[6.5, 5.8], [10.5, 8.0], [6.5, 10.2], [6.5, 5.8]], 1.4, color),
+        "audio" => s
+            .stroke([[3.0, 9.5], [3.0, 6.5]], w, color.alpha(0.75))
+            .stroke([[6.3, 12.0], [6.3, 4.0]], w, color)
+            .stroke([[9.7, 13.0], [9.7, 3.0]], w, color)
+            .stroke([[13.0, 10.5], [13.0, 5.5]], w, color.alpha(0.85)),
+        "speed" => s
+            .stroke([[3.0, 4.5], [7.5, 8.0], [3.0, 11.5]], w, color)
+            .stroke([[8.5, 4.5], [13.0, 8.0], [8.5, 11.5]], w, color),
         _ => s
             .rounded_rect([5.0, 5.0, 6.0, 6.0], 3.0, color)
             .stroke([[8.0, 2.0], [8.0, 4.0]], 1.3, color.alpha(0.7))
