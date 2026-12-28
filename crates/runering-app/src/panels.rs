@@ -2,8 +2,7 @@ use std::collections::HashMap;
 
 use rune::{Color, El, TextEdit, Tx, canvas, col, el, row, text, text_input};
 use runering_core::{
-    AccentColor, ClipboardHistory, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
-    ToolId,
+    ClipboardHistory, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig, ToolId,
 };
 use runering_workers::tools::images::ImageFormatTarget;
 use runering_workers::tools::media::AudioFormat;
@@ -86,13 +85,21 @@ pub enum UpdateUiState {
     Error(String),
 }
 
+/// Curated global summon shortcut presets in Ring Settings.
+pub const SHORTCUT_PRESETS: [(&str, &str); 3] = [
+    ("alt+space", "Alt+Space"),
+    ("super+r", "Super+R"),
+    ("ctrl+shift+space", "Ctrl+Shift+Space"),
+];
+
 /// Interactive actions emitted by the Ring Settings panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPanelAction {
     SetStyle(RingStyle),
     SetMaterial(RingMaterial),
-    #[allow(dead_code)]
-    SetAccent(AccentColor),
+    SetShortcutPreset(&'static str),
+    SaveCustomShortcut,
+    CopyHyprlandBind,
     OpenSliceEditor,
     OpenAiPacks,
     ToggleAutoCheckUpdates,
@@ -503,12 +510,16 @@ pub fn render_clipboard_panel<S: 'static>(
 }
 
 /// Renders the macOS System Settings–inspired Ring Settings sheet.
+#[allow(clippy::too_many_arguments)]
 pub fn render_settings_panel<S: 'static>(
     look: LookConfig,
     current_version: &str,
+    current_shortcut: &str,
+    shortcut_edit: &TextEdit,
     auto_check_updates: bool,
     update_state: &UpdateUiState,
-    on_action: impl Fn(&mut S, SettingsPanelAction) + Copy + 'static,
+    get_shortcut_edit: fn(&mut S) -> &mut TextEdit,
+    on_action: impl Fn(&mut S, SettingsPanelAction, &mut Tx) + Copy + 'static,
 ) -> El {
     let accent = SYSTEM_BLUE;
 
@@ -528,7 +539,7 @@ pub fn render_settings_panel<S: 'static>(
                         .color(LABEL_PRIMARY),
                 )
                 .child(
-                    text("Appearance & Updates")
+                    text("Appearance, Shortcut & Updates")
                         .key("settings-subtitle")
                         .font(subtitle())
                         .color(LABEL_SECONDARY),
@@ -545,7 +556,9 @@ pub fn render_settings_panel<S: 'static>(
                 .radius(RADIUS_PILL)
                 .fill(CONTROL_BG)
                 .border(1.0, HAIRLINE)
-                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenAiPacks))
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::OpenAiPacks, tx)
+                })
                 .child(
                     text("AI Packs")
                         .font(caption())
@@ -563,7 +576,9 @@ pub fn render_settings_panel<S: 'static>(
                 .radius(RADIUS_PILL)
                 .fill(CONTROL_BG)
                 .border(1.0, HAIRLINE)
-                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenSliceEditor))
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::OpenSliceEditor, tx)
+                })
                 .child(
                     text("Edit Slices")
                         .font(caption())
@@ -581,7 +596,9 @@ pub fn render_settings_panel<S: 'static>(
                 .radius(RADIUS_PILL)
                 .fill(CONTROL_BG)
                 .border(1.0, SPECULAR_RIM)
-                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::Close))
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::Close, tx)
+                })
                 .child(
                     text("Close")
                         .font(caption())
@@ -592,7 +609,7 @@ pub fn render_settings_panel<S: 'static>(
     let preview_banner = row()
         .key("settings-live-preview")
         .w_full()
-        .h(36.0)
+        .h(32.0)
         .px(12.0)
         .gap(9.0)
         .center_y()
@@ -633,7 +650,9 @@ pub fn render_settings_panel<S: 'static>(
             .px(4.0)
             .center()
             .radius(RADIUS_SEGMENT_THUMB)
-            .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::SetStyle(style)))
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                on_action(s, SettingsPanelAction::SetStyle(style), tx)
+            })
             .child(
                 text(style.name())
                     .font(if active { badge() } else { caption() })
@@ -670,8 +689,8 @@ pub fn render_settings_panel<S: 'static>(
             .h(28.0)
             .center()
             .radius(RADIUS_SEGMENT_THUMB)
-            .on_press(move |s: &mut S| {
-                on_action(s, SettingsPanelAction::SetMaterial(material))
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                on_action(s, SettingsPanelAction::SetMaterial(material), tx)
             })
             .child(
                 text(material.name())
@@ -685,6 +704,109 @@ pub fn render_settings_panel<S: 'static>(
         }
         material_track = material_track.child(seg);
     }
+
+    // macOS Recessed Segmented Control + Inline Custom Input for SHORTCUT
+    let mut shortcut_track = row()
+        .key("settings-shortcut-presets")
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(2.0)
+        .radius(RADIUS_TRACK)
+        .fill(SEGMENT_TRACK_BG)
+        .border(1.0, HAIRLINE);
+    for (value, label) in SHORTCUT_PRESETS {
+        let active = current_shortcut.eq_ignore_ascii_case(value);
+        let mut seg = row()
+            .key(format!("shortcut-opt-{}", value.replace('+', "-")))
+            .role("button")
+            .label(label)
+            .grow(1.0)
+            .h(26.0)
+            .px(4.0)
+            .center()
+            .radius(RADIUS_SEGMENT_THUMB)
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                on_action(s, SettingsPanelAction::SetShortcutPreset(value), tx)
+            })
+            .child(
+                text(label)
+                    .font(if active { badge() } else { caption() })
+                    .color(if active { LABEL_PRIMARY } else { LABEL_SECONDARY }),
+            );
+        if active {
+            seg = seg
+                .fill(active_segment_fill(accent))
+                .border(1.0, SPECULAR_RIM);
+        }
+        shortcut_track = shortcut_track.child(seg);
+    }
+
+    let shortcut_custom_row = row()
+        .key("settings-shortcut-custom-row")
+        .w_full()
+        .center_y()
+        .gap(6.0)
+        .child(
+            el().key("settings-shortcut-input-box")
+                .grow(1.0)
+                .h(28.0)
+                .px(9.0)
+                .center_y()
+                .radius(RADIUS_CONTROL)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE)
+                .child(
+                    text_input(shortcut_edit, caption())
+                        .key("settings-shortcut-input")
+                        .label("Custom shortcut")
+                        .w_full()
+                        .color(LABEL_PRIMARY)
+                        .on_edit(get_shortcut_edit)
+                        .on_submit(move |s: &mut S, tx: &mut Tx| {
+                            on_action(s, SettingsPanelAction::SaveCustomShortcut, tx)
+                        }),
+                ),
+        )
+        .child(
+            row()
+                .key("settings-shortcut-save-btn")
+                .role("button")
+                .label("Save")
+                .h(28.0)
+                .px(11.0)
+                .center()
+                .radius(RADIUS_CONTROL)
+                .fill(accent)
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::SaveCustomShortcut, tx)
+                })
+                .child(
+                    text("Save")
+                        .font(badge())
+                        .color(on_accent_label(accent)),
+                ),
+        )
+        .child(
+            row()
+                .key("settings-shortcut-copy-bind-btn")
+                .role("button")
+                .label("Copy Bind")
+                .h(28.0)
+                .px(10.0)
+                .center()
+                .radius(RADIUS_CONTROL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::CopyHyprlandBind, tx)
+                })
+                .child(
+                    text("Copy Bind")
+                        .font(badge())
+                        .color(LABEL_PRIMARY),
+                ),
+        );
 
     // Grouped UPDATES card
     let (status_text, status_color) = match update_state {
@@ -742,8 +864,8 @@ pub fn render_settings_panel<S: 'static>(
                         HAIRLINE
                     },
                 )
-                .on_press(move |s: &mut S| {
-                    on_action(s, SettingsPanelAction::ToggleAutoCheckUpdates)
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::ToggleAutoCheckUpdates, tx)
                 })
                 .child(el().size(6.0, 6.0).radius(RADIUS_PILL).fill(auto_color))
                 .child(
@@ -771,7 +893,9 @@ pub fn render_settings_panel<S: 'static>(
                 .radius(RADIUS_CONTROL)
                 .fill(CONTROL_BG)
                 .border(1.0, SPECULAR_RIM)
-                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::CheckForUpdates))
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::CheckForUpdates, tx)
+                })
                 .child(
                     text("Check")
                         .font(badge())
@@ -792,7 +916,9 @@ pub fn render_settings_panel<S: 'static>(
                     .center()
                     .radius(RADIUS_CONTROL)
                     .fill(accent)
-                    .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::InstallUpdate))
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_action(s, SettingsPanelAction::InstallUpdate, tx)
+                    })
                     .child(
                         text(format!("Install v{}", rel.version))
                             .font(badge())
@@ -812,7 +938,9 @@ pub fn render_settings_panel<S: 'static>(
                     .center()
                     .radius(RADIUS_CONTROL)
                     .fill(accent)
-                    .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenReleaseUrl))
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_action(s, SettingsPanelAction::OpenReleaseUrl, tx)
+                    })
                     .child(
                         text("Open Release")
                             .font(badge())
@@ -861,7 +989,7 @@ pub fn render_settings_panel<S: 'static>(
         )
         .child(update_actions);
 
-    let footer = text("Shortcuts: S style · M material · Esc close")
+    let footer = text("Saved to rings.toml · Esc close")
         .key("settings-footer")
         .font(caption())
         .color(LABEL_TERTIARY);
@@ -877,8 +1005,8 @@ pub fn render_settings_panel<S: 'static>(
                 .w_full()
                 .h_full()
                 .px(18.0)
-                .py(16.0)
-                .gap(12.0)
+                .py(14.0)
+                .gap(10.0)
                 .radius(RADIUS_SHEET)
                 .fill(SHEET_BG)
                 .border(1.0, SPECULAR_RIM)
@@ -887,7 +1015,7 @@ pub fn render_settings_panel<S: 'static>(
                 .child(
                     col()
                         .w_full()
-                        .gap(6.0)
+                        .gap(5.0)
                         .child(
                             text("STYLE")
                                 .font(section_label())
@@ -898,7 +1026,7 @@ pub fn render_settings_panel<S: 'static>(
                 .child(
                     col()
                         .w_full()
-                        .gap(6.0)
+                        .gap(5.0)
                         .child(
                             text("MATERIAL")
                                 .font(section_label())
@@ -909,7 +1037,19 @@ pub fn render_settings_panel<S: 'static>(
                 .child(
                     col()
                         .w_full()
-                        .gap(6.0)
+                        .gap(5.0)
+                        .child(
+                            text("SHORTCUT")
+                                .font(section_label())
+                                .color(LABEL_SECONDARY),
+                        )
+                        .child(shortcut_track)
+                        .child(shortcut_custom_row),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .gap(5.0)
                         .child(
                             text("UPDATES")
                                 .font(section_label())

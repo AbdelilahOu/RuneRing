@@ -36,7 +36,8 @@ use runering_bridge::{
 use runering_core::{
     AccentColor, ClipboardHistory, ClipboardKind, LookConfig, OverlayEvent, OverlayPhase,
     RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction, SliceKind,
-    ToolId, load_rings_config, route_files, save_rings_config, step_overlay_phase,
+    ToolId, hyprland_bind_line, load_rings_config, normalize_shortcut, route_files,
+    save_rings_config, step_overlay_phase,
 };
 use runering_workers::{
     AiPackId, AiPackRegistry, AiPackStatus, ApplyOutcome, DEFAULT_GITHUB_REPO, JobId, JobOutcome,
@@ -70,6 +71,7 @@ struct AppState {
     look: LookConfig,
     category: RingCategory,
     active_panel: ActivePanel,
+    shortcut_edit: TextEdit,
     slice_editor: SliceEditorState,
     tool_params: Option<ToolParamsState>,
     clipboard: ClipboardHistory,
@@ -228,6 +230,7 @@ impl Default for AppState {
             ..config.look
         };
         let slices_len = config.slices_for(RingCategory::Images).len();
+        let shortcut_edit = TextEdit::new(config.summon_shortcut.clone());
         let cursor_ipc_enabled = default_bridge().capabilities().cursor_ipc;
         let ai_pack_registry = AiPackRegistry::default();
         let ai_pack_statuses = initial_ai_pack_statuses(&ai_pack_registry);
@@ -240,6 +243,7 @@ impl Default for AppState {
             look,
             category: RingCategory::Images,
             active_panel: ActivePanel::None,
+            shortcut_edit,
             slice_editor: SliceEditorState::default(),
             tool_params: None,
             clipboard: load_initial_clipboard_history(persist_enabled),
@@ -339,7 +343,7 @@ impl AppState {
                     (CANVAS_SIZE, CANVAS_SIZE)
                 }
             }
-            ActivePanel::Settings => (456.0, 412.0),
+            ActivePanel::Settings => (456.0, 510.0),
             ActivePanel::Clipboard => {
                 let h = (180.0 + self.clipboard.entries().len().min(6) as f32 * 52.0)
                     .clamp(260.0, 480.0);
@@ -396,7 +400,9 @@ impl AppState {
                 self.hovered_slice = None;
                 self.toast_attempt = None;
                 effects.push(MachineEffect::ShowOverlay);
-                effects.push(MachineEffect::AnimateBloom { from: 0.16, to: 1.0 });
+                if prev == OverlayPhase::Hidden {
+                    effects.push(MachineEffect::AnimateBloom { from: 0.16, to: 1.0 });
+                }
                 effects.push(MachineEffect::AnimateBulge { to: 0.0, angle: None });
             }
             (_, OverlayPhase::HoveringSlice(idx), _) => {
@@ -958,7 +964,7 @@ impl AppState {
         }
     }
 
-    fn handle_settings_action(&mut self, action: SettingsPanelAction) {
+    fn handle_settings_action(&mut self, action: SettingsPanelAction, tx: Option<&mut Tx>) {
         match action {
             SettingsPanelAction::SetStyle(style) => {
                 self.look.style = style;
@@ -968,9 +974,30 @@ impl AppState {
                 self.look.material = material;
                 self.persist_rings_config_async();
             }
-            SettingsPanelAction::SetAccent(accent) => {
-                self.look.accent = accent;
-                self.persist_rings_config_async();
+            SettingsPanelAction::SetShortcutPreset(preset) => {
+                if let Some(normalized) = normalize_shortcut(preset) {
+                    self.config.summon_shortcut = normalized.clone();
+                    self.shortcut_edit = TextEdit::new(normalized.clone());
+                    self.persist_rings_config_async();
+                    self.toast_message = format!("Shortcut set to {normalized}");
+                }
+            }
+            SettingsPanelAction::SaveCustomShortcut => {
+                if let Some(normalized) = normalize_shortcut(&self.shortcut_edit.text) {
+                    self.config.summon_shortcut = normalized.clone();
+                    self.shortcut_edit = TextEdit::new(normalized.clone());
+                    self.persist_rings_config_async();
+                    self.toast_message = format!("Shortcut saved: {normalized}");
+                } else {
+                    self.toast_message = "Invalid shortcut (use e.g. alt+space)".to_owned();
+                }
+            }
+            SettingsPanelAction::CopyHyprlandBind => {
+                let bind = hyprland_bind_line(&self.config.summon_shortcut, "runering-app");
+                if let Some(tx_ref) = tx {
+                    tx_ref.copy(bind.clone());
+                }
+                self.toast_message = format!("Copied: {bind}");
             }
             SettingsPanelAction::OpenSliceEditor => {
                 self.active_panel = ActivePanel::SliceEditor;
@@ -1437,11 +1464,6 @@ impl AppState {
         self.persist_rings_config_async();
     }
 
-    fn cycle_accent(&mut self) {
-        self.look.accent = self.look.accent.next();
-        self.persist_rings_config_async();
-    }
-
     fn current_bloom(&self) -> f32 {
         self.bloom.sample(self.now).clamp(0.0, 1.25)
     }
@@ -1495,11 +1517,13 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             false
         }
         Key::Text(ch) => {
-            let typing_text_input = s.active_panel == ActivePanel::SliceEditor
-                || (s.active_panel == ActivePanel::ToolParams
-                    && s.tool_params
-                        .as_ref()
-                        .is_some_and(|tp| tp.tool == ToolId::FileRename));
+            let typing_text_input = matches!(
+                s.active_panel,
+                ActivePanel::SliceEditor | ActivePanel::Settings
+            ) || (s.active_panel == ActivePanel::ToolParams
+                && s.tool_params
+                    .as_ref()
+                    .is_some_and(|tp| tp.tool == ToolId::FileRename));
             if typing_text_input {
                 return false;
             }
@@ -1510,10 +1534,6 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 }
                 "m" | "M" => {
                     s.cycle_material();
-                    true
-                }
-                "a" | "A" => {
-                    s.cycle_accent();
                     true
                 }
                 " " => {
@@ -1620,6 +1640,10 @@ fn get_rename_edit_mut(state: &mut AppState) -> &mut TextEdit {
         .expect("rename_edit requested while ToolParams inactive")
 }
 
+fn get_shortcut_edit_mut(state: &mut AppState) -> &mut TextEdit {
+    &mut state.shortcut_edit
+}
+
 fn get_slice_label_edit_mut(state: &mut AppState) -> &mut TextEdit {
     &mut state.slice_editor.label_edit
 }
@@ -1651,10 +1675,13 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             let panel = render_settings_panel(
                 s.look,
                 env!("CARGO_PKG_VERSION"),
+                &s.config.summon_shortcut,
+                &s.shortcut_edit,
                 s.config.auto_check_updates,
                 &s.update_state,
-                |state: &mut AppState, act| {
-                    state.handle_settings_action(act);
+                get_shortcut_edit_mut,
+                |state: &mut AppState, act, tx| {
+                    state.handle_settings_action(act, Some(tx));
                 },
             );
             return el()
@@ -1748,6 +1775,7 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         OverlayPhase::ToastFeedback(undo_id) => Some(ToastViewData {
             undo_id,
             message: s.toast_message.as_str(),
+            has_output: s.last_output.is_some(),
         }),
         _ => None,
     };
@@ -1849,7 +1877,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Mono,
                     RingMaterial::Solid,
-                    AccentColor::White,
+                    AccentColor::Ice,
                     RingCategory::Images,
                     Some(2),
                 );
@@ -1879,7 +1907,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::White,
+                    AccentColor::Ice,
                     RingCategory::Files,
                     Some(2),
                 );
@@ -1899,7 +1927,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Solid,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Files,
                     Some(0),
                 );
@@ -1914,14 +1942,18 @@ fn app_spec() -> AppSpec<AppState> {
                     Some(1),
                 );
                 s.phase = OverlayPhase::ToastFeedback(1);
-                s.toast_message = "Compressed · -42%".to_owned();
+                s.last_output = Some(PathBuf::from(
+                    "/home/abdelilah/Pictures/runering-1735412345678.png",
+                ));
+                s.toast_message =
+                    "Saved screenshot /home/abdelilah/Pictures/runering-1735412345678.png".to_owned();
             }),
             ("bloom", |s| {
                 configure_scene(
                     s,
                     RingStyle::Liquid,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Images,
                     Some(1),
                 );
@@ -1946,7 +1978,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Pdf,
                     Some(0),
                 );
@@ -1966,7 +1998,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Liquid,
                     RingMaterial::Solid,
-                    AccentColor::Champagne,
+                    AccentColor::Ice,
                     RingCategory::Audio,
                     Some(0),
                 );
@@ -1976,7 +2008,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Frosted,
-                    AccentColor::White,
+                    AccentColor::Ice,
                     RingCategory::Starter,
                     Some(0),
                 );
@@ -2036,7 +2068,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Files,
                     None,
                 );
@@ -2070,7 +2102,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Images,
                     None,
                 );
@@ -2092,7 +2124,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Images,
                     None,
                 );
@@ -2220,26 +2252,28 @@ fn main() {
 
     // Live desktop mode: windowless tray daemon + transparent radial overlay + global shortcuts + Unix IPC.
     let handles = Arc::new(Mutex::new(OverlayHandles::default()));
+    let mut overlay_state = AppState::default();
+    if let Some(warn) = &overlay_state.config_warning {
+        eprintln!("runering-app: {warn}");
+    }
+    let shortcut = normalize_shortcut(&overlay_state.config.summon_shortcut)
+        .unwrap_or_else(|| "alt+space".to_owned());
+    overlay_state.handles = handles.clone();
+    overlay_state.phase = OverlayPhase::Hidden;
+    overlay_state.hovered_slice = None;
+    overlay_state.bloom.set(0.0);
+
     let mut app = App::new(app_spec())
         .app_id("dev.runering.app")
         .keep_running()
         .windowless()
         .global_shortcut_named(
-            "alt+space",
+            &shortcut,
             "runering-summon",
             "Summon RuneRing radial menu",
             on_global_summon,
         )
         .global_double_press(DoublePress::new(ShortcutModifier::Alt), on_global_summon);
-
-    let mut overlay_state = AppState::default();
-    if let Some(warn) = &overlay_state.config_warning {
-        eprintln!("runering-app: {warn}");
-    }
-    overlay_state.handles = handles.clone();
-    overlay_state.phase = OverlayPhase::Hidden;
-    overlay_state.hovered_slice = None;
-    overlay_state.bloom.set(0.0);
 
     let overlay = app.overlay(
         OverlaySpec::new("RuneRing Overlay", (CANVAS_SIZE, CANVAS_SIZE), view)
@@ -2511,9 +2545,8 @@ mod tests {
         state.trigger_slice(settings_idx, None);
         assert_eq!(state.active_panel, ActivePanel::Settings);
 
-        state.handle_settings_action(SettingsPanelAction::SetStyle(RingStyle::Liquid));
-        state.handle_settings_action(SettingsPanelAction::SetMaterial(RingMaterial::Clear));
-        state.handle_settings_action(SettingsPanelAction::SetAccent(AccentColor::Ice));
+        state.handle_settings_action(SettingsPanelAction::SetStyle(RingStyle::Liquid), None);
+        state.handle_settings_action(SettingsPanelAction::SetMaterial(RingMaterial::Clear), None);
         assert_eq!(state.look.style, RingStyle::Liquid);
         assert_eq!(state.look.material, RingMaterial::Clear);
         assert_eq!(state.look.accent, AccentColor::Ice);
@@ -2774,7 +2807,7 @@ mod tests {
             active_panel: ActivePanel::Settings,
             ..Default::default()
         };
-        state.handle_settings_action(SettingsPanelAction::OpenSliceEditor);
+        state.handle_settings_action(SettingsPanelAction::OpenSliceEditor, None);
         assert_eq!(state.active_panel, ActivePanel::SliceEditor);
 
         state.handle_slice_editor_action(SliceEditorAction::SelectCategory(RingCategory::Files));
@@ -2848,9 +2881,9 @@ mod tests {
         assert!(state.config.auto_check_updates);
         assert_eq!(state.update_state, UpdateUiState::Idle);
 
-        state.handle_settings_action(SettingsPanelAction::ToggleAutoCheckUpdates);
+        state.handle_settings_action(SettingsPanelAction::ToggleAutoCheckUpdates, None);
         assert!(!state.config.auto_check_updates);
-        state.handle_settings_action(SettingsPanelAction::ToggleAutoCheckUpdates);
+        state.handle_settings_action(SettingsPanelAction::ToggleAutoCheckUpdates, None);
         assert!(state.config.auto_check_updates);
 
         // Simulate inbox transitions from background updater worker.
@@ -2912,9 +2945,9 @@ mod tests {
         state.phase = OverlayPhase::ToastFeedback(1);
         assert_eq!(state.desired_overlay_size(), (384.0, 420.0));
 
-        // ActivePanel::Settings -> clean compact 456x412 (no accent swatch clutter).
+        // ActivePanel::Settings -> 456x510 (Style, Material, Shortcut, Updates).
         state.active_panel = ActivePanel::Settings;
-        assert_eq!(state.desired_overlay_size(), (456.0, 412.0));
+        assert_eq!(state.desired_overlay_size(), (456.0, 510.0));
 
         // ActivePanel::ToolParams -> 436x410.
         state.active_panel = ActivePanel::ToolParams;
@@ -2974,7 +3007,7 @@ mod tests {
             ..Default::default()
         };
 
-        state.handle_settings_action(SettingsPanelAction::OpenAiPacks);
+        state.handle_settings_action(SettingsPanelAction::OpenAiPacks, None);
         assert_eq!(state.active_panel, ActivePanel::AiPacks);
         assert_eq!(state.desired_overlay_size(), (472.0, 440.0));
 
@@ -3002,5 +3035,62 @@ mod tests {
 
         state.handle_ai_packs_action(AiPacksPanelAction::BackToSettings);
         assert_eq!(state.active_panel, ActivePanel::Settings);
+    }
+
+    #[test]
+    fn toast_dismiss_does_not_retrigger_bloom_animation() {
+        let mut state = AppState {
+            now: 10.0,
+            phase: OverlayPhase::ToastFeedback(1),
+            ..Default::default()
+        };
+        state.bloom.set(1.0);
+
+        // Dismissing toast back to Summoned must keep bloom settled at 1.0 with zero re-animation.
+        state.transition(OverlayEvent::Summon, None);
+        assert_eq!(state.phase, OverlayPhase::Summoned);
+        assert!((state.bloom.sample(10.0) - 1.0).abs() < f32::EPSILON);
+        assert!(state.bloom.is_settled(10.0));
+
+        // Summoning from Hidden still triggers the initial bloom animation.
+        state.phase = OverlayPhase::Hidden;
+        state.bloom.set(0.0);
+        state.transition(OverlayEvent::Summon, None);
+        assert_eq!(state.phase, OverlayPhase::Summoned);
+        assert!(!state.bloom.is_settled(10.0));
+    }
+
+    #[test]
+    fn settings_shortcut_update_normalizes_and_persists() {
+        let mut state = AppState {
+            active_panel: ActivePanel::Settings,
+            ..Default::default()
+        };
+        assert_eq!(state.config.summon_shortcut, "alt+space");
+
+        // Preset selection normalizes and syncs shortcut_edit.
+        state.handle_settings_action(SettingsPanelAction::SetShortcutPreset("super+r"), None);
+        assert_eq!(state.config.summon_shortcut, "super+r");
+        assert_eq!(state.shortcut_edit.text, "super+r");
+
+        // Custom shortcut input normalizes and saves.
+        state.shortcut_edit = TextEdit::new("  Control+Shift+Space ");
+        state.handle_settings_action(SettingsPanelAction::SaveCustomShortcut, None);
+        assert_eq!(state.config.summon_shortcut, "ctrl+shift+space");
+        assert_eq!(state.shortcut_edit.text, "ctrl+shift+space");
+
+        // Invalid shortcut leaves config unchanged and reports an error toast.
+        state.shortcut_edit = TextEdit::new("not-a-shortcut");
+        state.handle_settings_action(SettingsPanelAction::SaveCustomShortcut, None);
+        assert_eq!(state.config.summon_shortcut, "ctrl+shift+space");
+        assert!(state.toast_message.contains("Invalid shortcut"));
+
+        // CopyHyprlandBind formats the exact Hyprland bind line for the active shortcut.
+        let mut tx = Tx::default();
+        state.handle_settings_action(SettingsPanelAction::CopyHyprlandBind, Some(&mut tx));
+        assert_eq!(
+            state.toast_message,
+            "Copied: bind = CTRL SHIFT, SPACE, exec, runering-app --summon"
+        );
     }
 }

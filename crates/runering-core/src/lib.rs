@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 pub use clipboard::{ClipboardEntry, ClipboardHistory, ClipboardKind};
 pub use config::{
     FolderMode, RingDefinition, RingsConfig, SliceAction, SliceKind, ToolId,
-    expand_shell_template, load_rings_config, load_rings_config_str, save_rings_config,
+    expand_shell_template, hyprland_bind_line, load_rings_config, load_rings_config_str,
+    normalize_shortcut, save_rings_config,
 };
 pub use look::{
     AccentColor, LookConfig, LookError, MaterialTokens, RingMaterial, RingStyle, parse_hex_rgba,

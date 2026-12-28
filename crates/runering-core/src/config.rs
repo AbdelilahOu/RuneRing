@@ -100,6 +100,10 @@ fn default_auto_check_updates() -> bool {
     true
 }
 
+fn default_summon_shortcut() -> String {
+    "alt+space".to_owned()
+}
+
 /// Top-level `rings.toml` configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -109,6 +113,8 @@ pub struct RingsConfig {
     pub rings: Vec<RingDefinition>,
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    #[serde(default = "default_summon_shortcut")]
+    pub summon_shortcut: String,
 }
 
 impl Default for RingsConfig {
@@ -123,6 +129,7 @@ impl RingsConfig {
             look: LookConfig::default(),
             rings: Self::builtin_rings(),
             auto_check_updates: default_auto_check_updates(),
+            summon_shortcut: default_summon_shortcut(),
         }
     }
 
@@ -360,4 +367,78 @@ pub fn expand_shell_template(template: &str, path: &Path) -> String {
         .replace("{dir}", &dir)
         .replace("{stem}", &stem)
         .replace("{ext}", &ext)
+}
+
+/// Normalizes and validates a global shortcut string (e.g. `"Alt+Space"` -> `Some("alt+space")`).
+///
+/// Requires at least one recognized modifier (`alt`, `ctrl`, `shift`, `super`) plus a non-empty key.
+pub fn normalize_shortcut(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || !trimmed.contains('+') {
+        return None;
+    }
+
+    let parts: Vec<&str> = trimmed.split('+').map(str::trim).collect();
+    if parts.len() < 2 || parts.iter().any(|p| p.is_empty()) {
+        return None;
+    }
+
+    let (mod_parts, key_part) = parts.split_at(parts.len() - 1);
+    let key = key_part[0];
+    if !key
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+
+    let mut normalized_mods = Vec::with_capacity(mod_parts.len());
+    for &m in mod_parts {
+        let canonical = match m {
+            "alt" => "alt",
+            "ctrl" | "control" => "ctrl",
+            "shift" => "shift",
+            "super" | "meta" | "cmd" | "command" | "win" => "super",
+            _ => return None,
+        };
+        if !normalized_mods.contains(&canonical) {
+            normalized_mods.push(canonical);
+        }
+    }
+
+    if normalized_mods.is_empty() {
+        return None;
+    }
+
+    normalized_mods.push(key);
+    Some(normalized_mods.join("+"))
+}
+
+/// Converts a shortcut string (e.g. `"alt+space"`) into a Hyprland `bind` config line.
+pub fn hyprland_bind_line(shortcut: &str, binary: &str) -> String {
+    let normalized = normalize_shortcut(shortcut).unwrap_or_else(default_summon_shortcut);
+    let parts: Vec<&str> = normalized.split('+').collect();
+    let (mod_parts, key_part) = parts.split_at(parts.len() - 1);
+
+    let mods = mod_parts
+        .iter()
+        .map(|m| match *m {
+            "alt" => "ALT",
+            "ctrl" => "CTRL",
+            "shift" => "SHIFT",
+            "super" => "SUPER",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let key = match key_part[0] {
+        "space" => "SPACE".to_owned(),
+        "enter" | "return" => "RETURN".to_owned(),
+        "esc" | "escape" => "ESCAPE".to_owned(),
+        "tab" => "TAB".to_owned(),
+        other => other.to_ascii_uppercase(),
+    };
+
+    format!("bind = {mods}, {key}, exec, {binary} --summon")
 }
