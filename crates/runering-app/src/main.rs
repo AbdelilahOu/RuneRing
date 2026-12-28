@@ -3,6 +3,7 @@
 mod dispatch;
 mod panels;
 mod radial;
+mod shelf;
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use panels::{
     ActivePanel, ClipboardPanelAction, SettingsPanelAction, render_clipboard_panel,
     render_settings_panel,
 };
+use shelf::{FileShelfState, ShelfPanelAction, render_file_shelf_panel};
 use radial::look_renderer::RadialFxState;
 use radial::{
     CANVAS_SIZE, RadialCompositor, RadialRenderParams, ToastAction, ToastViewData,
@@ -59,6 +61,7 @@ struct AppState {
     category: RingCategory,
     active_panel: ActivePanel,
     clipboard: ClipboardHistory,
+    shelf: FileShelfState,
     files: Vec<PathBuf>,
     last_cursor: Option<CursorPos>,
     hovered_slice: Option<usize>,
@@ -120,6 +123,7 @@ impl Default for AppState {
             category: RingCategory::Images,
             active_panel: ActivePanel::None,
             clipboard: sample_clipboard_history(),
+            shelf: FileShelfState::default(),
             files: Vec::new(),
             last_cursor: None,
             hovered_slice: Some(1),
@@ -332,6 +336,11 @@ impl AppState {
                 };
                 return;
             }
+            SliceKind::BuiltIn(ToolId::FilePinToShelf) => {
+                self.shelf.pin_files(&self.files);
+                self.active_panel = ActivePanel::Shelf;
+                return;
+            }
             _ => {}
         }
 
@@ -509,6 +518,20 @@ impl AppState {
         }
     }
 
+    fn handle_shelf_action(&mut self, action: ShelfPanelAction) {
+        match action {
+            ShelfPanelAction::Remove(idx) => {
+                self.shelf.remove(idx);
+            }
+            ShelfPanelAction::ClearAll => {
+                self.shelf.clear();
+            }
+            ShelfPanelAction::Close => {
+                self.active_panel = ActivePanel::None;
+            }
+        }
+    }
+
     fn cycle_style(&mut self) {
         self.look.style = self.look.style.next();
     }
@@ -665,6 +688,24 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                 .fill(Color::TRANSPARENT)
                 .child(panel);
         }
+        ActivePanel::Shelf => {
+            let panel = render_file_shelf_panel(
+                &s.shelf,
+                s.look,
+                |state: &AppState| &state.shelf,
+                |state: &mut AppState| &mut state.shelf,
+                |state: &mut AppState, act| {
+                    state.handle_shelf_action(act);
+                },
+            );
+            return el()
+                .key("runering-root")
+                .w_full()
+                .h_full()
+                .center()
+                .fill(Color::TRANSPARENT)
+                .child(panel);
+        }
         ActivePanel::None => {}
     }
 
@@ -758,6 +799,26 @@ fn app_spec() -> AppSpec<AppState> {
                     AccentColor::Amber,
                     RingCategory::Images,
                     Some(1),
+                );
+            }),
+            ("solar", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Solar,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Images,
+                    Some(1),
+                );
+            }),
+            ("mono", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Mono,
+                    RingMaterial::Solid,
+                    AccentColor::White,
+                    RingCategory::Images,
+                    Some(2),
                 );
             }),
             ("glass", |s| {
@@ -910,6 +971,23 @@ fn app_spec() -> AppSpec<AppState> {
                     None,
                 );
                 s.active_panel = ActivePanel::Settings;
+            }),
+            ("shelf", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Solar,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Files,
+                    None,
+                );
+                s.shelf.clear();
+                s.shelf.pin_files(&[
+                    PathBuf::from("/home/abdelilah/Pictures/hero_banner.png"),
+                    PathBuf::from("/home/abdelilah/Documents/quarterly_report.pdf"),
+                    PathBuf::from("/home/abdelilah/Downloads/release_notes.md"),
+                ]);
+                s.active_panel = ActivePanel::Shelf;
             }),
         ],
         on_key: Some(on_key),
@@ -1314,5 +1392,65 @@ mod tests {
         assert!(handled);
         assert_eq!(state.active_panel, ActivePanel::None);
         assert_eq!(state.phase, OverlayPhase::Summoned);
+    }
+
+    #[test]
+    fn file_shelf_pin_and_drag_out_handles_cancellation_cleanly() {
+        let mut state = AppState::default();
+        let files = vec![
+            PathBuf::from("/tmp/runering-shelf-a.png"),
+            PathBuf::from("/tmp/runering-shelf-b.pdf"),
+        ];
+        state.summon_with(
+            SummonRequest {
+                paths: files.clone(),
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Files);
+
+        // Triggering Pin to Shelf pins active files (deduplicated) and opens the Shelf panel.
+        let pin_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| matches!(s.kind, SliceKind::BuiltIn(ToolId::FilePinToShelf)))
+            .expect("FilePinToShelf slice in Files ring");
+        state.trigger_slice(pin_idx, None);
+        assert_eq!(state.active_panel, ActivePanel::Shelf);
+        assert_eq!(state.shelf.pinned_files, files);
+
+        // Re-pinning the same files does not create duplicates.
+        state.shelf.pin_files(&files);
+        assert_eq!(state.shelf.pinned_files.len(), 2);
+
+        // Drive outgoing drag via rune::Runtime and verify DragOutcome::Cancelled is handled cleanly.
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (420.0, 420.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
+        rt.frame(0.0);
+        let (x, y) = rt.find("shelf-chip-0").expect("shelf-chip-0 element");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 24.0, y);
+        assert!(
+            rt.events
+                .iter()
+                .any(|e| e.starts_with("drag-out ") && e.ends_with("shelf-chip-0")),
+            "expected drag-out event for shelf-chip-0, got {:?}",
+            rt.events
+        );
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.shelf.dragging_idx, None);
+        assert_eq!(
+            rt.state.shelf.last_drag_outcome,
+            Some(rune::DragOutcome::Cancelled)
+        );
     }
 }

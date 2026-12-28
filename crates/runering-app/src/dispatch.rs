@@ -167,6 +167,11 @@ fn execute_builtin(
             };
             files::rename_file(input, &new_name, undo)
         }
+        ToolId::FilePinToShelf => Ok(JobOutcome {
+            summary: format!("Pinned {} file(s) to File Shelf", inputs.len()),
+            primary_output: inputs.first().cloned(),
+            undo_id: None,
+        }),
         ToolId::PdfMerge => pdf::merge_pdfs(inputs, undo),
         ToolId::PdfSplit => {
             let input = require_first(inputs, "PDF Split")?;
