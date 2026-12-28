@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use runering_core::{FolderMode, SliceKind, ToolId};
-use runering_workers::tools::{files, images, media, pdf};
+use runering_workers::tools::{ai, files, images, media, pdf};
 use runering_workers::{JobOutcome, UndoStore, WorkerError};
 
 /// User-selected parameters for inline-configurable built-in tools.
@@ -256,6 +256,14 @@ fn execute_builtin(
             let input = require_first(inputs, "Add Background")?;
             images::add_background(input, [20, 24, 34, 255], 48, undo)
         }
+        ToolId::ImageRemoveBackground => {
+            let input = require_first(inputs, "Remove BG")?;
+            ai::remove_background(input, undo)
+        }
+        ToolId::ImageShareSafely => {
+            let input = require_first(inputs, "Share Safely")?;
+            ai::share_safely(input, undo)
+        }
         ToolId::FileZip => files::zip_files(inputs, None, undo),
         ToolId::FileCopyPath => {
             if inputs.is_empty() {
@@ -361,6 +369,10 @@ fn execute_builtin(
         ToolId::PdfProtect => {
             let input = require_first(inputs, "PDF Protect")?;
             pdf::protect_pdf(input, "runering", undo)
+        }
+        ToolId::PdfOcr => {
+            let input = require_first(inputs, "OCR")?;
+            ai::ocr_document(input, undo)
         }
         ToolId::VideoCompress => {
             let input = require_first(inputs, "Video Compress")?;

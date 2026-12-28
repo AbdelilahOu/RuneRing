@@ -330,6 +330,41 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
             LineCap::Round,
             color,
         ),
+        "cutout" => s
+            // Framing corner ticks representing removed background
+            .stroke([[2.5, 5.2], [2.5, 2.5], [5.2, 2.5]], 1.35, color.alpha(0.65))
+            .stroke([[10.8, 2.5], [13.5, 2.5], [13.5, 5.2]], 1.35, color.alpha(0.65))
+            .stroke([[2.5, 10.8], [2.5, 13.5], [5.2, 13.5]], 1.35, color.alpha(0.65))
+            .stroke([[10.8, 13.5], [13.5, 13.5], [13.5, 10.8]], 1.35, color.alpha(0.65))
+            // Centered isolated subject silhouette (head + shoulders)
+            .rounded_rect([6.2, 4.4, 3.6, 3.6], 1.8, color)
+            .stroke([[4.6, 12.2], [5.8, 9.6], [10.2, 9.6], [11.4, 12.2]], w, color),
+        "shield" => s
+            .stroke_with(
+                [
+                    [8.0, 2.2],
+                    [13.2, 4.2],
+                    [12.6, 9.2],
+                    [8.0, 13.8],
+                    [3.4, 9.2],
+                    [2.8, 4.2],
+                ],
+                true,
+                1.5,
+                LineCap::Round,
+                color,
+            )
+            .stroke([[5.8, 8.0], [7.4, 9.6], [10.4, 6.4]], w, color),
+        "ocr" => s
+            // Viewfinder scan brackets
+            .stroke([[2.5, 5.5], [2.5, 2.5], [5.5, 2.5]], 1.4, color.alpha(0.75))
+            .stroke([[10.5, 2.5], [13.5, 2.5], [13.5, 5.5]], 1.4, color.alpha(0.75))
+            .stroke([[2.5, 10.5], [2.5, 13.5], [5.5, 13.5]], 1.4, color.alpha(0.75))
+            .stroke([[10.5, 13.5], [13.5, 13.5], [13.5, 10.5]], 1.4, color.alpha(0.75))
+            // Recognized text lines + horizontal scan beam
+            .stroke([[5.2, 6.2], [10.8, 6.2]], 1.45, color)
+            .stroke([[5.2, 9.8], [9.4, 9.8]], 1.45, color)
+            .stroke([[3.2, 8.0], [12.8, 8.0]], 1.15, color.alpha(0.55)),
         _ => s
             .rounded_rect([5.0, 5.0, 6.0, 6.0], 3.0, color)
             .stroke([[8.0, 2.0], [8.0, 4.0]], 1.3, color.alpha(0.7))

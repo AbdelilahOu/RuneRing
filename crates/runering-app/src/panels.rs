@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rune::{Color, El, TextEdit, TextStyle, Tx, canvas, col, el, row, text, text_input};
 use runering_core::{
     AccentColor, ClipboardHistory, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
@@ -6,6 +8,7 @@ use runering_core::{
 use runering_workers::tools::images::ImageFormatTarget;
 use runering_workers::tools::media::AudioFormat;
 use runering_workers::updater::ReleaseInfo;
+use runering_workers::{AiPackId, AiPackRegistry};
 
 use crate::dispatch::ToolParams;
 use crate::radial::look_renderer::{accent_to_color, slice_icon_shape};
@@ -25,6 +28,26 @@ pub enum ActivePanel {
     SliceEditor,
     Shelf,
     ToolParams,
+    AiPacks,
+}
+
+/// UI status for an individual local AI model pack.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AiPackUiStatus {
+    #[default]
+    Idle,
+    Downloading,
+    Installed(u64),
+    Error(String),
+}
+
+/// Interactive actions emitted by the Local AI Packs Manager panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiPacksPanelAction {
+    Download(AiPackId),
+    Remove(AiPackId),
+    BackToSettings,
+    Close,
 }
 
 /// Interactive actions emitted by the Clipboard History panel.
@@ -63,6 +86,7 @@ pub enum SettingsPanelAction {
     SetMaterial(RingMaterial),
     SetAccent(AccentColor),
     OpenSliceEditor,
+    OpenAiPacks,
     ToggleAutoCheckUpdates,
     CheckForUpdates,
     InstallUpdate,
@@ -485,7 +509,7 @@ pub fn render_settings_panel<S: 'static>(
         .key("settings-header")
         .w_full()
         .center_y()
-        .gap(8.0)
+        .gap(5.0)
         .child(
             col()
                 .grow(1.0)
@@ -493,14 +517,32 @@ pub fn render_settings_panel<S: 'static>(
                 .child(
                     text("Ring Settings")
                         .key("settings-title")
-                        .font(TextStyle::new(14.5, 700.0))
+                        .font(TextStyle::new(14.0, 700.0))
                         .color(Color::WHITE),
                 )
                 .child(
-                    text("Live Look & Material Controls")
+                    text("Live Look & Material")
                         .key("settings-subtitle")
-                        .font(TextStyle::new(10.0, 500.0))
+                        .font(TextStyle::new(9.5, 500.0))
                         .color(Color::WHITE.alpha(0.62)),
+                ),
+        )
+        .child(
+            row()
+                .key("settings-ai-packs-btn")
+                .role("button")
+                .label("AI Packs")
+                .h(26.0)
+                .px(8.0)
+                .center()
+                .radius(13.0)
+                .fill(Color::srgb(0x4ADE80).alpha(0.15))
+                .border(1.0, Color::srgb(0x4ADE80).alpha(0.55))
+                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenAiPacks))
+                .child(
+                    text("AI Packs")
+                        .font(TextStyle::new(9.5, 640.0))
+                        .color(Color::srgb(0x4ADE80)),
                 ),
         )
         .child(
@@ -509,7 +551,7 @@ pub fn render_settings_panel<S: 'static>(
                 .role("button")
                 .label("Edit Slices")
                 .h(26.0)
-                .px(10.0)
+                .px(8.0)
                 .center()
                 .radius(13.0)
                 .fill(accent.alpha(0.20))
@@ -517,7 +559,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenSliceEditor))
                 .child(
                     text("Edit Slices")
-                        .font(TextStyle::new(10.0, 640.0))
+                        .font(TextStyle::new(9.5, 640.0))
                         .color(accent),
                 ),
         )
@@ -527,7 +569,7 @@ pub fn render_settings_panel<S: 'static>(
                 .role("button")
                 .label("Close")
                 .h(26.0)
-                .px(10.0)
+                .px(8.0)
                 .center()
                 .radius(13.0)
                 .fill(Color::WHITE.alpha(0.10))
@@ -535,7 +577,7 @@ pub fn render_settings_panel<S: 'static>(
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::Close))
                 .child(
                     text("Close")
-                        .font(TextStyle::new(10.5, 600.0))
+                        .font(TextStyle::new(9.5, 600.0))
                         .color(Color::WHITE),
                 ),
         );
@@ -1840,6 +1882,325 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .child(tabs_row)
                 .child(list_col)
                 .child(add_form)
+                .child(footer),
+        )
+}
+
+fn ai_pack_icon(id: AiPackId) -> &'static str {
+    match id {
+        AiPackId::BackgroundRemoval => "cutout",
+        AiPackId::PdfOcr => "ocr",
+        AiPackId::ShareSafelyPii => "shield",
+    }
+}
+
+fn ai_pack_slug(id: AiPackId) -> &'static str {
+    match id {
+        AiPackId::BackgroundRemoval => "rmbg",
+        AiPackId::PdfOcr => "ocr",
+        AiPackId::ShareSafelyPii => "pii",
+    }
+}
+
+fn ai_pack_description(id: AiPackId) -> &'static str {
+    match id {
+        AiPackId::BackgroundRemoval => "Cutout subjects to transparent PNG locally",
+        AiPackId::PdfOcr => "Extract searchable text from scanned PDFs & images",
+        AiPackId::ShareSafelyPii => "Auto-blur faces, emails, cards & secret tokens",
+    }
+}
+
+/// Renders the Local AI Packs Manager panel (`ActivePanel::AiPacks`).
+pub fn render_ai_packs_panel<S: 'static>(
+    statuses: &HashMap<AiPackId, AiPackUiStatus>,
+    look: LookConfig,
+    on_action: impl Fn(&mut S, AiPacksPanelAction) + Copy + 'static,
+) -> El {
+    let accent = accent_to_color(look.accent);
+    let installed_count = AiPackRegistry::catalog()
+        .iter()
+        .filter(|s| matches!(statuses.get(&s.id), Some(AiPackUiStatus::Installed(_))))
+        .count();
+
+    let header = row()
+        .key("ai-packs-header")
+        .w_full()
+        .center_y()
+        .gap(6.0)
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(
+                    text("Local AI Packs")
+                        .key("ai-packs-title")
+                        .font(TextStyle::new(14.5, 700.0))
+                        .color(Color::WHITE),
+                )
+                .child(
+                    text(format!(
+                        "{installed_count}/{} packs installed · 100% offline",
+                        AiPackRegistry::catalog().len()
+                    ))
+                    .key("ai-packs-subtitle")
+                    .font(TextStyle::new(10.0, 500.0))
+                    .color(Color::WHITE.alpha(0.62)),
+                ),
+        )
+        .child(
+            row()
+                .key("ai-packs-back-btn")
+                .role("button")
+                .label("Settings")
+                .h(26.0)
+                .px(9.0)
+                .center()
+                .radius(13.0)
+                .fill(Color::WHITE.alpha(0.08))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::BackToSettings))
+                .child(
+                    text("Settings")
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(Color::WHITE.alpha(0.84)),
+                ),
+        )
+        .child(
+            row()
+                .key("ai-packs-close-btn")
+                .role("button")
+                .label("Close")
+                .h(26.0)
+                .px(9.0)
+                .center()
+                .radius(13.0)
+                .fill(Color::WHITE.alpha(0.10))
+                .border(1.0, Color::WHITE.alpha(0.18))
+                .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Close))
+                .child(
+                    text("Close")
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(Color::WHITE),
+                ),
+        );
+
+    let mut list = col().key("ai-packs-list").w_full().grow(1.0).gap(10.0);
+
+    for spec in AiPackRegistry::catalog() {
+        let id = spec.id;
+        let slug = ai_pack_slug(id);
+        let status = statuses.get(&id).cloned().unwrap_or_default();
+        let is_installed = matches!(status, AiPackUiStatus::Installed(_));
+        let is_downloading = matches!(status, AiPackUiStatus::Downloading);
+
+        let (status_label, status_color, status_fill, status_border) = match &status {
+            AiPackUiStatus::Idle => (
+                "Built-in Offline + Pack".to_owned(),
+                Color::WHITE.alpha(0.76),
+                Color::WHITE.alpha(0.08),
+                Color::WHITE.alpha(0.16),
+            ),
+            AiPackUiStatus::Downloading => (
+                "Downloading…".to_owned(),
+                accent,
+                accent.alpha(0.16),
+                accent.alpha(0.65),
+            ),
+            AiPackUiStatus::Installed(bytes) => (
+                format!("Installed · {}", format_byte_size(*bytes)),
+                Color::srgb(0x4ADE80),
+                Color::srgb(0x4ADE80).alpha(0.14),
+                Color::srgb(0x4ADE80).alpha(0.55),
+            ),
+            AiPackUiStatus::Error(msg) => (
+                truncate_preview(msg, 28),
+                Color::srgb(0xF87171),
+                Color::srgb(0xEF4444).alpha(0.14),
+                Color::srgb(0xEF4444).alpha(0.45),
+            ),
+        };
+
+        let action_btn = if is_installed {
+            row()
+                .key(format!("ai-pack-remove-{slug}"))
+                .role("button")
+                .label("Remove")
+                .h(28.0)
+                .px(11.0)
+                .center()
+                .radius(9.0)
+                .fill(Color::srgb(0xEF4444).alpha(0.16))
+                .border(1.0, Color::srgb(0xEF4444).alpha(0.48))
+                .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Remove(id)))
+                .child(
+                    text("Remove")
+                        .font(TextStyle::new(10.0, 640.0))
+                        .color(Color::srgb(0xFCA5A5)),
+                )
+        } else if is_downloading {
+            row()
+                .key(format!("ai-pack-downloading-{slug}"))
+                .h(28.0)
+                .px(10.0)
+                .center()
+                .radius(9.0)
+                .fill(accent.alpha(0.14))
+                .border(1.0, accent.alpha(0.45))
+                .child(
+                    text("Downloading…")
+                        .font(TextStyle::new(9.5, 620.0))
+                        .color(accent),
+                )
+        } else {
+            row()
+                .key(format!("ai-pack-download-{slug}"))
+                .role("button")
+                .label("Download")
+                .h(28.0)
+                .px(11.0)
+                .center()
+                .radius(9.0)
+                .fill(accent.alpha(0.24))
+                .border(1.2, accent.alpha(0.84))
+                .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Download(id)))
+                .child(
+                    text("Download")
+                        .font(TextStyle::new(10.0, 660.0))
+                        .color(Color::WHITE),
+                )
+        };
+
+        let icon_color = if is_installed {
+            Color::srgb(0x4ADE80)
+        } else {
+            accent.alpha(0.92)
+        };
+
+        let card = col()
+            .key(format!("ai-pack-card-{slug}"))
+            .w_full()
+            .px(12.0)
+            .py(11.0)
+            .gap(8.0)
+            .radius(13.0)
+            .fill(if is_installed {
+                Color::srgb(0x4ADE80).alpha(0.06)
+            } else {
+                Color::WHITE.alpha(0.05)
+            })
+            .border(
+                1.0,
+                if is_installed {
+                    Color::srgb(0x4ADE80).alpha(0.32)
+                } else {
+                    Color::WHITE.alpha(0.11)
+                },
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(10.0)
+                    .child(
+                        el().size(32.0, 32.0)
+                            .center()
+                            .radius(9.0)
+                            .fill(icon_color.alpha(0.14))
+                            .border(1.0, icon_color.alpha(0.38))
+                            .child(
+                                canvas(slice_icon_shape(ai_pack_icon(id), icon_color))
+                                    .size(16.0, 16.0),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .gap(2.0)
+                            .child(
+                                row()
+                                    .w_full()
+                                    .center_y()
+                                    .gap(6.0)
+                                    .child(
+                                        text(spec.name)
+                                            .font(TextStyle::new(11.5, 680.0))
+                                            .color(Color::WHITE),
+                                    )
+                                    .child(
+                                        row()
+                                            .h(18.0)
+                                            .px(6.0)
+                                            .center()
+                                            .radius(6.0)
+                                            .fill(Color::WHITE.alpha(0.09))
+                                            .child(
+                                                text(format!("~{} MB", spec.approx_mb))
+                                                    .font(TextStyle::new(8.5, 640.0))
+                                                    .color(Color::WHITE.alpha(0.76)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                text(ai_pack_description(id))
+                                    .font(TextStyle::new(9.5, 480.0))
+                                    .color(Color::WHITE.alpha(0.58)),
+                            ),
+                    )
+                    .child(action_btn),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(
+                        row()
+                            .key(format!("ai-pack-status-{slug}"))
+                            .h(20.0)
+                            .px(8.0)
+                            .center()
+                            .radius(7.0)
+                            .fill(status_fill)
+                            .border(1.0, status_border)
+                            .child(
+                                text(status_label)
+                                    .font(TextStyle::new(9.0, 620.0))
+                                    .color(status_color),
+                            ),
+                    )
+                    .child(
+                        text(spec.model_filename)
+                            .font(TextStyle::new(8.5, 480.0))
+                            .color(Color::WHITE.alpha(0.42)),
+                    ),
+            );
+
+        list = list.child(card);
+    }
+
+    let footer = text("Built-in offline pipelines run immediately · Optional packs enhance accuracy")
+        .key("ai-packs-footer")
+        .font(TextStyle::new(9.5, 480.0))
+        .color(Color::WHITE.alpha(0.48));
+
+    el().key("ai-packs-panel-frame")
+        .w_full()
+        .h_full()
+        .px(8.0)
+        .py(8.0)
+        .child(
+            col()
+                .key("ai-packs-panel")
+                .w_full()
+                .h_full()
+                .px(18.0)
+                .py(16.0)
+                .gap(12.0)
+                .radius(20.0)
+                .fill(Color::srgb(0x0D111A).alpha(0.96))
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .child(header)
+                .child(list)
                 .child(footer),
         )
 }

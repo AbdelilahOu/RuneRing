@@ -5,14 +5,16 @@ mod panels;
 mod radial;
 mod shelf;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use dispatch::ToolParams;
 use panels::{
-    ActivePanel, ClipboardPanelAction, SLICE_ICON_PRESETS, SettingsPanelAction, SliceEditorAction,
-    SliceEditorState, ToolParamsAction, ToolParamsState, UpdateUiState, render_clipboard_panel,
-    render_settings_panel, render_slice_editor_panel, render_tool_params_panel,
+    ActivePanel, AiPackUiStatus, AiPacksPanelAction, ClipboardPanelAction, SLICE_ICON_PRESETS,
+    SettingsPanelAction, SliceEditorAction, SliceEditorState, ToolParamsAction, ToolParamsState,
+    UpdateUiState, render_ai_packs_panel, render_clipboard_panel, render_settings_panel,
+    render_slice_editor_panel, render_tool_params_panel,
 };
 use shelf::{FileShelfState, ShelfPanelAction, render_file_shelf_panel};
 use radial::look_renderer::RadialFxState;
@@ -36,8 +38,9 @@ use runering_core::{
     ToolId, load_rings_config, route_files, save_rings_config, step_overlay_phase,
 };
 use runering_workers::{
-    ApplyOutcome, DEFAULT_GITHUB_REPO, JobId, JobOutcome, JobStatus, ReleaseInfo, UndoStore,
-    UpdateCheckResult, WorkerPool, check_for_update, download_and_apply_update,
+    AiPackId, AiPackRegistry, AiPackStatus, ApplyOutcome, DEFAULT_GITHUB_REPO, JobId, JobOutcome,
+    JobStatus, ReleaseInfo, UndoStore, UpdateCheckResult, WorkerPool, check_for_update,
+    download_and_apply_update,
 };
 
 type EstimateInbox = Arc<Mutex<Vec<(u64, Result<u64, String>)>>>;
@@ -89,6 +92,9 @@ struct AppState {
     estimate_inbox: EstimateInbox,
     update_state: UpdateUiState,
     update_inbox: Arc<Mutex<Vec<UpdateUiState>>>,
+    ai_pack_registry: AiPackRegistry,
+    ai_pack_statuses: HashMap<AiPackId, AiPackUiStatus>,
+    ai_pack_inbox: Arc<Mutex<Vec<(AiPackId, AiPackUiStatus)>>>,
     cursor_ipc_enabled: bool,
     persist_enabled: bool,
     headless: bool,
@@ -222,6 +228,8 @@ impl Default for AppState {
         };
         let slices_len = config.slices_for(RingCategory::Images).len();
         let cursor_ipc_enabled = default_bridge().capabilities().cursor_ipc;
+        let ai_pack_registry = AiPackRegistry::default();
+        let ai_pack_statuses = initial_ai_pack_statuses(&ai_pack_registry);
         Self {
             phase: OverlayPhase::HoveringSlice(1),
             seq: Seq::new(),
@@ -254,6 +262,9 @@ impl Default for AppState {
             estimate_inbox: Arc::default(),
             update_state: UpdateUiState::Idle,
             update_inbox: Arc::default(),
+            ai_pack_registry,
+            ai_pack_statuses,
+            ai_pack_inbox: Arc::default(),
             cursor_ipc_enabled,
             persist_enabled,
             headless,
@@ -263,6 +274,18 @@ impl Default for AppState {
 
 fn default_rings_config_path() -> PathBuf {
     default_config_dir().join("rings.toml")
+}
+
+fn initial_ai_pack_statuses(registry: &AiPackRegistry) -> HashMap<AiPackId, AiPackUiStatus> {
+    let mut map = HashMap::new();
+    for spec in AiPackRegistry::catalog() {
+        let status = match registry.status(spec.id) {
+            AiPackStatus::NotInstalled => AiPackUiStatus::Idle,
+            AiPackStatus::Installed { bytes } => AiPackUiStatus::Installed(bytes),
+        };
+        map.insert(spec.id, status);
+    }
+    map
 }
 
 fn load_default_rings_config() -> (RingsConfig, Option<String>) {
@@ -327,6 +350,7 @@ impl AppState {
                 (456.0, h)
             }
             ActivePanel::ToolParams => (436.0, 410.0),
+            ActivePanel::AiPacks => (472.0, 440.0),
             ActivePanel::SliceEditor => {
                 let h = (345.0
                     + self.config.slices_for(self.slice_editor.category).len().min(8) as f32
@@ -951,6 +975,11 @@ impl AppState {
                 self.active_panel = ActivePanel::SliceEditor;
                 self.sync_overlay_size();
             }
+            SettingsPanelAction::OpenAiPacks => {
+                self.refresh_ai_pack_statuses();
+                self.active_panel = ActivePanel::AiPacks;
+                self.sync_overlay_size();
+            }
             SettingsPanelAction::ToggleAutoCheckUpdates => {
                 self.config.auto_check_updates = !self.config.auto_check_updates;
                 self.persist_rings_config_async();
@@ -1086,6 +1115,117 @@ impl AppState {
             self.update_state = state;
         }
         true
+    }
+
+    fn refresh_ai_pack_statuses(&mut self) {
+        for spec in AiPackRegistry::catalog() {
+            if matches!(
+                self.ai_pack_statuses.get(&spec.id),
+                Some(AiPackUiStatus::Downloading)
+            ) {
+                continue;
+            }
+            let status = match self.ai_pack_registry.status(spec.id) {
+                AiPackStatus::NotInstalled => AiPackUiStatus::Idle,
+                AiPackStatus::Installed { bytes } => AiPackUiStatus::Installed(bytes),
+            };
+            self.ai_pack_statuses.insert(spec.id, status);
+        }
+    }
+
+    fn drain_ai_pack_results(&mut self) -> bool {
+        let results: Vec<(AiPackId, AiPackUiStatus)> = match self.ai_pack_inbox.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return false,
+        };
+        if results.is_empty() {
+            return false;
+        }
+        for (id, status) in results {
+            self.ai_pack_statuses.insert(id, status);
+        }
+        true
+    }
+
+    fn handle_ai_packs_action(&mut self, action: AiPacksPanelAction) {
+        match action {
+            AiPacksPanelAction::Download(id) => {
+                if matches!(
+                    self.ai_pack_statuses.get(&id),
+                    Some(AiPackUiStatus::Downloading)
+                ) {
+                    return;
+                }
+                self.ai_pack_statuses.insert(id, AiPackUiStatus::Downloading);
+                let registry = self.ai_pack_registry.clone();
+                let inbox = self.ai_pack_inbox.clone();
+                let handles = self.handles.clone();
+                self.workers.submit(
+                    move || {
+                        let next = match registry.download_pack(id) {
+                            Ok(path) => {
+                                let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                                AiPackUiStatus::Installed(bytes)
+                            }
+                            Err(err) => AiPackUiStatus::Error(err.to_string()),
+                        };
+                        if let Ok(mut guard) = inbox.lock() {
+                            guard.push((id, next));
+                        }
+                        if let Ok(guard) = handles.lock() {
+                            if let Some(ring) = &guard.ring {
+                                ring.update(|state, _tx| {
+                                    state.drain_ai_pack_results();
+                                });
+                            }
+                        }
+                        Ok(JobOutcome {
+                            summary: String::new(),
+                            primary_output: None,
+                            undo_id: None,
+                        })
+                    },
+                    |_, _| {},
+                );
+            }
+            AiPacksPanelAction::Remove(id) => {
+                let registry = self.ai_pack_registry.clone();
+                let inbox = self.ai_pack_inbox.clone();
+                let handles = self.handles.clone();
+                self.workers.submit(
+                    move || {
+                        let next = match registry.remove_pack(id) {
+                            Ok(_) => AiPackUiStatus::Idle,
+                            Err(err) => AiPackUiStatus::Error(err.to_string()),
+                        };
+                        if let Ok(mut guard) = inbox.lock() {
+                            guard.push((id, next));
+                        }
+                        if let Ok(guard) = handles.lock() {
+                            if let Some(ring) = &guard.ring {
+                                ring.update(|state, _tx| {
+                                    state.drain_ai_pack_results();
+                                });
+                            }
+                        }
+                        Ok(JobOutcome {
+                            summary: String::new(),
+                            primary_output: None,
+                            undo_id: None,
+                        })
+                    },
+                    |_, _| {},
+                );
+            }
+            AiPacksPanelAction::BackToSettings => {
+                self.active_panel = ActivePanel::Settings;
+                self.sync_overlay_size();
+            }
+            AiPacksPanelAction::Close => {
+                self.active_panel = ActivePanel::None;
+                self.sync_overlay_size();
+            }
+        }
     }
 
     fn open_url_async(&self, url: String) {
@@ -1408,6 +1548,9 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if s.drain_update_results() {
         changed = true;
     }
+    if s.drain_ai_pack_results() {
+        changed = true;
+    }
     if s.clipboard_watch_enabled && !s.headless && now >= s.next_clipboard_poll {
         s.next_clipboard_poll = now + 2.0;
         tx.wake_at(s.next_clipboard_poll);
@@ -1578,6 +1721,22 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                     .fill(Color::TRANSPARENT)
                     .child(panel);
             }
+        }
+        ActivePanel::AiPacks => {
+            let panel = render_ai_packs_panel(
+                &s.ai_pack_statuses,
+                s.look,
+                |state: &mut AppState, act| {
+                    state.handle_ai_packs_action(act);
+                },
+            );
+            return el()
+                .key("runering-root")
+                .w_full()
+                .h_full()
+                .center()
+                .fill(Color::TRANSPARENT)
+                .child(panel);
         }
         ActivePanel::None => {}
     }
@@ -1926,6 +2085,23 @@ fn app_spec() -> AppSpec<AppState> {
                 tp.estimating = false;
                 s.tool_params = Some(tp);
                 s.active_panel = ActivePanel::ToolParams;
+            }),
+            ("ai-packs", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Glass,
+                    RingMaterial::Frosted,
+                    AccentColor::Amber,
+                    RingCategory::Images,
+                    None,
+                );
+                s.ai_pack_statuses
+                    .insert(AiPackId::BackgroundRemoval, AiPackUiStatus::Installed(184_549_376));
+                s.ai_pack_statuses
+                    .insert(AiPackId::PdfOcr, AiPackUiStatus::Idle);
+                s.ai_pack_statuses
+                    .insert(AiPackId::ShareSafelyPii, AiPackUiStatus::Idle);
+                s.active_panel = ActivePanel::AiPacks;
             }),
         ],
         on_key: Some(on_key),
@@ -2770,5 +2946,44 @@ mod tests {
             state.desired_overlay_size(),
             (492.0, (345.0 + files_len * 38.0).clamp(440.0, 620.0))
         );
+    }
+
+    #[test]
+    fn ai_packs_panel_opens_from_settings_and_sizes_responsively() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut state = AppState {
+            active_panel: ActivePanel::Settings,
+            ai_pack_registry: AiPackRegistry::new(dir.path()),
+            ..Default::default()
+        };
+
+        state.handle_settings_action(SettingsPanelAction::OpenAiPacks);
+        assert_eq!(state.active_panel, ActivePanel::AiPacks);
+        assert_eq!(state.desired_overlay_size(), (472.0, 440.0));
+
+        // Simulate pack installation in the isolated temp registry and verify refresh + remove.
+        let model_path = state.ai_pack_registry.model_path(AiPackId::PdfOcr);
+        std::fs::write(&model_path, b"test-ocr-pack-bytes").expect("write mock pack");
+        state.refresh_ai_pack_statuses();
+        assert_eq!(
+            state.ai_pack_statuses.get(&AiPackId::PdfOcr),
+            Some(&AiPackUiStatus::Installed(19))
+        );
+
+        state.handle_ai_packs_action(AiPacksPanelAction::Remove(AiPackId::PdfOcr));
+        for _ in 0..100 {
+            if state.drain_ai_pack_results() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            state.ai_pack_statuses.get(&AiPackId::PdfOcr),
+            Some(&AiPackUiStatus::Idle)
+        );
+        assert!(!model_path.exists());
+
+        state.handle_ai_packs_action(AiPacksPanelAction::BackToSettings);
+        assert_eq!(state.active_panel, ActivePanel::Settings);
     }
 }
