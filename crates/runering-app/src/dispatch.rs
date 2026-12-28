@@ -224,6 +224,7 @@ fn execute_builtin(
             };
             images::resize_image(input, width, height, undo)
         }
+        ToolId::ImageCollage => images::create_collage(inputs, 2, 12, undo),
         ToolId::ImageCrop => {
             let input = require_first(inputs, "Crop")?;
             images::crop_image(input, 0, 0, 512, 512, undo)
@@ -316,6 +317,24 @@ fn execute_builtin(
             primary_output: inputs.first().cloned(),
             undo_id: None,
         }),
+        ToolId::FileInfo => {
+            let input = require_first(inputs, "File Info")?;
+            let report = files::file_info(input)?;
+            Ok(JobOutcome {
+                summary: report.summary,
+                primary_output: Some(input.clone()),
+                undo_id: None,
+            })
+        }
+        ToolId::FileOrganizeFolder => {
+            let input = require_first(inputs, "Organize Folder")?;
+            let target_dir = if input.is_dir() {
+                input.as_path()
+            } else {
+                input.parent().unwrap_or(input.as_path())
+            };
+            files::organize_folder(target_dir, undo)
+        }
         ToolId::PdfMerge => pdf::merge_pdfs(inputs, undo),
         ToolId::PdfSplit => {
             let input = require_first(inputs, "PDF Split")?;
@@ -374,6 +393,15 @@ fn execute_builtin(
             };
             media::extract_audio(input, fmt, undo)
         }
+        ToolId::VideoRemoveAudio => {
+            let input = require_first(inputs, "Mute Video")?;
+            media::remove_audio(input, undo)
+        }
+        ToolId::VideoSaveFrames => {
+            let input = require_first(inputs, "Save Frames")?;
+            media::save_video_frames(input, 1.0, undo)
+        }
+        ToolId::VideoJoinClips => media::join_media_clips(inputs, undo),
         ToolId::VideoChangeSpeed => {
             let input = require_first(inputs, "Video Speed")?;
             let factor = match params {
