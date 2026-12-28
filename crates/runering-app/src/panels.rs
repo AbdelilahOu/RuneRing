@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rune::{Color, El, TextEdit, TextStyle, Tx, canvas, col, el, row, text, text_input};
+use rune::{Color, El, TextEdit, Tx, canvas, col, el, row, text, text_input};
 use runering_core::{
     AccentColor, ClipboardHistory, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
     ToolId,
@@ -10,8 +10,15 @@ use runering_workers::tools::media::AudioFormat;
 use runering_workers::updater::ReleaseInfo;
 use runering_workers::{AiPackId, AiPackRegistry};
 
+use crate::apple_theme::{
+    CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
+    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SEGMENT_THUMB, RADIUS_SHEET, RADIUS_TRACK,
+    SEGMENT_TRACK_BG, SHEET_BG, SPECULAR_RIM, SYSTEM_BLUE, SYSTEM_GREEN, SYSTEM_ORANGE,
+    SYSTEM_RED, active_segment_fill, badge, body, body_semibold, caption, on_accent_label,
+    section_label, subtitle, title,
+};
 use crate::dispatch::ToolParams;
-use crate::radial::look_renderer::{accent_to_color, slice_icon_shape};
+use crate::radial::look_renderer::slice_icon_shape;
 
 /// Selectable icon presets in the visual Slice Editor icon picker.
 pub const SLICE_ICON_PRESETS: [&str; 8] = [
@@ -84,6 +91,7 @@ pub enum UpdateUiState {
 pub enum SettingsPanelAction {
     SetStyle(RingStyle),
     SetMaterial(RingMaterial),
+    #[allow(dead_code)]
     SetAccent(AccentColor),
     OpenSliceEditor,
     OpenAiPacks,
@@ -220,28 +228,28 @@ fn truncate_preview(raw: &str, max_chars: usize) -> String {
     }
 }
 
-/// Renders the Starter Ring Clipboard History panel.
+/// Renders the Starter Ring Clipboard History macOS sheet.
 pub fn render_clipboard_panel<S: 'static>(
     history: &ClipboardHistory,
     watching: bool,
-    look: LookConfig,
+    _look: LookConfig,
     on_action: impl Fn(&mut S, ClipboardPanelAction, &mut Tx) + Copy + 'static,
 ) -> El {
-    let accent = accent_to_color(look.accent);
+    let accent = SYSTEM_BLUE;
     let ordered = history.search("");
     let total = ordered.len();
     let pinned_count = ordered.iter().filter(|e| e.pinned).count();
     let watch_color = if watching {
-        Color::srgb(0x4ADE80)
+        SYSTEM_GREEN
     } else {
-        Color::WHITE.alpha(0.50)
+        LABEL_SECONDARY
     };
 
     let header = row()
         .key("clipboard-header")
         .w_full()
         .center_y()
-        .gap(5.0)
+        .gap(6.0)
         .child(
             col()
                 .grow(1.0)
@@ -249,14 +257,14 @@ pub fn render_clipboard_panel<S: 'static>(
                 .child(
                     text("Clipboard")
                         .key("clipboard-title")
-                        .font(TextStyle::new(14.0, 680.0))
-                        .color(Color::WHITE),
+                        .font(title())
+                        .color(LABEL_PRIMARY),
                 )
                 .child(
                     text(format!("{total} items · {pinned_count} pinned"))
                         .key("clipboard-subtitle")
-                        .font(TextStyle::new(10.0, 500.0))
-                        .color(Color::WHITE.alpha(0.62)),
+                        .font(subtitle())
+                        .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -265,21 +273,21 @@ pub fn render_clipboard_panel<S: 'static>(
                 .role("button")
                 .label(if watching { "Watching" } else { "Paused" })
                 .h(26.0)
-                .px(8.0)
+                .px(9.0)
                 .gap(5.0)
                 .center()
-                .radius(13.0)
+                .radius(RADIUS_PILL)
                 .fill(if watching {
-                    watch_color.alpha(0.16)
+                    SYSTEM_GREEN.alpha(0.14)
                 } else {
-                    Color::WHITE.alpha(0.07)
+                    CONTROL_BG
                 })
                 .border(
                     1.0,
                     if watching {
-                        watch_color.alpha(0.68)
+                        SYSTEM_GREEN.alpha(0.45)
                     } else {
-                        Color::WHITE.alpha(0.18)
+                        HAIRLINE
                     },
                 )
                 .on_press(move |s: &mut S, tx: &mut Tx| {
@@ -287,16 +295,16 @@ pub fn render_clipboard_panel<S: 'static>(
                 })
                 .child(
                     el().size(6.0, 6.0)
-                        .radius(3.0)
+                        .radius(RADIUS_PILL)
                         .fill(watch_color),
                 )
                 .child(
                     text(if watching { "Watching" } else { "Paused" })
-                        .font(TextStyle::new(9.5, 640.0))
+                        .font(caption())
                         .color(if watching {
-                            watch_color
+                            SYSTEM_GREEN
                         } else {
-                            Color::WHITE.alpha(0.72)
+                            LABEL_SECONDARY
                         }),
                 ),
         )
@@ -306,18 +314,17 @@ pub fn render_clipboard_panel<S: 'static>(
                 .role("button")
                 .label("Capture")
                 .h(26.0)
-                .px(9.0)
+                .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(accent.alpha(0.20))
-                .border(1.0, accent.alpha(0.65))
+                .radius(RADIUS_PILL)
+                .fill(accent)
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, ClipboardPanelAction::Capture, tx)
                 })
                 .child(
                     text("Capture")
-                        .font(TextStyle::new(9.5, 640.0))
-                        .color(accent),
+                        .font(badge())
+                        .color(on_accent_label(accent)),
                 ),
         )
         .child(
@@ -326,18 +333,18 @@ pub fn render_clipboard_panel<S: 'static>(
                 .role("button")
                 .label("Close")
                 .h(26.0)
-                .px(9.0)
+                .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.10))
-                .border(1.0, Color::WHITE.alpha(0.18))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, ClipboardPanelAction::Close, tx)
                 })
                 .child(
                     text("Close")
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(Color::WHITE),
+                        .font(caption())
+                        .color(LABEL_PRIMARY),
                 ),
         );
 
@@ -349,30 +356,30 @@ pub fn render_clipboard_panel<S: 'static>(
                 .w_full()
                 .grow(1.0)
                 .center()
-                .radius(12.0)
-                .fill(Color::WHITE.alpha(0.04))
-                .border(1.0, Color::WHITE.alpha(0.08))
+                .radius(RADIUS_CARD)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
                 .child(
                     text("No clipboard items yet")
-                        .font(TextStyle::new(11.5, 500.0))
-                        .color(Color::WHITE.alpha(0.58)),
+                        .font(body())
+                        .color(LABEL_SECONDARY),
                 ),
         );
     } else {
         for entry in ordered.into_iter().take(6) {
             let entry_id = entry.id;
             let pinned = entry.pinned;
-            let preview = truncate_preview(&entry.content, 34);
+            let preview = truncate_preview(&entry.content, 30);
 
             let row_fill = if pinned {
-                accent.alpha(0.11)
+                accent.alpha(0.10)
             } else {
-                Color::WHITE.alpha(0.05)
+                CARD_BG
             };
             let row_border = if pinned {
-                accent.alpha(0.45)
+                accent.alpha(0.36)
             } else {
-                Color::WHITE.alpha(0.10)
+                HAIRLINE
             };
 
             let item_row = row()
@@ -382,25 +389,25 @@ pub fn render_clipboard_panel<S: 'static>(
                 .px(10.0)
                 .gap(8.0)
                 .center_y()
-                .radius(11.0)
+                .radius(RADIUS_CARD)
                 .fill(row_fill)
                 .border(1.0, row_border)
                 .child(
                     row()
                         .key(format!("clip-tag-{entry_id}"))
-                        .w(36.0)
+                        .w(38.0)
                         .h(20.0)
                         .center()
                         .radius(6.0)
                         .fill(if pinned {
-                            accent.alpha(0.24)
+                            accent.alpha(0.20)
                         } else {
-                            Color::WHITE.alpha(0.10)
+                            CONTROL_BG
                         })
                         .child(
                             text(entry.kind.tag())
-                                .font(TextStyle::new(9.0, 680.0))
-                                .color(if pinned { accent } else { Color::WHITE.alpha(0.84) }),
+                                .font(badge())
+                                .color(if pinned { accent } else { LABEL_SECONDARY }),
                         ),
                 )
                 .child(
@@ -408,8 +415,8 @@ pub fn render_clipboard_panel<S: 'static>(
                         .grow(1.0)
                         .child(
                             text(preview)
-                                .font(TextStyle::new(11.0, 540.0))
-                                .color(Color::WHITE.alpha(0.94)),
+                                .font(body())
+                                .color(LABEL_PRIMARY),
                         ),
                 )
                 .child(
@@ -420,18 +427,18 @@ pub fn render_clipboard_panel<S: 'static>(
                         .h(24.0)
                         .px(8.0)
                         .center()
-                        .radius(8.0)
+                        .radius(RADIUS_CONTROL)
                         .fill(if pinned {
-                            accent.alpha(0.24)
+                            accent.alpha(0.20)
                         } else {
-                            Color::WHITE.alpha(0.08)
+                            CONTROL_BG
                         })
                         .border(
                             1.0,
                             if pinned {
-                                accent.alpha(0.75)
+                                accent.alpha(0.55)
                             } else {
-                                Color::WHITE.alpha(0.16)
+                                HAIRLINE
                             },
                         )
                         .on_press(move |s: &mut S, tx: &mut Tx| {
@@ -439,8 +446,8 @@ pub fn render_clipboard_panel<S: 'static>(
                         })
                         .child(
                             text(if pinned { "Pinned" } else { "Pin" })
-                                .font(TextStyle::new(9.5, 620.0))
-                                .color(if pinned { accent } else { Color::WHITE.alpha(0.82) }),
+                                .font(badge())
+                                .color(if pinned { accent } else { LABEL_SECONDARY }),
                         ),
                 )
                 .child(
@@ -449,18 +456,18 @@ pub fn render_clipboard_panel<S: 'static>(
                         .role("button")
                         .label("Copy")
                         .h(24.0)
-                        .px(8.0)
+                        .px(9.0)
                         .center()
-                        .radius(8.0)
-                        .fill(Color::WHITE.alpha(0.12))
-                        .border(1.0, Color::WHITE.alpha(0.22))
+                        .radius(RADIUS_CONTROL)
+                        .fill(CONTROL_BG)
+                        .border(1.0, SPECULAR_RIM)
                         .on_press(move |s: &mut S, tx: &mut Tx| {
                             on_action(s, ClipboardPanelAction::Copy(entry_id), tx)
                         })
                         .child(
                             text("Copy")
-                                .font(TextStyle::new(9.5, 620.0))
-                                .color(Color::WHITE),
+                                .font(badge())
+                                .color(LABEL_PRIMARY),
                         ),
                 );
 
@@ -470,8 +477,8 @@ pub fn render_clipboard_panel<S: 'static>(
 
     let footer = text("Pinned items stay preserved across history eviction · Esc to close")
         .key("clipboard-footer")
-        .font(TextStyle::new(9.5, 480.0))
-        .color(Color::WHITE.alpha(0.48));
+        .font(caption())
+        .color(LABEL_TERTIARY);
 
     el().key("clipboard-panel-frame")
         .w_full()
@@ -486,16 +493,16 @@ pub fn render_clipboard_panel<S: 'static>(
                 .px(18.0)
                 .py(16.0)
                 .gap(12.0)
-                .radius(20.0)
-                .fill(Color::srgb(0x0D111A).alpha(0.96))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .radius(RADIUS_SHEET)
+                .fill(SHEET_BG)
+                .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(list)
                 .child(footer),
         )
 }
 
-/// Renders the Starter Ring Settings panel with live Style, Material, Accent, and Update controls.
+/// Renders the macOS System Settings–inspired Ring Settings sheet.
 pub fn render_settings_panel<S: 'static>(
     look: LookConfig,
     current_version: &str,
@@ -503,28 +510,28 @@ pub fn render_settings_panel<S: 'static>(
     update_state: &UpdateUiState,
     on_action: impl Fn(&mut S, SettingsPanelAction) + Copy + 'static,
 ) -> El {
-    let accent = accent_to_color(look.accent);
+    let accent = SYSTEM_BLUE;
 
     let header = row()
         .key("settings-header")
         .w_full()
         .center_y()
-        .gap(5.0)
+        .gap(6.0)
         .child(
             col()
                 .grow(1.0)
-                .gap(2.0)
+                .gap(1.5)
                 .child(
                     text("Ring Settings")
                         .key("settings-title")
-                        .font(TextStyle::new(14.0, 700.0))
-                        .color(Color::WHITE),
+                        .font(title())
+                        .color(LABEL_PRIMARY),
                 )
                 .child(
-                    text("Live Look & Material")
+                    text("Appearance & Updates")
                         .key("settings-subtitle")
-                        .font(TextStyle::new(9.5, 500.0))
-                        .color(Color::WHITE.alpha(0.62)),
+                        .font(subtitle())
+                        .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -533,16 +540,16 @@ pub fn render_settings_panel<S: 'static>(
                 .role("button")
                 .label("AI Packs")
                 .h(26.0)
-                .px(8.0)
+                .px(9.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::srgb(0x4ADE80).alpha(0.15))
-                .border(1.0, Color::srgb(0x4ADE80).alpha(0.55))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, HAIRLINE)
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenAiPacks))
                 .child(
                     text("AI Packs")
-                        .font(TextStyle::new(9.5, 640.0))
-                        .color(Color::srgb(0x4ADE80)),
+                        .font(caption())
+                        .color(LABEL_PRIMARY),
                 ),
         )
         .child(
@@ -551,16 +558,16 @@ pub fn render_settings_panel<S: 'static>(
                 .role("button")
                 .label("Edit Slices")
                 .h(26.0)
-                .px(8.0)
+                .px(9.0)
                 .center()
-                .radius(13.0)
-                .fill(accent.alpha(0.20))
-                .border(1.0, accent.alpha(0.65))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, HAIRLINE)
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenSliceEditor))
                 .child(
                     text("Edit Slices")
-                        .font(TextStyle::new(9.5, 640.0))
-                        .color(accent),
+                        .font(caption())
+                        .color(LABEL_PRIMARY),
                 ),
         )
         .child(
@@ -569,210 +576,145 @@ pub fn render_settings_panel<S: 'static>(
                 .role("button")
                 .label("Close")
                 .h(26.0)
-                .px(8.0)
+                .px(9.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.10))
-                .border(1.0, Color::WHITE.alpha(0.18))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::Close))
                 .child(
                     text("Close")
-                        .font(TextStyle::new(9.5, 600.0))
-                        .color(Color::WHITE),
+                        .font(caption())
+                        .color(LABEL_PRIMARY),
                 ),
         );
 
     let preview_banner = row()
         .key("settings-live-preview")
         .w_full()
-        .h(34.0)
+        .h(36.0)
         .px(12.0)
-        .gap(10.0)
+        .gap(9.0)
         .center_y()
-        .radius(11.0)
-        .fill(accent.alpha(0.12))
-        .border(1.0, accent.alpha(0.50))
+        .radius(RADIUS_CARD)
+        .fill(CARD_BG)
+        .border(1.0, HAIRLINE)
         .child(
             el().key("settings-preview-dot")
-                .size(11.0, 11.0)
-                .radius(5.5)
+                .size(9.0, 9.0)
+                .radius(RADIUS_PILL)
                 .fill(accent),
         )
         .child(
-            text(format!(
-                "{} · {} · {}",
-                look.style.name(),
-                look.material.name(),
-                look.accent.name()
-            ))
-            .key("settings-preview-label")
-            .font(TextStyle::new(11.0, 620.0))
-            .color(Color::WHITE),
+            text(format!("{} · {}", look.style.name(), look.material.name()))
+                .key("settings-preview-label")
+                .font(body_semibold())
+                .color(LABEL_PRIMARY),
         );
 
-    // Style selector row (compact pills for all 5 Luma Ring styles)
-    let mut style_row = row().key("settings-style-row").w_full().gap(6.0);
+    // macOS Recessed Segmented Control for STYLE
+    let mut style_track = row()
+        .key("settings-style-row")
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(2.0)
+        .radius(RADIUS_TRACK)
+        .fill(SEGMENT_TRACK_BG)
+        .border(1.0, HAIRLINE);
     for style in RingStyle::ALL {
         let active = look.style == style;
-        style_row = style_row.child(
-            row()
-                .key(format!("style-opt-{}", style.name().to_ascii_lowercase()))
-                .role("button")
-                .label(style.name())
-                .grow(1.0)
-                .h(30.0)
-                .px(4.0)
-                .center()
-                .radius(9.0)
-                .fill(if active {
-                    accent.alpha(0.24)
-                } else {
-                    Color::WHITE.alpha(0.06)
-                })
-                .border(
-                    if active { 1.4 } else { 1.0 },
-                    if active {
-                        accent.alpha(0.88)
-                    } else {
-                        Color::WHITE.alpha(0.14)
-                    },
-                )
-                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::SetStyle(style)))
-                .child(
-                    text(style.name())
-                        .font(TextStyle::new(10.0, if active { 680.0 } else { 540.0 }))
-                        .color(if active { Color::WHITE } else { Color::WHITE.alpha(0.76) }),
-                ),
-        );
+        let mut seg = row()
+            .key(format!("style-opt-{}", style.name().to_ascii_lowercase()))
+            .role("button")
+            .label(style.name())
+            .grow(1.0)
+            .h(28.0)
+            .px(4.0)
+            .center()
+            .radius(RADIUS_SEGMENT_THUMB)
+            .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::SetStyle(style)))
+            .child(
+                text(style.name())
+                    .font(if active { badge() } else { caption() })
+                    .color(if active { LABEL_PRIMARY } else { LABEL_SECONDARY }),
+            );
+        if active {
+            seg = seg
+                .fill(active_segment_fill(accent))
+                .border(1.0, SPECULAR_RIM);
+        }
+        style_track = style_track.child(seg);
     }
 
-    // Material selector row
-    let mut material_row = row().key("settings-material-row").w_full().gap(8.0);
+    // macOS Recessed Segmented Control for MATERIAL
+    let mut material_track = row()
+        .key("settings-material-row")
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(2.0)
+        .radius(RADIUS_TRACK)
+        .fill(SEGMENT_TRACK_BG)
+        .border(1.0, HAIRLINE);
     for material in RingMaterial::ALL {
         let active = look.material == material;
-        material_row = material_row.child(
-            row()
-                .key(format!(
-                    "material-opt-{}",
-                    material.name().to_ascii_lowercase()
-                ))
-                .role("button")
-                .label(material.name())
-                .grow(1.0)
-                .h(30.0)
-                .center()
-                .radius(9.0)
-                .fill(if active {
-                    accent.alpha(0.24)
-                } else {
-                    Color::WHITE.alpha(0.06)
-                })
-                .border(
-                    if active { 1.4 } else { 1.0 },
-                    if active {
-                        accent.alpha(0.88)
-                    } else {
-                        Color::WHITE.alpha(0.14)
-                    },
-                )
-                .on_press(move |s: &mut S| {
-                    on_action(s, SettingsPanelAction::SetMaterial(material))
-                })
-                .child(
-                    text(material.name())
-                        .font(TextStyle::new(10.5, if active { 680.0 } else { 540.0 }))
-                        .color(if active { Color::WHITE } else { Color::WHITE.alpha(0.76) }),
-                ),
-        );
+        let mut seg = row()
+            .key(format!(
+                "material-opt-{}",
+                material.name().to_ascii_lowercase()
+            ))
+            .role("button")
+            .label(material.name())
+            .grow(1.0)
+            .h(28.0)
+            .center()
+            .radius(RADIUS_SEGMENT_THUMB)
+            .on_press(move |s: &mut S| {
+                on_action(s, SettingsPanelAction::SetMaterial(material))
+            })
+            .child(
+                text(material.name())
+                    .font(if active { badge() } else { caption() })
+                    .color(if active { LABEL_PRIMARY } else { LABEL_SECONDARY }),
+            );
+        if active {
+            seg = seg
+                .fill(active_segment_fill(accent))
+                .border(1.0, SPECULAR_RIM);
+        }
+        material_track = material_track.child(seg);
     }
 
-    // Accent swatches row
-    let presets = [
-        AccentColor::White,
-        AccentColor::Champagne,
-        AccentColor::Amber,
-        AccentColor::Ice,
-    ];
-    let mut accent_row = row().key("settings-accent-row").w_full().gap(8.0);
-    for preset in presets {
-        let active = look.accent == preset;
-        let swatch_color = accent_to_color(preset);
-        accent_row = accent_row.child(
-            col()
-                .key(format!(
-                    "accent-opt-{}",
-                    preset.name().to_ascii_lowercase()
-                ))
-                .role("button")
-                .label(preset.name())
-                .grow(1.0)
-                .h(46.0)
-                .center()
-                .gap(4.0)
-                .radius(10.0)
-                .fill(if active {
-                    swatch_color.alpha(0.20)
-                } else {
-                    Color::WHITE.alpha(0.05)
-                })
-                .border(
-                    if active { 1.5 } else { 1.0 },
-                    if active {
-                        swatch_color.alpha(0.92)
-                    } else {
-                        Color::WHITE.alpha(0.14)
-                    },
-                )
-                .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::SetAccent(preset)))
-                .child(
-                    el().size(14.0, 14.0)
-                        .radius(7.0)
-                        .fill(swatch_color)
-                        .border(1.0, Color::WHITE.alpha(0.35)),
-                )
-                .child(
-                    text(preset.name())
-                        .font(TextStyle::new(9.5, if active { 660.0 } else { 520.0 }))
-                        .color(if active { Color::WHITE } else { Color::WHITE.alpha(0.74) }),
-                ),
-        );
-    }
-
-    // Compact UPDATES section
+    // Grouped UPDATES card
     let (status_text, status_color) = match update_state {
-        UpdateUiState::Idle => ("Ready to check".to_owned(), Color::WHITE.alpha(0.62)),
+        UpdateUiState::Idle => ("Ready to check".to_owned(), LABEL_SECONDARY),
         UpdateUiState::Checking => ("Checking for updates…".to_owned(), accent),
-        UpdateUiState::UpToDate => ("Up to date".to_owned(), Color::srgb(0x4ADE80)),
-        UpdateUiState::Available(rel) => (
-            format!("Update v{} available", rel.version),
-            accent,
-        ),
+        UpdateUiState::UpToDate => ("Up to date".to_owned(), SYSTEM_GREEN),
+        UpdateUiState::Available(rel) => (format!("Update v{} available", rel.version), accent),
         UpdateUiState::Installing => ("Installing update…".to_owned(), accent),
         UpdateUiState::Installed { version } => (
             format!("Updated to v{version} · restart to apply"),
-            Color::srgb(0x4ADE80),
+            SYSTEM_GREEN,
         ),
         UpdateUiState::PackageManaged { version, .. } => (
             format!("v{version} available (package-managed)"),
-            Color::srgb(0xFBBF24),
+            SYSTEM_ORANGE,
         ),
-        UpdateUiState::Error(msg) => (
-            truncate_preview(msg, 34),
-            Color::srgb(0xF87171),
-        ),
+        UpdateUiState::Error(msg) => (truncate_preview(msg, 32), SYSTEM_RED),
     };
 
     let auto_color = if auto_check_updates {
-        Color::srgb(0x4ADE80)
+        SYSTEM_GREEN
     } else {
-        Color::WHITE.alpha(0.50)
+        LABEL_SECONDARY
     };
 
     let mut update_actions = row()
         .key("settings-updates-actions")
         .w_full()
         .center_y()
-        .gap(6.0)
+        .gap(8.0)
         .child(
             row()
                 .key("settings-auto-update-btn")
@@ -782,39 +724,39 @@ pub fn render_settings_panel<S: 'static>(
                 } else {
                     "Auto: Off"
                 })
-                .h(26.0)
-                .px(9.0)
-                .gap(5.0)
+                .h(28.0)
+                .px(10.0)
+                .gap(6.0)
                 .center()
-                .radius(9.0)
+                .radius(RADIUS_CONTROL)
                 .fill(if auto_check_updates {
-                    auto_color.alpha(0.15)
+                    SYSTEM_GREEN.alpha(0.14)
                 } else {
-                    Color::WHITE.alpha(0.06)
+                    CONTROL_BG
                 })
                 .border(
                     1.0,
                     if auto_check_updates {
-                        auto_color.alpha(0.65)
+                        SYSTEM_GREEN.alpha(0.45)
                     } else {
-                        Color::WHITE.alpha(0.16)
+                        HAIRLINE
                     },
                 )
                 .on_press(move |s: &mut S| {
                     on_action(s, SettingsPanelAction::ToggleAutoCheckUpdates)
                 })
-                .child(el().size(6.0, 6.0).radius(3.0).fill(auto_color))
+                .child(el().size(6.0, 6.0).radius(RADIUS_PILL).fill(auto_color))
                 .child(
                     text(if auto_check_updates {
                         "Auto: On"
                     } else {
                         "Auto: Off"
                     })
-                    .font(TextStyle::new(9.5, 640.0))
+                    .font(badge())
                     .color(if auto_check_updates {
-                        auto_color
+                        SYSTEM_GREEN
                     } else {
-                        Color::WHITE.alpha(0.72)
+                        LABEL_SECONDARY
                     }),
                 ),
         )
@@ -823,17 +765,17 @@ pub fn render_settings_panel<S: 'static>(
                 .key("settings-check-updates-btn")
                 .role("button")
                 .label("Check")
-                .h(26.0)
-                .px(10.0)
+                .h(28.0)
+                .px(12.0)
                 .center()
-                .radius(9.0)
-                .fill(Color::WHITE.alpha(0.10))
-                .border(1.0, Color::WHITE.alpha(0.18))
+                .radius(RADIUS_CONTROL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::CheckForUpdates))
                 .child(
                     text("Check")
-                        .font(TextStyle::new(9.5, 620.0))
-                        .color(Color::WHITE),
+                        .font(badge())
+                        .color(LABEL_PRIMARY),
                 ),
         );
 
@@ -845,17 +787,16 @@ pub fn render_settings_panel<S: 'static>(
                     .role("button")
                     .label(format!("Install v{}", rel.version))
                     .grow(1.0)
-                    .h(26.0)
-                    .px(10.0)
+                    .h(28.0)
+                    .px(12.0)
                     .center()
-                    .radius(9.0)
-                    .fill(accent.alpha(0.24))
-                    .border(1.2, accent.alpha(0.88))
+                    .radius(RADIUS_CONTROL)
+                    .fill(accent)
                     .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::InstallUpdate))
                     .child(
                         text(format!("Install v{}", rel.version))
-                            .font(TextStyle::new(9.5, 680.0))
-                            .color(Color::WHITE),
+                            .font(badge())
+                            .color(on_accent_label(accent)),
                     ),
             );
         }
@@ -866,17 +807,16 @@ pub fn render_settings_panel<S: 'static>(
                     .role("button")
                     .label("Open Release")
                     .grow(1.0)
-                    .h(26.0)
-                    .px(10.0)
+                    .h(28.0)
+                    .px(12.0)
                     .center()
-                    .radius(9.0)
-                    .fill(accent.alpha(0.20))
-                    .border(1.0, accent.alpha(0.75))
+                    .radius(RADIUS_CONTROL)
+                    .fill(accent)
                     .on_press(move |s: &mut S| on_action(s, SettingsPanelAction::OpenReleaseUrl))
                     .child(
                         text("Open Release")
-                            .font(TextStyle::new(9.5, 660.0))
-                            .color(accent),
+                            .font(badge())
+                            .color(on_accent_label(accent)),
                     ),
             );
         }
@@ -886,12 +826,12 @@ pub fn render_settings_panel<S: 'static>(
     let updates_card = col()
         .key("settings-updates-card")
         .w_full()
-        .px(10.0)
-        .py(8.0)
-        .gap(7.0)
-        .radius(11.0)
-        .fill(Color::WHITE.alpha(0.05))
-        .border(1.0, Color::WHITE.alpha(0.11))
+        .px(12.0)
+        .py(10.0)
+        .gap(8.0)
+        .radius(RADIUS_CARD)
+        .fill(CARD_BG)
+        .border(1.0, HAIRLINE)
         .child(
             row()
                 .key("settings-updates-status-row")
@@ -901,30 +841,30 @@ pub fn render_settings_panel<S: 'static>(
                 .child(
                     row()
                         .key("settings-version-pill")
-                        .h(18.0)
-                        .px(6.0)
+                        .h(20.0)
+                        .px(7.0)
                         .center()
                         .radius(6.0)
-                        .fill(Color::WHITE.alpha(0.10))
+                        .fill(CONTROL_BG)
                         .child(
                             text(format!("v{current_version}"))
-                                .font(TextStyle::new(9.0, 680.0))
-                                .color(Color::WHITE.alpha(0.88)),
+                                .font(badge())
+                                .color(LABEL_PRIMARY),
                         ),
                 )
                 .child(
                     text(status_text)
                         .key("settings-updates-status-text")
-                        .font(TextStyle::new(10.0, 580.0))
+                        .font(caption())
                         .color(status_color),
                 ),
         )
         .child(update_actions);
 
-    let footer = text("Shortcuts: S style · M material · A accent · Esc close")
+    let footer = text("Shortcuts: S style · M material · Esc close")
         .key("settings-footer")
-        .font(TextStyle::new(9.5, 480.0))
-        .color(Color::WHITE.alpha(0.48));
+        .font(caption())
+        .color(LABEL_TERTIARY);
 
     el().key("settings-panel-frame")
         .w_full()
@@ -939,9 +879,9 @@ pub fn render_settings_panel<S: 'static>(
                 .px(18.0)
                 .py(16.0)
                 .gap(12.0)
-                .radius(20.0)
-                .fill(Color::srgb(0x0D111A).alpha(0.96))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .radius(RADIUS_SHEET)
+                .fill(SHEET_BG)
+                .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(preview_banner)
                 .child(
@@ -950,10 +890,10 @@ pub fn render_settings_panel<S: 'static>(
                         .gap(6.0)
                         .child(
                             text("STYLE")
-                                .font(TextStyle::new(9.5, 680.0))
-                                .color(Color::WHITE.alpha(0.55)),
+                                .font(section_label())
+                                .color(LABEL_SECONDARY),
                         )
-                        .child(style_row),
+                        .child(style_track),
                 )
                 .child(
                     col()
@@ -961,21 +901,10 @@ pub fn render_settings_panel<S: 'static>(
                         .gap(6.0)
                         .child(
                             text("MATERIAL")
-                                .font(TextStyle::new(9.5, 680.0))
-                                .color(Color::WHITE.alpha(0.55)),
+                                .font(section_label())
+                                .color(LABEL_SECONDARY),
                         )
-                        .child(material_row),
-                )
-                .child(
-                    col()
-                        .w_full()
-                        .gap(6.0)
-                        .child(
-                            text("ACCENT")
-                                .font(TextStyle::new(9.5, 680.0))
-                                .color(Color::WHITE.alpha(0.55)),
-                        )
-                        .child(accent_row),
+                        .child(material_track),
                 )
                 .child(
                     col()
@@ -983,8 +912,8 @@ pub fn render_settings_panel<S: 'static>(
                         .gap(6.0)
                         .child(
                             text("UPDATES")
-                                .font(TextStyle::new(9.5, 680.0))
-                                .color(Color::WHITE.alpha(0.55)),
+                                .font(section_label())
+                                .color(LABEL_SECONDARY),
                         )
                         .child(updates_card),
                 )
@@ -1010,7 +939,7 @@ fn tool_params_heading(tool: ToolId, fallback: &str) -> String {
     }
 }
 
-fn param_pill<S: 'static>(
+fn param_segment<S: 'static>(
     key: String,
     label: &'static str,
     active: bool,
@@ -1018,51 +947,44 @@ fn param_pill<S: 'static>(
     action: ToolParamsAction,
     on_action: impl Fn(&mut S, ToolParamsAction, &mut Tx) + Copy + 'static,
 ) -> El {
-    row()
+    let mut seg = row()
         .key(key)
         .role("button")
         .label(label)
         .grow(1.0)
-        .h(36.0)
+        .h(30.0)
         .px(6.0)
         .center()
-        .radius(10.0)
-        .fill(if active {
-            accent.alpha(0.24)
-        } else {
-            Color::WHITE.alpha(0.06)
-        })
-        .border(
-            if active { 1.4 } else { 1.0 },
-            if active {
-                accent.alpha(0.88)
-            } else {
-                Color::WHITE.alpha(0.14)
-            },
-        )
+        .radius(RADIUS_SEGMENT_THUMB)
         .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, action.clone(), tx))
         .child(
             text(label)
-                .font(TextStyle::new(11.0, if active { 680.0 } else { 540.0 }))
+                .font(if active { body_semibold() } else { body() })
                 .color(if active {
-                    Color::WHITE
+                    LABEL_PRIMARY
                 } else {
-                    Color::WHITE.alpha(0.78)
+                    LABEL_SECONDARY
                 }),
-        )
+        );
+    if active {
+        seg = seg
+            .fill(active_segment_fill(accent))
+            .border(1.0, SPECULAR_RIM);
+    }
+    seg
 }
 
-/// Renders the inline Tool Parameters panel (`ActivePanel::ToolParams`).
+/// Renders the inline Tool Parameters macOS sheet (`ActivePanel::ToolParams`).
 pub fn render_tool_params_panel<S: 'static>(
     tp: &ToolParamsState,
     input_hint: &str,
-    look: LookConfig,
+    _look: LookConfig,
     get_rename_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, ToolParamsAction, &mut Tx) + Copy + 'static,
 ) -> El {
-    let accent = accent_to_color(look.accent);
+    let accent = SYSTEM_BLUE;
     let heading = tool_params_heading(tp.tool, &tp.label);
-    let subtitle = truncate_preview(input_hint, 36);
+    let subtitle_text = truncate_preview(input_hint, 36);
 
     let header = row()
         .key("tool-params-header")
@@ -1076,14 +998,14 @@ pub fn render_tool_params_panel<S: 'static>(
                 .child(
                     text(heading)
                         .key("tool-params-title")
-                        .font(TextStyle::new(14.5, 700.0))
-                        .color(Color::WHITE),
+                        .font(title())
+                        .color(LABEL_PRIMARY),
                 )
                 .child(
-                    text(subtitle)
+                    text(subtitle_text)
                         .key("tool-params-subtitle")
-                        .font(TextStyle::new(10.0, 500.0))
-                        .color(Color::WHITE.alpha(0.62)),
+                        .font(subtitle())
+                        .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -1094,24 +1016,32 @@ pub fn render_tool_params_panel<S: 'static>(
                 .h(26.0)
                 .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.10))
-                .border(1.0, Color::WHITE.alpha(0.18))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, ToolParamsAction::Cancel, tx)
                 })
                 .child(
                     text("Close")
-                        .font(TextStyle::new(10.5, 600.0))
-                        .color(Color::WHITE),
+                        .font(caption())
+                        .color(LABEL_PRIMARY),
                 ),
         );
 
-    let body = match &tp.params {
+    let body_el = match &tp.params {
         ToolParams::ImageCompress { quality } => {
-            let mut q_row = row().key("tp-quality-row").w_full().gap(8.0);
+            let mut q_track = row()
+                .key("tp-quality-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
             for (q, lbl) in [(60u8, "60"), (75, "75"), (85, "85"), (92, "92")] {
-                q_row = q_row.child(param_pill(
+                q_track = q_track.child(param_segment(
                     format!("tp-quality-{q}"),
                     lbl,
                     *quality == q,
@@ -1137,31 +1067,31 @@ pub fn render_tool_params_panel<S: 'static>(
                 .px(14.0)
                 .py(12.0)
                 .gap(5.0)
-                .radius(13.0)
-                .fill(accent.alpha(0.11))
-                .border(1.0, accent.alpha(0.48))
+                .radius(RADIUS_CARD)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
                 .child(
                     row()
                         .w_full()
                         .center_y()
                         .gap(8.0)
                         .child(
-                            el().size(9.0, 9.0)
-                                .radius(4.5)
+                            el().size(8.0, 8.0)
+                                .radius(RADIUS_PILL)
                                 .fill(accent),
                         )
                         .child(
                             text(estimate_text)
                                 .key("tool-params-estimate-value")
-                                .font(TextStyle::new(13.0, 680.0))
-                                .color(Color::WHITE),
+                                .font(body_semibold())
+                                .color(LABEL_PRIMARY),
                         ),
                 )
                 .child(
                     text(orig_sub)
                         .key("tool-params-estimate-sub")
-                        .font(TextStyle::new(10.0, 500.0))
-                        .color(Color::WHITE.alpha(0.62)),
+                        .font(caption())
+                        .color(LABEL_SECONDARY),
                 );
 
             col()
@@ -1173,10 +1103,10 @@ pub fn render_tool_params_panel<S: 'static>(
                         .gap(6.0)
                         .child(
                             text("QUALITY PRESET")
-                                .font(TextStyle::new(9.5, 680.0))
-                                .color(Color::WHITE.alpha(0.55)),
+                                .font(section_label())
+                                .color(LABEL_SECONDARY),
                         )
-                        .child(q_row),
+                        .child(q_track),
                 )
                 .child(estimate_card)
         }
@@ -1185,8 +1115,13 @@ pub fn render_tool_params_panel<S: 'static>(
             let row_top = row()
                 .key("tp-resize-row-0")
                 .w_full()
-                .gap(8.0)
-                .child(param_pill(
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE)
+                .child(param_segment(
                     "tp-resize-1920x1080".to_owned(),
                     "1920×1080",
                     *width == 1920 && *height == 1080,
@@ -1194,7 +1129,7 @@ pub fn render_tool_params_panel<S: 'static>(
                     ToolParamsAction::SetResize(1920, 1080),
                     on_action,
                 ))
-                .child(param_pill(
+                .child(param_segment(
                     "tp-resize-1280x720".to_owned(),
                     "1280×720",
                     *width == 1280 && *height == 720,
@@ -1205,8 +1140,13 @@ pub fn render_tool_params_panel<S: 'static>(
             let row_bot = row()
                 .key("tp-resize-row-1")
                 .w_full()
-                .gap(8.0)
-                .child(param_pill(
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE)
+                .child(param_segment(
                     "tp-resize-1024x1024".to_owned(),
                     "1024×1024",
                     *width == 1024 && *height == 1024,
@@ -1214,7 +1154,7 @@ pub fn render_tool_params_panel<S: 'static>(
                     ToolParamsAction::SetResize(1024, 1024),
                     on_action,
                 ))
-                .child(param_pill(
+                .child(param_segment(
                     "tp-resize-800x600".to_owned(),
                     "800×600",
                     *width == 800 && *height == 600,
@@ -1228,21 +1168,29 @@ pub fn render_tool_params_panel<S: 'static>(
                 .gap(8.0)
                 .child(
                     text("TARGET DIMENSIONS")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(section_label())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(row_top)
                 .child(row_bot)
         }
 
         ToolParams::ImageConvert { target } => {
-            let mut fmt_row = row().key("tp-img-format-row").w_full().gap(8.0);
+            let mut fmt_row = row()
+                .key("tp-img-format-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
             for (fmt, lbl) in [
                 (ImageFormatTarget::Png, "PNG"),
                 (ImageFormatTarget::Jpg, "JPG"),
                 (ImageFormatTarget::Webp, "WebP"),
             ] {
-                fmt_row = fmt_row.child(param_pill(
+                fmt_row = fmt_row.child(param_segment(
                     format!("tp-img-fmt-{}", lbl.to_ascii_lowercase()),
                     lbl,
                     *target == fmt,
@@ -1256,16 +1204,24 @@ pub fn render_tool_params_panel<S: 'static>(
                 .gap(6.0)
                 .child(
                     text("OUTPUT FORMAT")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(section_label())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(fmt_row)
         }
 
         ToolParams::VideoCompress { crf } => {
-            let mut crf_row = row().key("tp-crf-row").w_full().gap(8.0);
+            let mut crf_row = row()
+                .key("tp-crf-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
             for (val, lbl) in [(22u8, "22 High"), (28, "28 Balanced"), (34, "34 Compact")] {
-                crf_row = crf_row.child(param_pill(
+                crf_row = crf_row.child(param_segment(
                     format!("tp-crf-{val}"),
                     lbl,
                     *crf == val,
@@ -1279,16 +1235,24 @@ pub fn render_tool_params_panel<S: 'static>(
                 .gap(6.0)
                 .child(
                     text("QUALITY PROFILE (H.264 CRF)")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(section_label())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(crf_row)
         }
 
         ToolParams::MediaTrim { duration_secs, .. } => {
-            let mut dur_row = row().key("tp-trim-row").w_full().gap(8.0);
+            let mut dur_row = row()
+                .key("tp-trim-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
             for (secs, lbl) in [(5.0f32, "5s"), (10.0, "10s"), (30.0, "30s"), (60.0, "60s")] {
-                dur_row = dur_row.child(param_pill(
+                dur_row = dur_row.child(param_segment(
                     format!("tp-trim-{}s", secs as u32),
                     lbl,
                     (*duration_secs - secs).abs() < 0.01,
@@ -1302,14 +1266,22 @@ pub fn render_tool_params_panel<S: 'static>(
                 .gap(6.0)
                 .child(
                     text("CLIP DURATION")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(section_label())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(dur_row)
         }
 
         ToolParams::MediaSpeed { factor } => {
-            let mut spd_row = row().key("tp-speed-row").w_full().gap(6.0);
+            let mut spd_row = row()
+                .key("tp-speed-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
             for (val, lbl) in [
                 (0.5f32, "0.5×"),
                 (0.75, "0.75×"),
@@ -1317,7 +1289,7 @@ pub fn render_tool_params_panel<S: 'static>(
                 (1.5, "1.5×"),
                 (2.0, "2.0×"),
             ] {
-                spd_row = spd_row.child(param_pill(
+                spd_row = spd_row.child(param_segment(
                     format!("tp-speed-{}", (val * 100.0).round() as u32),
                     lbl,
                     (*factor - val).abs() < 0.01,
@@ -1331,21 +1303,29 @@ pub fn render_tool_params_panel<S: 'static>(
                 .gap(6.0)
                 .child(
                     text("PLAYBACK SPEED")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(section_label())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(spd_row)
         }
 
         ToolParams::AudioFormat { format } => {
-            let mut aud_row = row().key("tp-audio-row").w_full().gap(8.0);
+            let mut aud_row = row()
+                .key("tp-audio-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
             for (fmt, lbl) in [
                 (AudioFormat::Mp3, "MP3"),
                 (AudioFormat::M4a, "M4A"),
                 (AudioFormat::Wav, "WAV"),
                 (AudioFormat::Flac, "FLAC"),
             ] {
-                aud_row = aud_row.child(param_pill(
+                aud_row = aud_row.child(param_segment(
                     format!("tp-audio-{}", lbl.to_ascii_lowercase()),
                     lbl,
                     *format == fmt,
@@ -1359,8 +1339,8 @@ pub fn render_tool_params_panel<S: 'static>(
                 .gap(6.0)
                 .child(
                     text("AUDIO FORMAT")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(section_label())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(aud_row)
         }
@@ -1372,15 +1352,15 @@ pub fn render_tool_params_panel<S: 'static>(
                 .h(38.0)
                 .px(12.0)
                 .center_y()
-                .radius(10.0)
-                .fill(Color::WHITE.alpha(0.07))
-                .border(1.2, accent.alpha(0.65))
+                .radius(RADIUS_CONTROL)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, accent.alpha(0.55))
                 .child(
-                    text_input(&tp.rename_edit, TextStyle::new(12.0, 540.0))
+                    text_input(&tp.rename_edit, body())
                         .key("tp-rename-input")
                         .label("New file name")
                         .w_full()
-                        .color(Color::WHITE)
+                        .color(LABEL_PRIMARY)
                         .on_edit(get_rename_edit)
                         .on_submit(move |s: &mut S, tx: &mut Tx| {
                             on_action(s, ToolParamsAction::Run, tx)
@@ -1392,16 +1372,16 @@ pub fn render_tool_params_panel<S: 'static>(
                 .gap(8.0)
                 .child(
                     text("NEW FILE NAME")
-                        .font(TextStyle::new(9.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(section_label())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(input_box)
         }
 
         ToolParams::Default | ToolParams::FileDest { .. } => col().w_full().child(
             text("Ready to execute")
-                .font(TextStyle::new(11.0, 520.0))
-                .color(Color::WHITE.alpha(0.72)),
+                .font(body())
+                .color(LABEL_SECONDARY),
         ),
     };
 
@@ -1417,16 +1397,16 @@ pub fn render_tool_params_panel<S: 'static>(
                 .grow(1.0)
                 .h(36.0)
                 .center()
-                .radius(11.0)
-                .fill(Color::WHITE.alpha(0.08))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .radius(RADIUS_CONTROL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, ToolParamsAction::Cancel, tx)
                 })
                 .child(
                     text("Cancel")
-                        .font(TextStyle::new(11.5, 600.0))
-                        .color(Color::WHITE.alpha(0.86)),
+                        .font(body_semibold())
+                        .color(LABEL_PRIMARY),
                 ),
         )
         .child(
@@ -1437,23 +1417,22 @@ pub fn render_tool_params_panel<S: 'static>(
                 .grow(1.0)
                 .h(36.0)
                 .center()
-                .radius(11.0)
-                .fill(accent.alpha(0.28))
-                .border(1.4, accent.alpha(0.90))
+                .radius(RADIUS_CONTROL)
+                .fill(accent)
                 .on_press(move |s: &mut S, tx: &mut Tx| {
                     on_action(s, ToolParamsAction::Run, tx)
                 })
                 .child(
                     text("Run")
-                        .font(TextStyle::new(11.5, 700.0))
-                        .color(Color::WHITE),
+                        .font(body_semibold())
+                        .color(on_accent_label(accent)),
                 ),
         );
 
     let footer = text("Enter to run · Esc to cancel")
         .key("tool-params-footer")
-        .font(TextStyle::new(9.5, 480.0))
-        .color(Color::WHITE.alpha(0.48));
+        .font(caption())
+        .color(LABEL_TERTIARY);
 
     el().key("tool-params-panel-frame")
         .w_full()
@@ -1468,11 +1447,11 @@ pub fn render_tool_params_panel<S: 'static>(
                 .px(18.0)
                 .py(18.0)
                 .gap(14.0)
-                .radius(20.0)
-                .fill(Color::srgb(0x0D111A).alpha(0.96))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .radius(RADIUS_SHEET)
+                .fill(SHEET_BG)
+                .border(1.0, SPECULAR_RIM)
                 .child(header)
-                .child(body)
+                .child(body_el)
                 .child(el().grow(1.0))
                 .child(actions)
                 .child(footer),
@@ -1488,16 +1467,16 @@ const EDITOR_CATEGORIES: [RingCategory; 6] = [
     RingCategory::Starter,
 ];
 
-/// Renders the visual `rings.toml` Slice Editor & Icon Picker panel (`ActivePanel::SliceEditor`).
+/// Renders the visual `rings.toml` Slice Editor & Icon Picker macOS sheet (`ActivePanel::SliceEditor`).
 pub fn render_slice_editor_panel<S: 'static>(
     config: &RingsConfig,
     editor: &SliceEditorState,
-    look: LookConfig,
+    _look: LookConfig,
     get_label_edit: fn(&mut S) -> &mut TextEdit,
     get_cmd_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, SliceEditorAction) + Copy + 'static,
 ) -> El {
-    let accent = accent_to_color(look.accent);
+    let accent = SYSTEM_BLUE;
     let slices = config.slices_for(editor.category);
 
     let header = row()
@@ -1508,12 +1487,12 @@ pub fn render_slice_editor_panel<S: 'static>(
         .child(
             col()
                 .grow(1.0)
-                .gap(2.0)
+                .gap(1.5)
                 .child(
                     text("Slice Editor")
                         .key("slice-editor-title")
-                        .font(TextStyle::new(14.5, 700.0))
-                        .color(Color::WHITE),
+                        .font(title())
+                        .color(LABEL_PRIMARY),
                 )
                 .child(
                     text(format!(
@@ -1522,8 +1501,8 @@ pub fn render_slice_editor_panel<S: 'static>(
                         slices.len()
                     ))
                     .key("slice-editor-subtitle")
-                    .font(TextStyle::new(10.0, 500.0))
-                    .color(Color::WHITE.alpha(0.62)),
+                    .font(subtitle())
+                    .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -1532,16 +1511,16 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .role("button")
                 .label("Settings")
                 .h(26.0)
-                .px(9.0)
+                .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.08))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, HAIRLINE)
                 .on_press(move |s: &mut S| on_action(s, SliceEditorAction::BackToSettings))
                 .child(
                     text("Settings")
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(Color::WHITE.alpha(0.84)),
+                        .font(caption())
+                        .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -1550,72 +1529,72 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .role("button")
                 .label("Close")
                 .h(26.0)
-                .px(9.0)
+                .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.10))
-                .border(1.0, Color::WHITE.alpha(0.18))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S| on_action(s, SliceEditorAction::Close))
                 .child(
                     text("Close")
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(Color::WHITE),
+                        .font(caption())
+                        .color(LABEL_PRIMARY),
                 ),
         );
 
-    let mut tabs_row = row().key("slice-editor-tabs").w_full().gap(4.0);
+    // macOS Recessed Segmented Control for ring categories
+    let mut tabs_row = row()
+        .key("slice-editor-tabs")
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(2.0)
+        .radius(RADIUS_TRACK)
+        .fill(SEGMENT_TRACK_BG)
+        .border(1.0, HAIRLINE);
     for cat in EDITOR_CATEGORIES {
         let active = editor.category == cat;
-        tabs_row = tabs_row.child(
-            row()
-                .key(format!("se-tab-{}", cat.name().to_ascii_lowercase()))
-                .role("button")
-                .label(cat.name())
-                .grow(1.0)
-                .h(28.0)
-                .px(4.0)
-                .center()
-                .radius(9.0)
-                .fill(if active {
-                    accent.alpha(0.24)
-                } else {
-                    Color::WHITE.alpha(0.06)
-                })
-                .border(
-                    if active { 1.3 } else { 1.0 },
-                    if active {
-                        accent.alpha(0.88)
+        let mut seg = row()
+            .key(format!("se-tab-{}", cat.name().to_ascii_lowercase()))
+            .role("button")
+            .label(cat.name())
+            .grow(1.0)
+            .h(26.0)
+            .px(4.0)
+            .center()
+            .radius(RADIUS_SEGMENT_THUMB)
+            .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectCategory(cat)))
+            .child(
+                text(cat.name())
+                    .font(if active { badge() } else { caption() })
+                    .color(if active {
+                        LABEL_PRIMARY
                     } else {
-                        Color::WHITE.alpha(0.13)
-                    },
-                )
-                .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectCategory(cat)))
-                .child(
-                    text(cat.name())
-                        .font(TextStyle::new(10.0, if active { 680.0 } else { 540.0 }))
-                        .color(if active {
-                            Color::WHITE
-                        } else {
-                            Color::WHITE.alpha(0.74)
-                        }),
-                ),
-        );
+                        LABEL_SECONDARY
+                    }),
+            );
+        if active {
+            seg = seg
+                .fill(active_segment_fill(accent))
+                .border(1.0, SPECULAR_RIM);
+        }
+        tabs_row = tabs_row.child(seg);
     }
 
-    let mut list_col = col().key("slice-editor-list").w_full().grow(1.0).gap(5.0);
+    let mut list_col = col().key("slice-editor-list").w_full().grow(1.0).gap(4.0);
     if slices.is_empty() {
         list_col = list_col.child(
             el().key("slice-editor-empty")
                 .w_full()
                 .grow(1.0)
                 .center()
-                .radius(10.0)
-                .fill(Color::WHITE.alpha(0.04))
-                .border(1.0, Color::WHITE.alpha(0.08))
+                .radius(RADIUS_CARD)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
                 .child(
                     text("No slices in this ring yet")
-                        .font(TextStyle::new(11.0, 500.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(body())
+                        .color(LABEL_SECONDARY),
                 ),
         );
     } else {
@@ -1629,13 +1608,13 @@ pub fn render_slice_editor_panel<S: 'static>(
             let item_row = row()
                 .key(format!("se-slice-row-{idx}"))
                 .w_full()
-                .h(30.0)
+                .h(26.0)
                 .px(10.0)
                 .gap(8.0)
                 .center_y()
-                .radius(9.0)
-                .fill(Color::WHITE.alpha(0.05))
-                .border(1.0, Color::WHITE.alpha(0.10))
+                .radius(RADIUS_CONTROL)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
                 .child(
                     canvas(icon_shape)
                         .key(format!("se-slice-icon-{idx}"))
@@ -1644,8 +1623,8 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .child(
                     col().grow(1.0).child(
                         text(label_preview)
-                            .font(TextStyle::new(10.5, 560.0))
-                            .color(Color::WHITE.alpha(0.92)),
+                            .font(body())
+                            .color(LABEL_PRIMARY),
                     ),
                 )
                 .child(
@@ -1656,13 +1635,13 @@ pub fn render_slice_editor_panel<S: 'static>(
                         .size(22.0, 20.0)
                         .center()
                         .radius(6.0)
-                        .fill(Color::WHITE.alpha(if can_up { 0.10 } else { 0.03 }))
-                        .border(1.0, Color::WHITE.alpha(if can_up { 0.18 } else { 0.07 }))
+                        .fill(if can_up { CONTROL_BG } else { Color::WHITE.alpha(0.03) })
+                        .border(1.0, if can_up { HAIRLINE } else { Color::WHITE.alpha(0.04) })
                         .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveUp(idx)))
                         .child(
                             text("↑")
-                                .font(TextStyle::new(10.5, 680.0))
-                                .color(Color::WHITE.alpha(if can_up { 0.90 } else { 0.30 })),
+                                .font(badge())
+                                .color(if can_up { LABEL_PRIMARY } else { LABEL_TERTIARY }),
                         ),
                 )
                 .child(
@@ -1673,13 +1652,13 @@ pub fn render_slice_editor_panel<S: 'static>(
                         .size(22.0, 20.0)
                         .center()
                         .radius(6.0)
-                        .fill(Color::WHITE.alpha(if can_down { 0.10 } else { 0.03 }))
-                        .border(1.0, Color::WHITE.alpha(if can_down { 0.18 } else { 0.07 }))
+                        .fill(if can_down { CONTROL_BG } else { Color::WHITE.alpha(0.03) })
+                        .border(1.0, if can_down { HAIRLINE } else { Color::WHITE.alpha(0.04) })
                         .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveDown(idx)))
                         .child(
                             text("↓")
-                                .font(TextStyle::new(10.5, 680.0))
-                                .color(Color::WHITE.alpha(if can_down { 0.90 } else { 0.30 })),
+                                .font(badge())
+                                .color(if can_down { LABEL_PRIMARY } else { LABEL_TERTIARY }),
                         ),
                 )
                 .child(
@@ -1690,13 +1669,13 @@ pub fn render_slice_editor_panel<S: 'static>(
                         .size(22.0, 20.0)
                         .center()
                         .radius(6.0)
-                        .fill(Color::srgb(0xEF4444).alpha(0.16))
-                        .border(1.0, Color::srgb(0xEF4444).alpha(0.42))
+                        .fill(SYSTEM_RED.alpha(0.14))
+                        .border(1.0, SYSTEM_RED.alpha(0.36))
                         .on_press(move |s: &mut S| on_action(s, SliceEditorAction::Remove(idx)))
                         .child(
                             text("×")
-                                .font(TextStyle::new(11.0, 700.0))
-                                .color(Color::srgb(0xFCA5A5)),
+                                .font(badge())
+                                .color(SYSTEM_RED),
                         ),
                 );
 
@@ -1706,27 +1685,27 @@ pub fn render_slice_editor_panel<S: 'static>(
 
     let label_box = col()
         .grow(0.42)
-        .gap(3.0)
+        .gap(4.0)
         .child(
             text("LABEL")
-                .font(TextStyle::new(8.5, 680.0))
-                .color(Color::WHITE.alpha(0.55)),
+                .font(section_label())
+                .color(LABEL_SECONDARY),
         )
         .child(
             el().key("se-label-box")
                 .w_full()
                 .h(30.0)
-                .px(8.0)
+                .px(9.0)
                 .center_y()
-                .radius(8.0)
-                .fill(Color::WHITE.alpha(0.07))
-                .border(1.0, accent.alpha(0.45))
+                .radius(RADIUS_CONTROL)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE)
                 .child(
-                    text_input(&editor.label_edit, TextStyle::new(11.0, 540.0))
+                    text_input(&editor.label_edit, body())
                         .key("se-label-input")
                         .label("Slice label")
                         .w_full()
-                        .color(Color::WHITE)
+                        .color(LABEL_PRIMARY)
                         .on_edit(get_label_edit)
                         .on_submit(move |s: &mut S, _tx: &mut Tx| {
                             on_action(s, SliceEditorAction::AddAndSave)
@@ -1736,27 +1715,27 @@ pub fn render_slice_editor_panel<S: 'static>(
 
     let cmd_box = col()
         .grow(0.58)
-        .gap(3.0)
+        .gap(4.0)
         .child(
             text("COMMAND (E.G. code {path})")
-                .font(TextStyle::new(8.5, 680.0))
-                .color(Color::WHITE.alpha(0.55)),
+                .font(section_label())
+                .color(LABEL_SECONDARY),
         )
         .child(
             el().key("se-cmd-box")
                 .w_full()
                 .h(30.0)
-                .px(8.0)
+                .px(9.0)
                 .center_y()
-                .radius(8.0)
-                .fill(Color::WHITE.alpha(0.07))
-                .border(1.0, accent.alpha(0.45))
+                .radius(RADIUS_CONTROL)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE)
                 .child(
-                    text_input(&editor.cmd_edit, TextStyle::new(11.0, 540.0))
+                    text_input(&editor.cmd_edit, body())
                         .key("se-cmd-input")
                         .label("Shell command")
                         .w_full()
-                        .color(Color::WHITE)
+                        .color(LABEL_PRIMARY)
                         .on_edit(get_cmd_edit)
                         .on_submit(move |s: &mut S, _tx: &mut Tx| {
                             on_action(s, SliceEditorAction::AddAndSave)
@@ -1764,54 +1743,53 @@ pub fn render_slice_editor_panel<S: 'static>(
                 ),
         );
 
-    let mut icon_row = row().key("se-icon-picker-row").w_full().gap(5.0);
+    let mut icon_row = row()
+        .key("se-icon-picker-row")
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(3.0)
+        .radius(RADIUS_TRACK)
+        .fill(SEGMENT_TRACK_BG)
+        .border(1.0, HAIRLINE);
     for (idx, preset) in SLICE_ICON_PRESETS.iter().enumerate() {
         let active = editor.selected_icon == idx;
         let icon_color = if active {
-            Color::WHITE
+            LABEL_PRIMARY
         } else {
-            Color::WHITE.alpha(0.72)
+            LABEL_SECONDARY
         };
-        icon_row = icon_row.child(
-            row()
-                .key(format!("se-icon-preset-{preset}"))
-                .role("button")
-                .label(*preset)
-                .grow(1.0)
-                .h(28.0)
-                .center()
-                .radius(8.0)
-                .fill(if active {
-                    accent.alpha(0.28)
-                } else {
-                    Color::WHITE.alpha(0.06)
-                })
-                .border(
-                    if active { 1.4 } else { 1.0 },
-                    if active {
-                        accent.alpha(0.92)
-                    } else {
-                        Color::WHITE.alpha(0.14)
-                    },
-                )
-                .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectIcon(idx)))
-                .child(canvas(slice_icon_shape(preset, icon_color)).size(16.0, 16.0)),
-        );
+        let mut cell = row()
+            .key(format!("se-icon-preset-{preset}"))
+            .role("button")
+            .label(*preset)
+            .grow(1.0)
+            .h(26.0)
+            .center()
+            .radius(RADIUS_SEGMENT_THUMB)
+            .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectIcon(idx)))
+            .child(canvas(slice_icon_shape(preset, icon_color)).size(16.0, 16.0));
+        if active {
+            cell = cell
+                .fill(active_segment_fill(accent))
+                .border(1.0, SPECULAR_RIM);
+        }
+        icon_row = icon_row.child(cell);
     }
 
     let add_form = col()
         .key("slice-editor-add-form")
         .w_full()
         .px(12.0)
-        .py(10.0)
-        .gap(7.0)
-        .radius(13.0)
-        .fill(Color::WHITE.alpha(0.04))
-        .border(1.0, accent.alpha(0.32))
+        .py(8.0)
+        .gap(5.0)
+        .radius(RADIUS_CARD)
+        .fill(CARD_BG)
+        .border(1.0, HAIRLINE)
         .child(
             text("ADD CUSTOM SHELL SLICE")
-                .font(TextStyle::new(9.5, 700.0))
-                .color(accent.alpha(0.92)),
+                .font(section_label())
+                .color(accent),
         )
         .child(row().w_full().gap(8.0).child(label_box).child(cmd_box))
         .child(
@@ -1820,8 +1798,8 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .gap(4.0)
                 .child(
                     text("ICON")
-                        .font(TextStyle::new(8.5, 680.0))
-                        .color(Color::WHITE.alpha(0.55)),
+                        .font(section_label())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(icon_row),
         )
@@ -1833,8 +1811,8 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .child(
                     col().grow(1.0).child(
                         text("Placeholders: {path} {dir} {stem} {ext}")
-                            .font(TextStyle::new(9.0, 500.0))
-                            .color(Color::WHITE.alpha(0.52)),
+                            .font(caption())
+                            .color(LABEL_TERTIARY),
                     ),
                 )
                 .child(
@@ -1845,22 +1823,21 @@ pub fn render_slice_editor_panel<S: 'static>(
                         .h(28.0)
                         .px(14.0)
                         .center()
-                        .radius(9.0)
-                        .fill(accent.alpha(0.28))
-                        .border(1.4, accent.alpha(0.90))
+                        .radius(RADIUS_CONTROL)
+                        .fill(accent)
                         .on_press(move |s: &mut S| on_action(s, SliceEditorAction::AddAndSave))
                         .child(
                             text("Add & Save")
-                                .font(TextStyle::new(10.5, 700.0))
-                                .color(Color::WHITE),
+                                .font(badge())
+                                .color(on_accent_label(accent)),
                         ),
                 ),
         );
 
     let footer = text("Changes persist to rings.toml off the UI thread · Esc to close")
         .key("slice-editor-footer")
-        .font(TextStyle::new(9.5, 480.0))
-        .color(Color::WHITE.alpha(0.48));
+        .font(caption())
+        .color(LABEL_TERTIARY);
 
     el().key("slice-editor-panel-frame")
         .w_full()
@@ -1873,11 +1850,11 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .w_full()
                 .h_full()
                 .px(18.0)
-                .py(16.0)
-                .gap(10.0)
-                .radius(20.0)
-                .fill(Color::srgb(0x0D111A).alpha(0.96))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .py(14.0)
+                .gap(8.0)
+                .radius(RADIUS_SHEET)
+                .fill(SHEET_BG)
+                .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(tabs_row)
                 .child(list_col)
@@ -1910,13 +1887,13 @@ fn ai_pack_description(id: AiPackId) -> &'static str {
     }
 }
 
-/// Renders the Local AI Packs Manager panel (`ActivePanel::AiPacks`).
+/// Renders the Local AI Packs Manager macOS sheet (`ActivePanel::AiPacks`).
 pub fn render_ai_packs_panel<S: 'static>(
     statuses: &HashMap<AiPackId, AiPackUiStatus>,
-    look: LookConfig,
+    _look: LookConfig,
     on_action: impl Fn(&mut S, AiPacksPanelAction) + Copy + 'static,
 ) -> El {
-    let accent = accent_to_color(look.accent);
+    let accent = SYSTEM_BLUE;
     let installed_count = AiPackRegistry::catalog()
         .iter()
         .filter(|s| matches!(statuses.get(&s.id), Some(AiPackUiStatus::Installed(_))))
@@ -1930,12 +1907,12 @@ pub fn render_ai_packs_panel<S: 'static>(
         .child(
             col()
                 .grow(1.0)
-                .gap(2.0)
+                .gap(1.5)
                 .child(
                     text("Local AI Packs")
                         .key("ai-packs-title")
-                        .font(TextStyle::new(14.5, 700.0))
-                        .color(Color::WHITE),
+                        .font(title())
+                        .color(LABEL_PRIMARY),
                 )
                 .child(
                     text(format!(
@@ -1943,8 +1920,8 @@ pub fn render_ai_packs_panel<S: 'static>(
                         AiPackRegistry::catalog().len()
                     ))
                     .key("ai-packs-subtitle")
-                    .font(TextStyle::new(10.0, 500.0))
-                    .color(Color::WHITE.alpha(0.62)),
+                    .font(subtitle())
+                    .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -1953,16 +1930,16 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .role("button")
                 .label("Settings")
                 .h(26.0)
-                .px(9.0)
+                .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.08))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, HAIRLINE)
                 .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::BackToSettings))
                 .child(
                     text("Settings")
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(Color::WHITE.alpha(0.84)),
+                        .font(caption())
+                        .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -1971,20 +1948,20 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .role("button")
                 .label("Close")
                 .h(26.0)
-                .px(9.0)
+                .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.10))
-                .border(1.0, Color::WHITE.alpha(0.18))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Close))
                 .child(
                     text("Close")
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(Color::WHITE),
+                        .font(caption())
+                        .color(LABEL_PRIMARY),
                 ),
         );
 
-    let mut list = col().key("ai-packs-list").w_full().grow(1.0).gap(10.0);
+    let mut list = col().key("ai-packs-list").w_full().grow(1.0).gap(9.0);
 
     for spec in AiPackRegistry::catalog() {
         let id = spec.id;
@@ -1996,27 +1973,27 @@ pub fn render_ai_packs_panel<S: 'static>(
         let (status_label, status_color, status_fill, status_border) = match &status {
             AiPackUiStatus::Idle => (
                 "Built-in Offline + Pack".to_owned(),
-                Color::WHITE.alpha(0.76),
-                Color::WHITE.alpha(0.08),
-                Color::WHITE.alpha(0.16),
+                LABEL_SECONDARY,
+                CONTROL_BG,
+                HAIRLINE,
             ),
             AiPackUiStatus::Downloading => (
                 "Downloading…".to_owned(),
                 accent,
-                accent.alpha(0.16),
-                accent.alpha(0.65),
+                accent.alpha(0.14),
+                accent.alpha(0.45),
             ),
             AiPackUiStatus::Installed(bytes) => (
                 format!("Installed · {}", format_byte_size(*bytes)),
-                Color::srgb(0x4ADE80),
-                Color::srgb(0x4ADE80).alpha(0.14),
-                Color::srgb(0x4ADE80).alpha(0.55),
+                SYSTEM_GREEN,
+                SYSTEM_GREEN.alpha(0.14),
+                SYSTEM_GREEN.alpha(0.40),
             ),
             AiPackUiStatus::Error(msg) => (
                 truncate_preview(msg, 28),
-                Color::srgb(0xF87171),
-                Color::srgb(0xEF4444).alpha(0.14),
-                Color::srgb(0xEF4444).alpha(0.45),
+                SYSTEM_RED,
+                SYSTEM_RED.alpha(0.14),
+                SYSTEM_RED.alpha(0.40),
             ),
         };
 
@@ -2028,14 +2005,14 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .h(28.0)
                 .px(11.0)
                 .center()
-                .radius(9.0)
-                .fill(Color::srgb(0xEF4444).alpha(0.16))
-                .border(1.0, Color::srgb(0xEF4444).alpha(0.48))
+                .radius(RADIUS_CONTROL)
+                .fill(SYSTEM_RED.alpha(0.14))
+                .border(1.0, SYSTEM_RED.alpha(0.38))
                 .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Remove(id)))
                 .child(
                     text("Remove")
-                        .font(TextStyle::new(10.0, 640.0))
-                        .color(Color::srgb(0xFCA5A5)),
+                        .font(badge())
+                        .color(SYSTEM_RED),
                 )
         } else if is_downloading {
             row()
@@ -2043,12 +2020,12 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .h(28.0)
                 .px(10.0)
                 .center()
-                .radius(9.0)
+                .radius(RADIUS_CONTROL)
                 .fill(accent.alpha(0.14))
-                .border(1.0, accent.alpha(0.45))
+                .border(1.0, accent.alpha(0.36))
                 .child(
                     text("Downloading…")
-                        .font(TextStyle::new(9.5, 620.0))
+                        .font(badge())
                         .color(accent),
                 )
         } else {
@@ -2057,43 +2034,42 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .role("button")
                 .label("Download")
                 .h(28.0)
-                .px(11.0)
+                .px(12.0)
                 .center()
-                .radius(9.0)
-                .fill(accent.alpha(0.24))
-                .border(1.2, accent.alpha(0.84))
+                .radius(RADIUS_CONTROL)
+                .fill(accent)
                 .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Download(id)))
                 .child(
                     text("Download")
-                        .font(TextStyle::new(10.0, 660.0))
-                        .color(Color::WHITE),
+                        .font(badge())
+                        .color(on_accent_label(accent)),
                 )
         };
 
         let icon_color = if is_installed {
-            Color::srgb(0x4ADE80)
+            SYSTEM_GREEN
         } else {
-            accent.alpha(0.92)
+            accent
         };
 
         let card = col()
             .key(format!("ai-pack-card-{slug}"))
             .w_full()
             .px(12.0)
-            .py(11.0)
-            .gap(8.0)
-            .radius(13.0)
+            .py(10.0)
+            .gap(7.0)
+            .radius(RADIUS_CARD)
             .fill(if is_installed {
-                Color::srgb(0x4ADE80).alpha(0.06)
+                SYSTEM_GREEN.alpha(0.055)
             } else {
-                Color::WHITE.alpha(0.05)
+                CARD_BG
             })
             .border(
                 1.0,
                 if is_installed {
-                    Color::srgb(0x4ADE80).alpha(0.32)
+                    SYSTEM_GREEN.alpha(0.26)
                 } else {
-                    Color::WHITE.alpha(0.11)
+                    HAIRLINE
                 },
             )
             .child(
@@ -2104,9 +2080,9 @@ pub fn render_ai_packs_panel<S: 'static>(
                     .child(
                         el().size(32.0, 32.0)
                             .center()
-                            .radius(9.0)
+                            .radius(RADIUS_CONTROL)
                             .fill(icon_color.alpha(0.14))
-                            .border(1.0, icon_color.alpha(0.38))
+                            .border(1.0, icon_color.alpha(0.30))
                             .child(
                                 canvas(slice_icon_shape(ai_pack_icon(id), icon_color))
                                     .size(16.0, 16.0),
@@ -2123,8 +2099,8 @@ pub fn render_ai_packs_panel<S: 'static>(
                                     .gap(6.0)
                                     .child(
                                         text(spec.name)
-                                            .font(TextStyle::new(11.5, 680.0))
-                                            .color(Color::WHITE),
+                                            .font(body_semibold())
+                                            .color(LABEL_PRIMARY),
                                     )
                                     .child(
                                         row()
@@ -2132,18 +2108,18 @@ pub fn render_ai_packs_panel<S: 'static>(
                                             .px(6.0)
                                             .center()
                                             .radius(6.0)
-                                            .fill(Color::WHITE.alpha(0.09))
+                                            .fill(CONTROL_BG)
                                             .child(
                                                 text(format!("~{} MB", spec.approx_mb))
-                                                    .font(TextStyle::new(8.5, 640.0))
-                                                    .color(Color::WHITE.alpha(0.76)),
+                                                    .font(badge())
+                                                    .color(LABEL_SECONDARY),
                                             ),
                                     ),
                             )
                             .child(
                                 text(ai_pack_description(id))
-                                    .font(TextStyle::new(9.5, 480.0))
-                                    .color(Color::WHITE.alpha(0.58)),
+                                    .font(caption())
+                                    .color(LABEL_SECONDARY),
                             ),
                     )
                     .child(action_btn),
@@ -2152,26 +2128,26 @@ pub fn render_ai_packs_panel<S: 'static>(
                 row()
                     .w_full()
                     .center_y()
-                    .gap(6.0)
+                    .gap(8.0)
                     .child(
                         row()
                             .key(format!("ai-pack-status-{slug}"))
                             .h(20.0)
                             .px(8.0)
                             .center()
-                            .radius(7.0)
+                            .radius(RADIUS_PILL)
                             .fill(status_fill)
                             .border(1.0, status_border)
                             .child(
                                 text(status_label)
-                                    .font(TextStyle::new(9.0, 620.0))
+                                    .font(badge())
                                     .color(status_color),
                             ),
                     )
                     .child(
                         text(spec.model_filename)
-                            .font(TextStyle::new(8.5, 480.0))
-                            .color(Color::WHITE.alpha(0.42)),
+                            .font(caption())
+                            .color(LABEL_TERTIARY),
                     ),
             );
 
@@ -2180,8 +2156,8 @@ pub fn render_ai_packs_panel<S: 'static>(
 
     let footer = text("Built-in offline pipelines run immediately · Optional packs enhance accuracy")
         .key("ai-packs-footer")
-        .font(TextStyle::new(9.5, 480.0))
-        .color(Color::WHITE.alpha(0.48));
+        .font(caption())
+        .color(LABEL_TERTIARY);
 
     el().key("ai-packs-panel-frame")
         .w_full()
@@ -2195,10 +2171,10 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .h_full()
                 .px(18.0)
                 .py(16.0)
-                .gap(12.0)
-                .radius(20.0)
-                .fill(Color::srgb(0x0D111A).alpha(0.96))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .gap(11.0)
+                .radius(RADIUS_SHEET)
+                .fill(SHEET_BG)
+                .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(list)
                 .child(footer),

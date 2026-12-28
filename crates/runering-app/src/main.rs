@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod apple_theme;
 mod dispatch;
 mod panels;
 mod radial;
@@ -223,7 +224,7 @@ impl Default for AppState {
         let headless = !persist_enabled;
         let (config, config_warning) = load_default_rings_config();
         let look = LookConfig {
-            accent: AccentColor::Amber,
+            accent: AccentColor::Ice,
             ..config.look
         };
         let slices_len = config.slices_for(RingCategory::Images).len();
@@ -338,7 +339,7 @@ impl AppState {
                     (CANVAS_SIZE, CANVAS_SIZE)
                 }
             }
-            ActivePanel::Settings => (456.0, 520.0),
+            ActivePanel::Settings => (456.0, 412.0),
             ActivePanel::Clipboard => {
                 let h = (180.0 + self.clipboard.entries().len().min(6) as f32 * 52.0)
                     .clamp(260.0, 480.0);
@@ -444,9 +445,9 @@ impl AppState {
                 MachineEffect::AnimateBloom { from, to } => {
                     self.bloom.set(from);
                     let spring = if to > from {
-                        Spring::new(0.42, 0.24)
+                        Spring::new(0.32, 0.14)
                     } else {
-                        Spring::new(0.22, 0.0)
+                        Spring::new(0.18, 0.0)
                     };
                     self.bloom.animate_to(to, spring, self.now);
                 }
@@ -455,9 +456,9 @@ impl AppState {
                         self.bulge_angle = Some(a);
                     }
                     let spring = if to > 0.5 {
-                        Spring::new(0.28, 0.22)
+                        Spring::new(0.24, 0.16)
                     } else {
-                        Spring::new(0.32, 0.0)
+                        Spring::new(0.24, 0.0)
                     };
                     self.bulge.animate_to(to, spring, self.now);
                 }
@@ -1828,7 +1829,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Ring,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Images,
                     Some(1),
                 );
@@ -1838,7 +1839,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Solar,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Images,
                     Some(1),
                 );
@@ -1868,7 +1869,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Liquid,
                     RingMaterial::Solid,
-                    AccentColor::Champagne,
+                    AccentColor::Ice,
                     RingCategory::Images,
                     Some(0),
                 );
@@ -1925,9 +1926,9 @@ fn app_spec() -> AppSpec<AppState> {
                     Some(1),
                 );
                 s.bloom.set(0.16);
-                s.bloom.animate_to(1.0, Spring::new(0.42, 0.24), 0.0);
+                s.bloom.animate_to(1.0, Spring::new(0.32, 0.14), 0.0);
                 s.bulge.set(0.0);
-                s.bulge.animate_to(1.0, Spring::new(0.45, 0.20), 0.0);
+                s.bulge.animate_to(1.0, Spring::new(0.24, 0.16), 0.0);
             }),
             ("drop-target", |s| {
                 configure_scene(
@@ -1998,7 +1999,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Starter,
                     None,
                 );
@@ -2009,7 +2010,7 @@ fn app_spec() -> AppSpec<AppState> {
                     s,
                     RingStyle::Glass,
                     RingMaterial::Frosted,
-                    AccentColor::Amber,
+                    AccentColor::Ice,
                     RingCategory::Starter,
                     None,
                 );
@@ -2106,7 +2107,23 @@ fn app_spec() -> AppSpec<AppState> {
         ],
         on_key: Some(on_key),
         poll: Some(poll),
+        families: native_font_families(),
         ..AppSpec::new("RuneRing", (CANVAS_SIZE, CANVAS_SIZE), AppState::default, view)
+    }
+}
+
+const fn native_font_families() -> (&'static str, &'static str) {
+    #[cfg(target_os = "macos")]
+    {
+        ("SF Pro Text", "SF Mono")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        ("Segoe UI", "Cascadia Mono")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        ("Adwaita Sans", "Adwaita Mono")
     }
 }
 
@@ -2895,9 +2912,9 @@ mod tests {
         state.phase = OverlayPhase::ToastFeedback(1);
         assert_eq!(state.desired_overlay_size(), (384.0, 420.0));
 
-        // ActivePanel::Settings -> fixed spacious 456x520.
+        // ActivePanel::Settings -> clean compact 456x412 (no accent swatch clutter).
         state.active_panel = ActivePanel::Settings;
-        assert_eq!(state.desired_overlay_size(), (456.0, 520.0));
+        assert_eq!(state.desired_overlay_size(), (456.0, 412.0));
 
         // ActivePanel::ToolParams -> 436x410.
         state.active_panel = ActivePanel::ToolParams;

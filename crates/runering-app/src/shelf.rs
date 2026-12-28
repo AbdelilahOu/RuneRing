@@ -1,9 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use rune::{Color, Cursor, DragItem, DragOutcome, El, TextStyle, col, el, row, text};
+use rune::{Cursor, DragItem, DragOutcome, El, col, el, row, text};
 use runering_core::LookConfig;
 
-use crate::radial::look_renderer::accent_to_color;
+use crate::apple_theme::{
+    CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
+    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SHEET_BG, SPECULAR_RIM, SYSTEM_BLUE, badge,
+    body_semibold, caption, subtitle, title,
+};
 
 /// State for the Floating File Shelf supporting outgoing `El::drag_out`.
 #[derive(Clone, Debug, Default)]
@@ -91,15 +95,15 @@ fn file_ext_badge(path: &Path) -> String {
         .unwrap_or_else(|| "FILE".to_owned())
 }
 
-/// Renders the sleek dark Floating File Shelf card with `El::drag_out` file chips.
+/// Renders the macOS Dark Vibrancy Floating File Shelf sheet with `El::drag_out` file chips.
 pub fn render_file_shelf_panel<S: 'static>(
     shelf: &FileShelfState,
-    look: LookConfig,
+    _look: LookConfig,
     get_shelf: fn(&S) -> &FileShelfState,
     get_shelf_mut: fn(&mut S) -> &mut FileShelfState,
     on_action: impl Fn(&mut S, ShelfPanelAction) + Copy + 'static,
 ) -> El {
-    let accent = accent_to_color(look.accent);
+    let accent = SYSTEM_BLUE;
     let count = shelf.pinned_files.len();
 
     let header = row()
@@ -114,14 +118,14 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .child(
                     text(format!("File Shelf · {count} pinned"))
                         .key("shelf-title")
-                        .font(TextStyle::new(13.5, 680.0))
-                        .color(Color::WHITE),
+                        .font(title())
+                        .color(LABEL_PRIMARY),
                 )
                 .child(
                     text("Drag any file chip out to another app")
                         .key("shelf-subtitle")
-                        .font(TextStyle::new(9.8, 500.0))
-                        .color(Color::WHITE.alpha(0.60)),
+                        .font(subtitle())
+                        .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -130,16 +134,16 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .role("button")
                 .label("Clear All")
                 .h(26.0)
-                .px(9.0)
+                .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.08))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, HAIRLINE)
                 .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::ClearAll))
                 .child(
                     text("Clear All")
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(Color::WHITE.alpha(0.86)),
+                        .font(caption())
+                        .color(LABEL_SECONDARY),
                 ),
         )
         .child(
@@ -150,14 +154,14 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .h(26.0)
                 .px(10.0)
                 .center()
-                .radius(13.0)
-                .fill(Color::WHITE.alpha(0.12))
-                .border(1.0, Color::WHITE.alpha(0.20))
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, SPECULAR_RIM)
                 .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::Close))
                 .child(
                     text("Close")
-                        .font(TextStyle::new(10.0, 620.0))
-                        .color(Color::WHITE),
+                        .font(caption())
+                        .color(LABEL_PRIMARY),
                 ),
         );
 
@@ -171,18 +175,18 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .grow(1.0)
                 .center()
                 .gap(4.0)
-                .radius(12.0)
-                .fill(Color::WHITE.alpha(0.04))
-                .border(1.0, Color::WHITE.alpha(0.08))
+                .radius(RADIUS_CARD)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
                 .child(
                     text("No files pinned yet")
-                        .font(TextStyle::new(11.5, 580.0))
-                        .color(Color::WHITE.alpha(0.68)),
+                        .font(body_semibold())
+                        .color(LABEL_SECONDARY),
                 )
                 .child(
                     text("Use Files → Pin to Shelf to stage files here")
-                        .font(TextStyle::new(9.8, 480.0))
-                        .color(Color::WHITE.alpha(0.45)),
+                        .font(caption())
+                        .color(LABEL_TERTIARY),
                 ),
         );
     } else {
@@ -196,7 +200,7 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .key(format!("shelf-row-{idx}"))
                 .w_full()
                 .h(48.0)
-                .gap(6.0)
+                .gap(8.0)
                 .center_y()
                 .child(
                     row()
@@ -206,20 +210,20 @@ pub fn render_file_shelf_panel<S: 'static>(
                         .grow(1.0)
                         .h(48.0)
                         .px(10.0)
-                        .gap(9.0)
+                        .gap(10.0)
                         .center_y()
-                        .radius(12.0)
+                        .radius(RADIUS_CARD)
                         .fill(if is_dragging {
-                            accent.alpha(0.18)
+                            accent.alpha(0.16)
                         } else {
-                            Color::WHITE.alpha(0.06)
+                            CARD_BG
                         })
                         .border(
                             1.0,
                             if is_dragging {
-                                accent.alpha(0.75)
+                                accent.alpha(0.68)
                             } else {
-                                Color::WHITE.alpha(0.13)
+                                HAIRLINE
                             },
                         )
                         .cursor(Cursor::Grab)
@@ -239,15 +243,15 @@ pub fn render_file_shelf_panel<S: 'static>(
                         .child(
                             row()
                                 .key(format!("shelf-badge-{idx}"))
-                                .w(38.0)
+                                .w(40.0)
                                 .h(24.0)
                                 .center()
-                                .radius(7.0)
-                                .fill(accent.alpha(0.20))
-                                .border(1.0, accent.alpha(0.42))
+                                .radius(RADIUS_CONTROL)
+                                .fill(accent.alpha(0.18))
+                                .border(1.0, accent.alpha(0.36))
                                 .child(
                                     text(ext)
-                                        .font(TextStyle::new(8.8, 700.0))
+                                        .font(badge())
                                         .color(accent),
                                 ),
                         )
@@ -257,13 +261,13 @@ pub fn render_file_shelf_panel<S: 'static>(
                                 .gap(1.5)
                                 .child(
                                     text(name)
-                                        .font(TextStyle::new(11.0, 600.0))
-                                        .color(Color::WHITE.alpha(0.95)),
+                                        .font(body_semibold())
+                                        .color(LABEL_PRIMARY),
                                 )
                                 .child(
                                     text(format!("{parent} · Drag out"))
-                                        .font(TextStyle::new(9.2, 480.0))
-                                        .color(Color::WHITE.alpha(0.52)),
+                                        .font(caption())
+                                        .color(LABEL_SECONDARY),
                                 ),
                         ),
                 )
@@ -274,14 +278,14 @@ pub fn render_file_shelf_panel<S: 'static>(
                         .label("Remove")
                         .size(28.0, 28.0)
                         .center()
-                        .radius(14.0)
-                        .fill(Color::WHITE.alpha(0.07))
-                        .border(1.0, Color::WHITE.alpha(0.14))
+                        .radius(RADIUS_PILL)
+                        .fill(CONTROL_BG)
+                        .border(1.0, HAIRLINE)
                         .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::Remove(idx)))
                         .child(
                             text("×")
-                                .font(TextStyle::new(13.0, 650.0))
-                                .color(Color::WHITE.alpha(0.82)),
+                                .font(body_semibold())
+                                .color(LABEL_SECONDARY),
                         ),
                 );
 
@@ -301,13 +305,13 @@ pub fn render_file_shelf_panel<S: 'static>(
         .gap(6.0)
         .child(
             el().size(6.0, 6.0)
-                .radius(3.0)
+                .radius(RADIUS_PILL)
                 .fill(accent.alpha(0.85)),
         )
         .child(
             text(footer_text)
-                .font(TextStyle::new(9.2, 480.0))
-                .color(Color::WHITE.alpha(0.52)),
+                .font(caption())
+                .color(LABEL_TERTIARY),
         );
 
     el().key("shelf-panel-frame")
@@ -323,9 +327,9 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .px(18.0)
                 .py(16.0)
                 .gap(12.0)
-                .radius(20.0)
-                .fill(Color::srgb(0x0D111A).alpha(0.96))
-                .border(1.0, Color::WHITE.alpha(0.16))
+                .radius(RADIUS_SHEET)
+                .fill(SHEET_BG)
+                .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(list)
                 .child(footer),

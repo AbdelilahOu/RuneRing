@@ -9,6 +9,11 @@ use runering_core::{
     RingMaterial, RingStyle, SliceAction,
 };
 
+use crate::apple_theme::{
+    CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, OBSIDIAN_DEEP, OBSIDIAN_ELEVATED,
+    OBSIDIAN_MID, RADIUS_PILL, SHEET_BG, SPECULAR_RIM, badge, on_accent_label,
+};
+
 /// Default logical square canvas size for the radial overlay.
 pub const CANVAS_SIZE: f32 = 384.0;
 /// Extra vertical space appended below the wheel when the toast pill is active.
@@ -48,8 +53,9 @@ pub struct RadialRenderParams<'a> {
 }
 
 pub fn accent_to_color(accent: AccentColor) -> Color {
-    let [r, g, b, a] = accent.to_rgba_f32();
-    Color { r, g, b, a }
+    let [r, g, b, a] = accent.to_rgba_u8();
+    let hex = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
+    Color::srgb(hex).alpha(f32::from(a) / 255.0)
 }
 
 /// Returns a matching `rune-light` thick-glass slab & settings preset for in-window
@@ -408,7 +414,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
 
     match p.look.style {
         RingStyle::Ring => {
-            // Deep smoked obsidian wheel body with subtle radial depth gradient (zero outer shadow).
+            // Neutral Apple dark vibrancy obsidian wheel body (zero blue cast, zero outer shadow).
             let outer = geo.circle_polygon(center, geo.outer_radius, 88);
             let inner = geo.circle_polygon(center, geo.inner_radius, 60);
             let body_path = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
@@ -417,12 +423,12 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 center,
                 geo.outer_radius.max(4.0),
                 [
-                    (inner_t, Color::srgb(0x10131C).alpha(mat_alpha)),
+                    (inner_t, Color::srgb(0x18181A).alpha(mat_alpha)),
                     (
                         inner_t + (1.0 - inner_t) * 0.55,
-                        Color::srgb(0x181D2B).alpha(mat_alpha),
+                        Color::srgb(0x232325).alpha(mat_alpha),
                     ),
-                    (1.0, Color::srgb(0x0E111A).alpha((mat_alpha + 0.04).min(0.96))),
+                    (1.0, Color::srgb(0x161618).alpha((mat_alpha + 0.04).min(0.96))),
                 ],
             );
             shape = shape.fill_path_gradient_with(&body_path, FillRule::EvenOdd, body_grad);
@@ -441,7 +447,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     center[0] + (geo.outer_radius - 1.2) * c,
                     center[1] + (geo.outer_radius - 1.2) * s,
                 ];
-                shape = shape.segment(p0, p1, 0.75, LineCap::Butt, Color::WHITE.alpha(0.11 * alpha));
+                shape = shape.segment(p0, p1, 0.75, LineCap::Butt, Color::WHITE.alpha(0.09 * alpha));
             }
 
             // Luminous hovered wedge strictly clipped inside the wheel contour.
@@ -465,9 +471,9 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         focus,
                         (geo.outer_radius - geo.inner_radius).max(8.0) * 1.15,
                         [
-                            (0.0, accent.alpha(0.46 * alpha)),
-                            (0.55, accent.alpha(0.24 * alpha)),
-                            (1.0, accent.alpha(0.11 * alpha)),
+                            (0.0, accent.alpha(0.44 * alpha)),
+                            (0.55, accent.alpha(0.22 * alpha)),
+                            (1.0, accent.alpha(0.10 * alpha)),
                         ],
                     );
                     shape = shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, wedge_grad);
@@ -481,7 +487,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         geo.outer_radius - 2.6,
                         16,
                     );
-                    shape = shape.fill(sheen_wedge, Color::WHITE.alpha(0.11 * alpha));
+                    shape = shape.fill(sheen_wedge, Color::WHITE.alpha(0.10 * alpha));
 
                     // Luminous outer and inner accent rim arcs strictly inside the wedge.
                     let outer_arc = geo.arc_polyline(
@@ -494,7 +500,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     shape = shape.stroke_with(
                         outer_arc,
                         false,
-                        2.6,
+                        2.5,
                         LineCap::Round,
                         accent.alpha(0.96 * alpha),
                     );
@@ -509,9 +515,9 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     shape = shape.stroke_with(
                         inner_arc,
                         false,
-                        1.6,
+                        1.5,
                         LineCap::Round,
-                        accent.alpha(0.74 * alpha),
+                        accent.alpha(0.72 * alpha),
                     );
                 }
             }
@@ -520,7 +526,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             let rim_color = if drop_active {
                 accent.alpha(0.92 * alpha)
             } else {
-                Color::WHITE.alpha(0.08 * alpha)
+                Color::WHITE.alpha(0.09 * alpha)
             };
             shape = shape.stroke_with(
                 outer,
@@ -539,7 +545,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             shape = shape.stroke_with(
                 bevel_arc,
                 false,
-                1.35,
+                1.3,
                 LineCap::Round,
                 Color::WHITE.alpha(0.24 * alpha),
             );
@@ -558,24 +564,24 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 Color::WHITE.alpha(0.06 * alpha),
             );
 
-            // Deep dark inner hub with crisp 1px specular rim.
+            // Neutral dark obsidian inner hub with crisp 1px specular rim.
             let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
             let hub_path = push_closed_contour(Path::new(), &hub);
             let hub_grad = ShapeGradient::radial(
                 [center[0] - geo.inner_radius * 0.22, center[1] - geo.inner_radius * 0.22],
                 (geo.inner_radius * 1.35).max(4.0),
                 [
-                    (0.0, Color::srgb(0x141824).alpha(0.95 * alpha)),
-                    (1.0, Color::srgb(0x090B10).alpha(0.96 * alpha)),
+                    (0.0, OBSIDIAN_MID.alpha(0.96 * alpha)),
+                    (1.0, OBSIDIAN_DEEP.alpha(0.96 * alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
             shape = shape.stroke_with(
                 hub,
                 true,
-                1.05,
+                1.0,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha + 0.04).min(0.28)),
+                Color::WHITE.alpha((rim_alpha + 0.04).min(0.26)),
             );
             let hub_spec = geo.arc_polyline(
                 center,
@@ -589,7 +595,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 false,
                 1.1,
                 LineCap::Round,
-                Color::WHITE.alpha(0.28 * alpha),
+                Color::WHITE.alpha(0.24 * alpha),
             );
         }
 
@@ -598,12 +604,12 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             let hub_r = solar_hub_radius(geo);
             let base_orb_r = solar_orb_radius(geo, n);
 
-            // Subtle orbital guide circle connecting the orbiting orbs.
+            // Subtle neutral orbital guide circle connecting the orbiting orbs.
             let orbit_guide = geo.circle_polygon(center, orbit_r, 84);
             shape = shape.stroke_with(
                 orbit_guide,
                 true,
-                0.9,
+                0.85,
                 LineCap::Round,
                 if drop_active {
                     accent.alpha(0.68 * alpha)
@@ -612,7 +618,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 },
             );
 
-            // Orbiting circular glass orbs with subtle radial glass sheen (ZERO dark drop shadows).
+            // Orbiting neutral Apple graphite glass orbs (ZERO dark drop shadows).
             let bulge_k = p.bulge.clamp(0.0, 1.35);
             for i in 0..n {
                 let Some(mid) = RadialGeometry::sector_mid_angle(i, n) else {
@@ -639,24 +645,24 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                             (
                                 0.0,
                                 Color {
-                                    r: (0.14 + accent.r * 0.54).min(1.0),
-                                    g: (0.16 + accent.g * 0.54).min(1.0),
-                                    b: (0.22 + accent.b * 0.54).min(1.0),
+                                    r: (0.16 + accent.r * 0.50).min(1.0),
+                                    g: (0.16 + accent.g * 0.50).min(1.0),
+                                    b: (0.17 + accent.b * 0.50).min(1.0),
                                     a: (mat_alpha + 0.14).min(0.96),
                                 },
                             ),
                             (
                                 0.60,
                                 Color {
-                                    r: 0.08 + accent.r * 0.34,
-                                    g: 0.10 + accent.g * 0.34,
-                                    b: 0.14 + accent.b * 0.34,
+                                    r: 0.11 + accent.r * 0.32,
+                                    g: 0.11 + accent.g * 0.32,
+                                    b: 0.12 + accent.b * 0.32,
                                     a: (mat_alpha + 0.12).min(0.95),
                                 },
                             ),
                             (
                                 1.0,
-                                Color::srgb(0x0E121B).alpha((mat_alpha + 0.10).min(0.95)),
+                                OBSIDIAN_MID.alpha((mat_alpha + 0.10).min(0.95)),
                             ),
                         ],
                     );
@@ -673,9 +679,9 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     shape = shape.stroke_with(
                         orb_spec,
                         false,
-                        1.4,
+                        1.35,
                         LineCap::Round,
-                        Color::WHITE.alpha(0.42 * alpha),
+                        Color::WHITE.alpha(0.36 * alpha),
                     );
 
                     // Crisp double concentric accent halo strictly around the orb.
@@ -686,22 +692,22 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         LineCap::Round,
                         accent.alpha(0.96 * alpha),
                     );
-                    let outer_halo = geo.circle_polygon(orb_center, orb_r + 3.8, 56);
+                    let outer_halo = geo.circle_polygon(orb_center, orb_r + 3.6, 56);
                     shape = shape.stroke_with(
                         outer_halo,
                         true,
-                        1.3,
+                        1.2,
                         LineCap::Round,
-                        accent.alpha(0.56 * alpha),
+                        accent.alpha(0.50 * alpha),
                     );
                 } else {
                     let orb_grad = ShapeGradient::radial(
                         sheen_origin,
                         (orb_r * 1.45).max(4.0),
                         [
-                            (0.0, Color::srgb(0x212738).alpha(mat_alpha)),
-                            (0.55, Color::srgb(0x141824).alpha(mat_alpha)),
-                            (1.0, Color::srgb(0x0C0F18).alpha((mat_alpha + 0.04).min(0.95))),
+                            (0.0, OBSIDIAN_ELEVATED.alpha(mat_alpha)),
+                            (0.55, OBSIDIAN_MID.alpha(mat_alpha)),
+                            (1.0, OBSIDIAN_DEEP.alpha((mat_alpha + 0.04).min(0.95))),
                         ],
                     );
                     shape = shape.fill_path_gradient_with(&orb_path, FillRule::EvenOdd, orb_grad);
@@ -710,7 +716,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         true,
                         1.0,
                         LineCap::Round,
-                        Color::WHITE.alpha((rim_alpha + 0.04).min(0.32)),
+                        Color::WHITE.alpha((rim_alpha + 0.04).min(0.30)),
                     );
                     let orb_spec = geo.arc_polyline(
                         orb_center,
@@ -729,27 +735,27 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 }
             }
 
-            // Detached obsidian center hub with crisp specular rim (ZERO dark shadow blob).
+            // Detached neutral obsidian center hub with crisp specular rim.
             let hub = geo.circle_polygon(center, hub_r, 60);
             let hub_path = push_closed_contour(Path::new(), &hub);
             let hub_grad = ShapeGradient::radial(
                 [center[0] - hub_r * 0.24, center[1] - hub_r * 0.24],
                 (hub_r * 1.4).max(4.0),
                 [
-                    (0.0, Color::srgb(0x161B28).alpha(0.95 * alpha)),
-                    (1.0, Color::srgb(0x090B10).alpha(0.96 * alpha)),
+                    (0.0, Color::srgb(0x242426).alpha(0.95 * alpha)),
+                    (1.0, OBSIDIAN_DEEP.alpha(0.96 * alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
             shape = shape.stroke_with(
                 hub,
                 true,
-                if drop_active { 2.0 } else { 1.25 },
+                if drop_active { 2.0 } else { 1.2 },
                 LineCap::Round,
                 if drop_active || p.hovered.is_some() {
-                    accent.alpha(0.66 * alpha)
+                    accent.alpha(0.64 * alpha)
                 } else {
-                    Color::WHITE.alpha((rim_alpha + 0.08).min(0.38))
+                    Color::WHITE.alpha((rim_alpha + 0.06).min(0.34))
                 },
             );
             let hub_spec = geo.arc_polyline(
@@ -762,14 +768,14 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             shape = shape.stroke_with(
                 hub_spec,
                 false,
-                1.15,
+                1.1,
                 LineCap::Round,
-                Color::WHITE.alpha(0.30 * alpha),
+                Color::WHITE.alpha(0.26 * alpha),
             );
         }
 
         RingStyle::Glass => {
-            // Smoked translucent dark wheel with subtle radial glass depth.
+            // Neutral smoked translucent Apple Liquid Glass wheel (zero blue cast).
             let outer = geo.circle_polygon(center, geo.outer_radius, 88);
             let inner = geo.circle_polygon(center, geo.inner_radius, 60);
             let body = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
@@ -779,12 +785,12 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 center,
                 geo.outer_radius.max(4.0),
                 [
-                    (inner_t, Color::srgb(0x192030).alpha(glass_alpha)),
+                    (inner_t, OBSIDIAN_ELEVATED.alpha(glass_alpha)),
                     (
                         inner_t + (1.0 - inner_t) * 0.45,
-                        Color::srgb(0x101520).alpha(glass_alpha),
+                        OBSIDIAN_MID.alpha(glass_alpha),
                     ),
-                    (1.0, Color::srgb(0x151B29).alpha((glass_alpha + 0.04).min(0.92))),
+                    (1.0, Color::srgb(0x222224).alpha((glass_alpha + 0.04).min(0.92))),
                 ],
             );
             shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
@@ -797,14 +803,14 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     (
                         (geo.inner_radius / (geo.inner_radius + 18.0 * p.bloom).max(1.0))
                             .clamp(0.1, 0.95),
-                        Color::WHITE.alpha(0.24 * alpha),
+                        Color::WHITE.alpha(0.22 * alpha),
                     ),
                     (1.0, Color::TRANSPARENT),
                 ],
             );
             shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, inner_glow_grad);
 
-            // Subtle glass radial dividers.
+            // Subtle 0.75px glass radial dividers.
             for i in 0..n {
                 let Some((a0, _)) = RadialGeometry::sector_angles(i, n) else {
                     continue;
@@ -818,10 +824,10 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     center[0] + (geo.outer_radius - 1.5) * c,
                     center[1] + (geo.outer_radius - 1.5) * s,
                 ];
-                shape = shape.segment(p0, p1, 0.85, LineCap::Butt, Color::WHITE.alpha(0.12 * alpha));
+                shape = shape.segment(p0, p1, 0.75, LineCap::Butt, Color::WHITE.alpha(0.09 * alpha));
             }
 
-            // Glossy solid-accent active sector with directional glass sheen highlight.
+            // Glossy accent active sector with directional glass sheen highlight.
             if let Some(idx) = p.hovered {
                 if let Some((a0, a1)) = RadialGeometry::sector_angles(idx, n) {
                     let wedge = geo.sector_wedge_polygon(
@@ -847,9 +853,9 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         p_out,
                         p_in,
                         [
-                            (0.0, accent.alpha(0.54 * alpha)),
-                            (0.55, accent.alpha(0.36 * alpha)),
-                            (1.0, accent.alpha(0.22 * alpha)),
+                            (0.0, accent.alpha(0.50 * alpha)),
+                            (0.55, accent.alpha(0.32 * alpha)),
+                            (1.0, accent.alpha(0.18 * alpha)),
                         ],
                     );
                     shape = shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, active_grad);
@@ -868,7 +874,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         p_out,
                         p_in,
                         [
-                            (0.0, Color::WHITE.alpha(0.22 * alpha)),
+                            (0.0, Color::WHITE.alpha(0.20 * alpha)),
                             (0.55, Color::WHITE.alpha(0.05 * alpha)),
                             (1.0, Color::TRANSPARENT),
                         ],
@@ -885,7 +891,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     shape = shape.stroke_with(
                         hi_arc,
                         false,
-                        2.6,
+                        2.5,
                         LineCap::Round,
                         accent.alpha(0.96 * alpha),
                     );
@@ -896,12 +902,12 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             shape = shape.stroke_with(
                 outer,
                 true,
-                if drop_active { 2.2 } else { 1.1 },
+                if drop_active { 2.2 } else { 1.0 },
                 LineCap::Round,
                 if drop_active {
                     accent.alpha(0.92 * alpha)
                 } else {
-                    Color::WHITE.alpha((rim_alpha + 0.08).min(0.42))
+                    Color::WHITE.alpha((rim_alpha + 0.06).min(0.38))
                 },
             );
             let top_spec = geo.arc_polyline(
@@ -914,52 +920,52 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             shape = shape.stroke_with(
                 top_spec,
                 false,
-                1.7,
+                1.5,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha + 0.34).min(0.72)),
+                Color::WHITE.alpha((rim_alpha + 0.24).min(0.56)),
             );
 
-            // Signature bright frosted-white luminous inner center ring (layered specular white rim).
+            // Neutral graphite hub + signature frosted-white luminous inner ring.
             let hub_fill = geo.circle_polygon(center, geo.inner_radius - 2.0, 60);
             let hub_path = push_closed_contour(Path::new(), &hub_fill);
             let hub_grad = ShapeGradient::radial(
                 [center[0] - geo.inner_radius * 0.2, center[1] - geo.inner_radius * 0.2],
                 (geo.inner_radius * 1.3).max(4.0),
                 [
-                    (0.0, Color::srgb(0x181E2B).alpha(0.88 * alpha)),
-                    (1.0, Color::srgb(0x0C1018).alpha(0.92 * alpha)),
+                    (0.0, Color::srgb(0x242426).alpha(0.90 * alpha)),
+                    (1.0, OBSIDIAN_DEEP.alpha(0.94 * alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
 
-            let frosted_ring_outer = geo.circle_polygon(center, geo.inner_radius + 1.6, 68);
+            let frosted_ring_outer = geo.circle_polygon(center, geo.inner_radius + 1.5, 68);
             let frosted_ring_core = geo.circle_polygon(center, geo.inner_radius, 68);
-            let frosted_ring_inner = geo.circle_polygon(center, geo.inner_radius - 1.8, 68);
+            let frosted_ring_inner = geo.circle_polygon(center, geo.inner_radius - 1.6, 68);
             shape = shape.stroke_with(
                 frosted_ring_outer,
                 true,
-                3.4,
+                3.0,
                 LineCap::Round,
-                Color::WHITE.alpha(0.36 * alpha),
+                Color::WHITE.alpha(0.30 * alpha),
             );
             shape = shape.stroke_with(
                 frosted_ring_core,
                 true,
-                1.8,
+                1.6,
                 LineCap::Round,
-                Color::WHITE.alpha(0.92 * alpha),
+                LABEL_PRIMARY.alpha(0.90 * alpha),
             );
             shape = shape.stroke_with(
                 frosted_ring_inner,
                 true,
                 1.0,
                 LineCap::Round,
-                Color::WHITE.alpha(0.45 * alpha),
+                Color::WHITE.alpha(0.40 * alpha),
             );
         }
 
         RingStyle::Liquid => {
-            // Divider-free obsidian wheel with organic Gaussian bulge (+14px, 128 segments) — ZERO outer box halo!
+            // Divider-free neutral obsidian wheel with organic Gaussian bulge (+14px, 128 segments) — ZERO outer halo!
             let outer_liquid =
                 geo.liquid_outer_polygon(center, p.bulge_angle, p.bulge, n, 128);
             let inner_circle = geo.circle_polygon(center, geo.inner_radius, 64);
@@ -974,8 +980,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 center,
                 (geo.outer_radius + LIQUID_BULGE_PX * p.bloom).max(8.0),
                 [
-                    (inner_t, Color::srgb(0x141824).alpha((mat_alpha + 0.08).min(0.95))),
-                    (1.0, Color::srgb(0x0B0D14).alpha((mat_alpha + 0.10).min(0.96))),
+                    (inner_t, Color::srgb(0x222224).alpha((mat_alpha + 0.08).min(0.95))),
+                    (1.0, OBSIDIAN_DEEP.alpha((mat_alpha + 0.10).min(0.96))),
                 ],
             );
             shape = shape.fill_path_gradient_with(&liquid_path, FillRule::EvenOdd, base_grad);
@@ -991,9 +997,9 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     pool_center,
                     (96.0 * p.bloom).max(8.0),
                     [
-                        (0.0, accent.alpha(0.52 * b_strength.min(1.0) * alpha)),
-                        (0.42, accent.alpha(0.24 * b_strength.min(1.0) * alpha)),
-                        (0.82, accent.alpha(0.07 * b_strength.min(1.0) * alpha)),
+                        (0.0, accent.alpha(0.48 * b_strength.min(1.0) * alpha)),
+                        (0.42, accent.alpha(0.22 * b_strength.min(1.0) * alpha)),
+                        (0.82, accent.alpha(0.06 * b_strength.min(1.0) * alpha)),
                         (1.0, Color::TRANSPARENT),
                     ],
                 );
@@ -1034,7 +1040,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 shape = shape.stroke_with(
                     crest,
                     false,
-                    2.8,
+                    2.6,
                     LineCap::Round,
                     accent.alpha(0.95 * alpha),
                 );
@@ -1056,19 +1062,19 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     false,
                     1.1,
                     LineCap::Round,
-                    Color::WHITE.alpha(0.48 * b_strength.min(1.0) * alpha),
+                    Color::WHITE.alpha(0.42 * b_strength.min(1.0) * alpha),
                 );
             }
 
             shape = shape.stroke_with(
                 outer_liquid,
                 true,
-                if drop_active { 2.2 } else { 1.15 },
+                if drop_active { 2.2 } else { 1.05 },
                 LineCap::Round,
                 if drop_active {
                     accent.alpha(0.92 * alpha)
                 } else {
-                    Color::WHITE.alpha((rim_alpha + 0.02).min(0.32))
+                    Color::WHITE.alpha((rim_alpha + 0.02).min(0.28))
                 },
             );
 
@@ -1078,22 +1084,22 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 [center[0] - geo.inner_radius * 0.2, center[1] - geo.inner_radius * 0.2],
                 (geo.inner_radius * 1.3).max(4.0),
                 [
-                    (0.0, Color::srgb(0x131622).alpha(0.95 * alpha)),
-                    (1.0, Color::srgb(0x080A10).alpha(0.96 * alpha)),
+                    (0.0, OBSIDIAN_MID.alpha(0.95 * alpha)),
+                    (1.0, OBSIDIAN_DEEP.alpha(0.96 * alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
             shape = shape.stroke_with(
                 hub,
                 true,
-                1.25,
+                1.2,
                 LineCap::Round,
-                accent.alpha(0.46 * alpha),
+                accent.alpha(0.44 * alpha),
             );
         }
 
         RingStyle::Mono => {
-            // Ultra-clean matte obsidian divider-free wheel (ZERO outer shadow).
+            // Ultra-clean matte neutral graphite divider-free wheel (ZERO outer shadow).
             let outer = geo.circle_polygon(center, geo.outer_radius, 88);
             let inner = geo.circle_polygon(center, geo.inner_radius, 60);
             let body = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
@@ -1102,8 +1108,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 center,
                 geo.outer_radius.max(4.0),
                 [
-                    (inner_t, Color::srgb(0x12141B).alpha((mat_alpha + 0.06).min(0.95))),
-                    (1.0, Color::srgb(0x0C0E14).alpha((mat_alpha + 0.08).min(0.96))),
+                    (inner_t, OBSIDIAN_MID.alpha((mat_alpha + 0.06).min(0.95))),
+                    (1.0, OBSIDIAN_DEEP.alpha((mat_alpha + 0.08).min(0.96))),
                 ],
             );
             shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
@@ -1119,11 +1125,11 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         geo.outer_radius - 1.0,
                         18,
                     );
-                    shape = shape.fill(wedge, Color::WHITE.alpha(0.055 * alpha));
+                    shape = shape.fill(wedge, Color::WHITE.alpha(0.06 * alpha));
                 }
             }
 
-            // Razor-sharp 1px silver outer rim.
+            // Razor-sharp 1px neutral titanium silver outer rim.
             shape = shape.stroke_with(
                 outer,
                 true,
@@ -1132,7 +1138,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 if drop_active {
                     accent.alpha(0.92 * alpha)
                 } else {
-                    Color::srgb(0xCBD5E1).alpha(0.26 * alpha)
+                    Color::srgb(0xE5E5EA).alpha(0.24 * alpha)
                 },
             );
 
@@ -1147,7 +1153,7 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 let r1 = geo.outer_radius - 0.5 * p.bloom;
                 let p0 = [center[0] + r0 * cos, center[1] + r0 * sin];
                 let p1 = [center[0] + r1 * cos, center[1] + r1 * sin];
-                shape = shape.segment(p0, p1, 2.2, LineCap::Round, Color::WHITE.alpha(0.96 * alpha));
+                shape = shape.segment(p0, p1, 2.2, LineCap::Round, LABEL_PRIMARY.alpha(0.96 * alpha));
 
                 // Precision rim arc framing the tick.
                 let rim_arc = geo.arc_polyline(
@@ -1160,21 +1166,21 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 shape = shape.stroke_with(
                     rim_arc,
                     false,
-                    1.7,
+                    1.6,
                     LineCap::Round,
-                    Color::WHITE.alpha(0.84 * alpha),
+                    LABEL_PRIMARY.alpha(0.84 * alpha),
                 );
             }
 
-            // Matte obsidian center hub with razor-sharp 1px silver rim.
+            // Matte obsidian center hub with razor-sharp 1px neutral silver rim.
             let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
-            shape = shape.fill(hub.clone(), Color::srgb(0x090B0F).alpha(0.96 * alpha));
+            shape = shape.fill(hub.clone(), OBSIDIAN_DEEP.alpha(0.96 * alpha));
             shape = shape.stroke_with(
                 hub,
                 true,
                 1.0,
                 LineCap::Round,
-                Color::srgb(0xCBD5E1).alpha(0.18 * alpha),
+                Color::srgb(0xE5E5EA).alpha(0.18 * alpha),
             );
         }
     }
@@ -1275,7 +1281,7 @@ pub fn build_radial_wheel_el<S: 'static>(
                 .absolute(center[0] - backdrop_r, center[1] - backdrop_r)
                 .size(d, d)
                 .radius(backdrop_r)
-                .fill(Color::srgb(0x0E121A).alpha(tokens.backdrop_alpha * p.bloom.clamp(0.0, 1.0)))
+                .fill(OBSIDIAN_MID.alpha(tokens.backdrop_alpha * p.bloom.clamp(0.0, 1.0)))
                 .backdrop_blur(BackdropBlur::new(effective_blur)),
         );
     }
@@ -1316,24 +1322,24 @@ pub fn build_radial_wheel_el<S: 'static>(
             };
             let icon_color = if is_hovered {
                 if p.look.style == RingStyle::Mono {
-                    Color::WHITE.alpha(content_alpha)
+                    LABEL_PRIMARY.alpha(content_alpha)
                 } else {
                     accent.alpha(content_alpha)
                 }
             } else if p.look.style == RingStyle::Mono {
-                Color::WHITE.alpha(0.50 * content_alpha)
+                LABEL_PRIMARY.alpha(0.52 * content_alpha)
             } else {
-                Color::WHITE.alpha(0.84 * content_alpha)
+                LABEL_PRIMARY.alpha(0.84 * content_alpha)
             };
             let label_color = if is_hovered {
-                Color::WHITE.alpha(content_alpha)
+                LABEL_PRIMARY.alpha(content_alpha)
             } else if p.look.style == RingStyle::Mono {
-                Color::WHITE.alpha(0.38 * content_alpha)
+                LABEL_SECONDARY.alpha(0.46 * content_alpha)
             } else {
-                Color::WHITE.alpha(0.68 * content_alpha)
+                LABEL_SECONDARY.alpha(0.72 * content_alpha)
             };
             let label_size = if p.look.style == RingStyle::Solar {
-                if is_hovered { 9.5 } else { 8.6 }
+                if is_hovered { 9.5 } else { 8.8 }
             } else if is_hovered {
                 10.5
             } else {
@@ -1351,7 +1357,7 @@ pub fn build_radial_wheel_el<S: 'static>(
                     text(slice.label.as_str())
                         .font(TextStyle::new(
                             label_size,
-                            if is_hovered { 650.0 } else { 500.0 },
+                            if is_hovered { 600.0 } else { 500.0 },
                         ))
                         .color(label_color),
                 );
@@ -1398,7 +1404,7 @@ pub fn build_radial_wheel_el<S: 'static>(
         let hub_w = (hub_base_r * 1.72).max(20.0);
         let hub_h = (hub_base_r * 1.72).max(20.0);
         let hub_sub_color = if p.look.style == RingStyle::Mono {
-            Color::WHITE.alpha(0.58 * content_alpha)
+            LABEL_SECONDARY.alpha(0.60 * content_alpha)
         } else {
             accent.alpha(0.92 * content_alpha)
         };
@@ -1411,22 +1417,22 @@ pub fn build_radial_wheel_el<S: 'static>(
             .child(
                 text(hub_title)
                     .key("hub-title")
-                    .font(TextStyle::new(12.5, 680.0))
-                    .color(Color::WHITE.alpha(content_alpha)),
+                    .font(TextStyle::new(13.0, 600.0))
+                    .color(LABEL_PRIMARY.alpha(content_alpha)),
             )
             .child(
                 text(hub_sub)
                     .key("hub-subtitle")
-                    .font(TextStyle::new(9.0, 550.0))
+                    .font(TextStyle::new(9.5, 500.0))
                     .color(hub_sub_color),
             );
         root = root.child(hub_content);
     }
 
-    // 7. In-overlay toast feedback pill positioned cleanly below the wheel with zero overlap.
+    // 7. In-overlay macOS floating pill toast positioned cleanly below the wheel.
     if let Some(toast) = &p.toast {
         let undo_id = toast.undo_id;
-        let pill_w = 286.0;
+        let pill_w = 304.0;
         let pill_h = 36.0;
         let pill = row()
             .key("toast-pill")
@@ -1434,21 +1440,23 @@ pub fn build_radial_wheel_el<S: 'static>(
             .size(pill_w, pill_h)
             .px(12.0)
             .gap(8.0)
-            .center()
-            .radius(18.0)
-            .fill(Color::srgb(0x0D111A).alpha(0.95))
-            .border(1.0, Color::WHITE.alpha(0.18))
+            .center_y()
+            .radius(RADIUS_PILL)
+            .fill(SHEET_BG)
+            .border(1.0, SPECULAR_RIM)
             .child(
                 el().key("toast-dot")
                     .size(7.0, 7.0)
-                    .radius(3.5)
+                    .radius(RADIUS_PILL)
                     .fill(accent),
             )
             .child(
-                text(toast.message)
-                    .key("toast-message")
-                    .font(TextStyle::new(10.5, 580.0))
-                    .color(Color::WHITE),
+                col().grow(1.0).child(
+                    text(toast.message)
+                        .key("toast-message")
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(LABEL_PRIMARY),
+                ),
             )
             .child(
                 row()
@@ -1456,18 +1464,18 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .role("button")
                     .label("Reveal")
                     .h(22.0)
-                    .px(8.0)
+                    .px(9.0)
                     .center()
-                    .radius(11.0)
-                    .fill(Color::WHITE.alpha(0.10))
-                    .border(1.0, Color::WHITE.alpha(0.20))
+                    .radius(RADIUS_PILL)
+                    .fill(CONTROL_BG)
+                    .border(1.0, HAIRLINE)
                     .on_press(move |s: &mut S, tx: &mut Tx| {
                         on_toast(s, ToastAction::Reveal(undo_id), tx)
                     })
                     .child(
                         text("Reveal")
-                            .font(TextStyle::new(9.5, 620.0))
-                            .color(Color::WHITE),
+                            .font(badge())
+                            .color(LABEL_PRIMARY),
                     ),
             )
             .child(
@@ -1476,18 +1484,17 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .role("button")
                     .label("Undo")
                     .h(22.0)
-                    .px(8.0)
+                    .px(10.0)
                     .center()
-                    .radius(11.0)
-                    .fill(accent.alpha(0.24))
-                    .border(1.0, accent.alpha(0.75))
+                    .radius(RADIUS_PILL)
+                    .fill(accent)
                     .on_press(move |s: &mut S, tx: &mut Tx| {
                         on_toast(s, ToastAction::Undo(undo_id), tx)
                     })
                     .child(
                         text("Undo")
-                            .font(TextStyle::new(9.5, 650.0))
-                            .color(accent),
+                            .font(badge())
+                            .color(on_accent_label(accent)),
                     ),
             );
         root = root.child(pill);
