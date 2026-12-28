@@ -35,6 +35,25 @@ pub enum ToastAction {
 pub struct ToastViewData<'a> {
     pub undo_id: u64,
     pub message: &'a str,
+    pub has_output: bool,
+}
+
+fn truncate_toast_message(raw: &str, max_chars: usize) -> String {
+    let single_line: String = raw
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\t' => ' ',
+            other => other,
+        })
+        .collect();
+    let trimmed = single_line.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_owned()
+    } else {
+        let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
 }
 
 /// Frame-level parameters for rendering the radial wheel in a given look and state.
@@ -1371,9 +1390,19 @@ pub fn build_radial_wheel_el<S: 'static>(
     // 7. In-overlay macOS floating pill toast positioned cleanly below the wheel.
     if let Some(toast) = &p.toast {
         let undo_id = toast.undo_id;
-        let pill_w = 304.0;
+        let show_reveal = toast.has_output;
+        let show_undo = undo_id > 0;
+        let visible_buttons = usize::from(show_reveal) + usize::from(show_undo);
+        let max_chars = match visible_buttons {
+            2 => 24,
+            1 => 32,
+            _ => 40,
+        };
+        let display_message = truncate_toast_message(toast.message, max_chars);
+
+        let pill_w = 356.0;
         let pill_h = 36.0;
-        let pill = row()
+        let mut pill = row()
             .key("toast-pill")
             .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 8.0)
             .size(pill_w, pill_h)
@@ -1390,14 +1419,16 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .fill(accent),
             )
             .child(
-                col().grow(1.0).child(
-                    text(toast.message)
+                col().grow(1.0).clip_x().child(
+                    text(display_message)
                         .key("toast-message")
                         .font(TextStyle::new(11.5, 500.0))
                         .color(LABEL_PRIMARY),
                 ),
-            )
-            .child(
+            );
+
+        if show_reveal {
+            pill = pill.child(
                 row()
                     .key("toast-reveal-btn")
                     .role("button")
@@ -1416,8 +1447,11 @@ pub fn build_radial_wheel_el<S: 'static>(
                             .font(badge())
                             .color(LABEL_PRIMARY),
                     ),
-            )
-            .child(
+            );
+        }
+
+        if show_undo {
+            pill = pill.child(
                 row()
                     .key("toast-undo-btn")
                     .role("button")
@@ -1436,6 +1470,8 @@ pub fn build_radial_wheel_el<S: 'static>(
                             .color(on_accent_label(accent)),
                     ),
             );
+        }
+
         root = root.child(pill);
     }
 

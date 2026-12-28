@@ -475,7 +475,7 @@ fn default_screenshot_path() -> PathBuf {
         .map(|h| PathBuf::from(h).join("Pictures"))
         .filter(|p| p.exists())
         .unwrap_or_else(std::env::temp_dir);
-    base.join(format!("runering_screenshot_{ts}.png"))
+    base.join(format!("runering-{ts}.png"))
 }
 
 fn run_starter_screenshot() -> Result<JobOutcome, WorkerError> {

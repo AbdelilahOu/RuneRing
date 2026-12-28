@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use runering_core::{
     AccentColor, FolderMode, LookConfig, RingCategory, RingMaterial, RingStyle, RingsConfig,
-    SliceAction, SliceKind, ToolId, expand_shell_template, load_rings_config,
-    load_rings_config_str, save_rings_config,
+    SliceAction, SliceKind, ToolId, expand_shell_template, hyprland_bind_line, load_rings_config,
+    load_rings_config_str, normalize_shortcut, save_rings_config,
 };
 
 #[test]
@@ -287,6 +287,70 @@ follow_cursor = true
     let (loaded, warn) = load_rings_config(&path);
     assert!(warn.is_none(), "unexpected warning: {warn:?}");
     assert!(!loaded.auto_check_updates);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn summon_shortcut_defaults_normalizes_formats_hyprland_and_round_trips() {
+    // Legacy TOML omitting `summon_shortcut` defaults to "alt+space".
+    let legacy_toml = r#"
+[look]
+style = "Ring"
+material = "Frosted"
+accent = "Ice"
+radius = 148.0
+follow_cursor = true
+"#;
+    let (cfg, warning) = load_rings_config_str(legacy_toml);
+    assert!(warning.is_none(), "unexpected warning: {warning:?}");
+    assert_eq!(cfg.summon_shortcut, "alt+space");
+
+    // normalize_shortcut validates and canonicalizes shortcuts.
+    assert_eq!(normalize_shortcut("  Alt+Space "), Some("alt+space".to_owned()));
+    assert_eq!(normalize_shortcut("Super+R"), Some("super+r".to_owned()));
+    assert_eq!(
+        normalize_shortcut("Control+Shift+Space"),
+        Some("ctrl+shift+space".to_owned())
+    );
+    assert_eq!(normalize_shortcut("meta+k"), Some("super+k".to_owned()));
+    assert_eq!(normalize_shortcut(""), None);
+    assert_eq!(normalize_shortcut("space"), None);
+    assert_eq!(normalize_shortcut("alt+"), None);
+    assert_eq!(normalize_shortcut("+space"), None);
+    assert_eq!(normalize_shortcut("bogus+space"), None);
+
+    // hyprland_bind_line produces exact Hyprland bind syntax.
+    assert_eq!(
+        hyprland_bind_line("alt+space", "runering-app"),
+        "bind = ALT, SPACE, exec, runering-app --summon"
+    );
+    assert_eq!(
+        hyprland_bind_line("super+r", "runering-app"),
+        "bind = SUPER, R, exec, runering-app --summon"
+    );
+    assert_eq!(
+        hyprland_bind_line("ctrl+shift+space", "runering-app"),
+        "bind = CTRL SHIFT, SPACE, exec, runering-app --summon"
+    );
+
+    // Round-trip persistence of custom summon_shortcut through rings.toml.
+    let base = std::env::temp_dir().join(format!(
+        "runering-shortcut-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let path = base.join("rings.toml");
+
+    let mut custom_cfg = RingsConfig::builtin_defaults();
+    custom_cfg.summon_shortcut = "super+r".to_owned();
+    save_rings_config(&path, &custom_cfg).expect("save_rings_config should succeed");
+
+    let (loaded, warn) = load_rings_config(&path);
+    assert!(warn.is_none(), "unexpected warning: {warn:?}");
+    assert_eq!(loaded.summon_shortcut, "super+r");
 
     let _ = std::fs::remove_dir_all(&base);
 }
