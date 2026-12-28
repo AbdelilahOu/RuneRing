@@ -1,3 +1,4 @@
+pub mod clipboard;
 pub mod config;
 pub mod look;
 pub mod router;
@@ -7,6 +8,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use serde::{Deserialize, Serialize};
 
+pub use clipboard::{ClipboardEntry, ClipboardHistory, ClipboardKind};
 pub use config::{
     FolderMode, RingDefinition, RingsConfig, SliceAction, SliceKind, ToolId,
     expand_shell_template, load_rings_config, load_rings_config_str,

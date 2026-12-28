@@ -6,11 +6,22 @@ use runering_core::{
 };
 
 #[test]
-fn builtin_defaults_populate_images_files_and_starter_rings() {
+fn builtin_defaults_populate_all_six_rings() {
     let cfg = RingsConfig::builtin_defaults();
+    assert_eq!(cfg.rings.len(), 6);
+
     let images = cfg
         .ring_for(RingCategory::Images)
         .expect("Images ring in defaults");
+    let video = cfg
+        .ring_for(RingCategory::Video)
+        .expect("Video ring in defaults");
+    let audio = cfg
+        .ring_for(RingCategory::Audio)
+        .expect("Audio ring in defaults");
+    let pdf = cfg
+        .ring_for(RingCategory::Pdf)
+        .expect("PDF ring in defaults");
     let files = cfg
         .ring_for(RingCategory::Files)
         .expect("Files ring in defaults");
@@ -24,13 +35,32 @@ fn builtin_defaults_populate_images_files_and_starter_rings() {
     assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCrop)));
     assert!(images.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageQrDecode)));
 
+    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoCompress)));
+    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoTrim)));
+    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoToGif)));
+    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoExtractAudio)));
+    assert!(video.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoChangeSpeed)));
+
+    assert!(audio.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioConvert)));
+    assert!(audio.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioTrim)));
+    assert!(audio.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioChangeSpeed)));
+
+    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfMerge)));
+    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfSplit)));
+    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfCompress)));
+    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfPagesToImages)));
+    assert!(pdf.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfExtractText)));
+
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileMove)));
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopy)));
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileZip)));
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileCopyPath)));
     assert!(files.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileRename)));
 
-    assert!(!starter.slices.is_empty());
+    assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterClipboard)));
+    assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterScreenshot)));
+    assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterColorPicker)));
+    assert!(starter.slices.iter().any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterSettings)));
 }
 
 #[test]

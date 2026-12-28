@@ -21,13 +21,29 @@ pub enum ToolId {
     ImageResize,
     ImageCrop,
     ImageQrDecode,
+    // PDF Ring
+    PdfMerge,
+    PdfSplit,
+    PdfCompress,
+    PdfPagesToImages,
+    PdfExtractText,
+    // Video Ring
+    VideoCompress,
+    VideoTrim,
+    VideoToGif,
+    VideoExtractAudio,
+    VideoChangeSpeed,
+    // Audio Ring
+    AudioConvert,
+    AudioTrim,
+    AudioChangeSpeed,
     // Files Ring
     FileMove,
     FileCopy,
     FileZip,
     FileCopyPath,
     FileRename,
-    // Starter Ring placeholders
+    // Starter Ring
     StarterClipboard,
     StarterScreenshot,
     StarterColorPicker,
@@ -102,6 +118,38 @@ impl RingsConfig {
                     builtin_slice("img-crop", "Crop", "crop", ToolId::ImageCrop, 4),
                     builtin_slice("img-qr", "QR Decode", "qr", ToolId::ImageQrDecode, 5),
                     builtin_slice("img-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 6),
+                ],
+            },
+            RingDefinition {
+                category: RingCategory::Video,
+                name: "Video".to_owned(),
+                slices: vec![
+                    builtin_slice("vid-compress", "Compress", "compress", ToolId::VideoCompress, 1),
+                    builtin_slice("vid-trim", "Trim", "trim", ToolId::VideoTrim, 2),
+                    builtin_slice("vid-gif", "To GIF", "gif", ToolId::VideoToGif, 3),
+                    builtin_slice("vid-audio", "Audio", "audio", ToolId::VideoExtractAudio, 4),
+                    builtin_slice("vid-speed", "Speed", "speed", ToolId::VideoChangeSpeed, 5),
+                ],
+            },
+            RingDefinition {
+                category: RingCategory::Audio,
+                name: "Audio".to_owned(),
+                slices: vec![
+                    builtin_slice("aud-convert", "Convert", "convert", ToolId::AudioConvert, 1),
+                    builtin_slice("aud-trim", "Trim", "trim", ToolId::AudioTrim, 2),
+                    builtin_slice("aud-speed", "Speed", "speed", ToolId::AudioChangeSpeed, 3),
+                    builtin_slice("aud-copy-path", "Copy Path", "copy-path", ToolId::FileCopyPath, 4),
+                ],
+            },
+            RingDefinition {
+                category: RingCategory::Pdf,
+                name: "PDF".to_owned(),
+                slices: vec![
+                    builtin_slice("pdf-merge", "Merge", "pdf-merge", ToolId::PdfMerge, 1),
+                    builtin_slice("pdf-split", "Split", "pdf-split", ToolId::PdfSplit, 2),
+                    builtin_slice("pdf-compress", "Compress", "compress", ToolId::PdfCompress, 3),
+                    builtin_slice("pdf-images", "To Images", "pdf-images", ToolId::PdfPagesToImages, 4),
+                    builtin_slice("pdf-text", "Extract", "pdf-text", ToolId::PdfExtractText, 5),
                 ],
             },
             RingDefinition {
