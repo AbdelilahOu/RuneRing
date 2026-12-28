@@ -5,6 +5,9 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
-rune.workspace = true
+rune = { workspace = true, features = ["keys-overlay"] }
+rune-fx = { workspace = true }
+rune-light = { workspace = true }
+rune-motion = { workspace = true }
 runering-core = { path = "../runering-core" }
 runering-bridge = { path = "../runering-bridge" }
