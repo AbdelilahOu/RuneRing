@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import {
   RINGS,
   type RingCategoryId,
@@ -42,51 +42,85 @@ function sectorPath(
   ].join(" ");
 }
 
-function sectorAnchor(index: number, total: number, frac = 0.54): [number, number] {
+function sectorAnchor(
+  index: number,
+  total: number,
+  frac = 0.53,
+): [number, number] {
   const step = (Math.PI * 2) / total;
   const mid = -Math.PI / 2 + index * step;
   const r = INNER_R + (OUTER_R - INNER_R) * frac;
   return polar(r, mid);
 }
 
-export default function InteractiveWheel() {
-  const [categoryId, setCategoryId] = createSignal<RingCategoryId>("images");
-  const [style, setStyle] = createSignal<WheelStyle>("Glass");
-  const [hoveredIdx, setHoveredIdx] = createSignal<number | null>(0);
+export interface InteractiveWheelProps {
+  uid: string;
+  categoryId: RingCategoryId;
+  style?: WheelStyle;
+  compact?: boolean;
+  externalHoverIdx?: number | null;
+  accentColor?: string;
+  onCategoryChange?: (next: RingCategoryId) => void;
+  onActionToast?: (msg: string) => void;
+}
+
+export default function InteractiveWheel(props: InteractiveWheelProps) {
+  const [localHoverIdx, setLocalHoverIdx] = createSignal<number | null>(0);
   const [activeSubRing, setActiveSubRing] = createSignal<{
     title: string;
     options: SubRingOption[];
   } | null>(null);
   const [toast, setToast] = createSignal<string | null>(null);
+  const [subRingKey, setSubRingKey] = createSignal(0);
   let toastTimer: number | undefined;
 
+  // Reset sub-ring when parent switches category
+  createEffect(() => {
+    void props.categoryId;
+    setActiveSubRing(null);
+    setLocalHoverIdx(0);
+  });
+
+  const style = () => props.style ?? "Glass";
+  const accent = () => props.accentColor ?? "#0A84FF";
+
   const activeRing = createMemo(
-    () => RINGS.find((r) => r.id === categoryId()) ?? RINGS[0],
+    () => RINGS.find((r) => r.id === props.categoryId) ?? RINGS[0],
   );
 
-  const items = createMemo<Array<{ id: string; label: string; sub?: string }>>(() => {
+  const items = createMemo<
+    Array<{ id: string; label: string; sub?: string; hasSub?: boolean }>
+  >(() => {
     const sub = activeSubRing();
     if (sub) {
-      return sub.options.map((o) => ({ id: o.id, label: o.label, sub: o.preview }));
+      return sub.options.map((o) => ({
+        id: o.id,
+        label: o.label,
+        sub: o.preview,
+      }));
     }
     return activeRing().slices.map((s) => ({
       id: s.id,
       label: s.label,
       sub: s.description,
+      hasSub: Boolean(s.subRing),
     }));
   });
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    if (toastTimer) window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => setToast(null), 3200);
+  const hoveredIdx = () => {
+    if (props.externalHoverIdx !== undefined) {
+      const len = items().length;
+      if (props.externalHoverIdx === null) return null;
+      return ((props.externalHoverIdx % len) + len) % len;
+    }
+    return localHoverIdx();
   };
 
-  const handleSelectCategory = (id: RingCategoryId) => {
-    setCategoryId(id);
-    setActiveSubRing(null);
-    setHoveredIdx(0);
-    setToast(null);
+  const showToast = (msg: string) => {
+    setToast(msg);
+    props.onActionToast?.(msg);
+    if (toastTimer) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => setToast(null), 3600);
   };
 
   const handleClickSlice = (idx: number) => {
@@ -95,7 +129,7 @@ export default function InteractiveWheel() {
       const opt = sub.options[idx];
       if (!opt) return;
       setActiveSubRing(null);
-      setHoveredIdx(null);
+      setLocalHoverIdx(null);
       showToast(opt.resultToast);
       return;
     }
@@ -104,7 +138,8 @@ export default function InteractiveWheel() {
     if (!slice) return;
     if (slice.subRing) {
       setActiveSubRing(slice.subRing);
-      setHoveredIdx(1 < slice.subRing.options.length ? 1 : 0);
+      setSubRingKey((k) => k + 1);
+      setLocalHoverIdx(1 < slice.subRing.options.length ? 1 : 0);
       setToast(null);
     } else if (slice.resultToast) {
       showToast(slice.resultToast);
@@ -114,10 +149,11 @@ export default function InteractiveWheel() {
   const handleCenterClick = () => {
     if (activeSubRing()) {
       setActiveSubRing(null);
-      setHoveredIdx(null);
-    } else if (categoryId() !== "starter") {
-      setCategoryId("starter");
-      setHoveredIdx(null);
+      setSubRingKey((k) => k + 1);
+      setLocalHoverIdx(0);
+    } else if (props.categoryId !== "starter" && props.onCategoryChange) {
+      props.onCategoryChange("starter");
+      setLocalHoverIdx(0);
     }
   };
 
@@ -128,8 +164,7 @@ export default function InteractiveWheel() {
       return list[idx].label;
     }
     if (activeSubRing()) return "← Back";
-    if (categoryId() !== "starter") return activeRing().name;
-    return "Starter";
+    return activeRing().name;
   });
 
   const hubSub = createMemo(() => {
@@ -145,74 +180,63 @@ export default function InteractiveWheel() {
       if (idx !== null && sub.options[idx]) {
         return sub.options[idx].preview;
       }
-      return `${sub.title} · Click center to go back`;
+      return `${sub.title} · Click center hub to step back`;
     }
     if (idx !== null && activeRing().slices[idx]) {
       const s = activeRing().slices[idx];
       return s.subRing ? `${s.label} — click to open sub-ring` : s.description;
     }
-    return `Dropped ${activeRing().sampleFile}`;
+    return `${activeRing().sampleFile} · ${activeRing().sampleSize}`;
   });
 
-  const gapRad = createMemo(() => (style() === "Mono" ? 0.008 : 0.032));
+  const gapRad = createMemo(() => (style() === "Mono" ? 0.01 : 0.036));
+  const glassGradId = () => `glass-bg-${props.uid}`;
+  const accentGradId = () => `accent-slice-${props.uid}`;
 
   return (
-    <div class="wheel-stage">
-      {/* Context switcher pills */}
-      <div class="wheel-controls" role="tablist" aria-label="Ring file context">
-        <For each={RINGS}>
-          {(ring) => (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={categoryId() === ring.id}
-              class={`pill-tab ${categoryId() === ring.id ? "active" : ""}`}
-              onClick={() => handleSelectCategory(ring.id)}
-            >
-              {ring.name}
-            </button>
-          )}
-        </For>
-      </div>
-
-      {/* Live interactive SVG wheel */}
-      <div class="wheel-canvas-wrap">
-        <div class={`wheel-ambient ${style().toLowerCase()}`} aria-hidden="true" />
+    <div class="wheel-center-stage">
+      <div class={`wheel-canvas-wrap ${props.compact ? "compact" : ""}`}>
+        <div
+          class={`wheel-aura ${style().toLowerCase()}`}
+          aria-hidden="true"
+        />
         <svg
-          class="wheel-svg"
+          class={`wheel-svg ${subRingKey() > 0 ? "subring-enter" : ""}`}
           viewBox="0 0 384 384"
           role="img"
-          aria-label={`Interactive RuneRing ${activeRing().name} wheel`}
-          onMouseLeave={() => setHoveredIdx(null)}
+          aria-label={`Interactive RuneRing ${activeRing().name} radial wheel`}
+          onMouseLeave={() => {
+            if (props.externalHoverIdx === undefined) setLocalHoverIdx(null);
+          }}
         >
           <defs>
-            <radialGradient id="demo-glass-bg" cx="50%" cy="35%" r="70%">
-              <stop offset="0%" stop-color="rgba(255,255,255,0.12)" />
-              <stop offset="65%" stop-color="rgba(28,28,30,0.82)" />
-              <stop offset="100%" stop-color="rgba(18,18,20,0.92)" />
+            <radialGradient id={glassGradId()} cx="50%" cy="28%" r="72%">
+              <stop offset="0%" stop-color="rgba(46, 50, 62, 0.88)" />
+              <stop offset="65%" stop-color="rgba(22, 24, 30, 0.90)" />
+              <stop offset="100%" stop-color="rgba(14, 15, 19, 0.95)" />
             </radialGradient>
-            <linearGradient id="demo-blue-slice" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#38A1FF" />
-              <stop offset="55%" stop-color="#0A84FF" />
-              <stop offset="100%" stop-color="#0066E8" />
+            <linearGradient id={accentGradId()} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#48ACFF" />
+              <stop offset="52%" stop-color={accent()} />
+              <stop offset="100%" stop-color="#005CE0" />
             </linearGradient>
           </defs>
 
-          {/* Outer optical rim */}
+          {/* Outer optical specular rim */}
           <circle
             cx={CX}
             cy={CY}
-            r={OUTER_R + 1.5}
+            r={OUTER_R + 2}
             fill="none"
             stroke={
               style() === "Glass"
-                ? "rgba(255,255,255,0.22)"
-                : "rgba(255,255,255,0.12)"
+                ? "rgba(255, 255, 255, 0.52)"
+                : "rgba(19, 19, 22, 0.14)"
             }
-            stroke-width="1.25"
+            stroke-width="1.5"
           />
 
-          {/* Interactive slices */}
+          {/* Interactive wedges */}
           <For each={items()}>
             {(item, idx) => {
               const isHovered = () => hoveredIdx() === idx();
@@ -220,27 +244,28 @@ export default function InteractiveWheel() {
                 sectorPath(
                   idx(),
                   items().length,
-                  INNER_R + 2,
+                  INNER_R + 3,
                   OUTER_R,
                   gapRad(),
                 );
-              const [lx, ly] = sectorAnchor(idx(), items().length, 0.52);
+              const [lx, ly] = sectorAnchor(idx(), items().length, 0.53);
+              const [dx, dy] = sectorAnchor(idx(), items().length, 0.83);
 
               const fill = () => {
                 if (isHovered()) {
                   return style() === "Mono"
-                    ? "rgba(255,255,255,0.18)"
-                    : "url(#demo-blue-slice)";
+                    ? "rgba(255, 255, 255, 0.24)"
+                    : `url(#${accentGradId()})`;
                 }
-                if (style() === "Glass") return "url(#demo-glass-bg)";
-                if (style() === "Mono") return "rgba(22,22,24,0.94)";
-                return "rgba(28,28,30,0.88)";
+                if (style() === "Glass") return `url(#${glassGradId()})`;
+                if (style() === "Mono") return "rgba(19, 19, 22, 0.95)";
+                return "rgba(26, 28, 34, 0.92)";
               };
 
               return (
                 <g
                   class={`wheel-slice ${isHovered() ? "hovered" : ""}`}
-                  onMouseEnter={() => setHoveredIdx(idx())}
+                  onMouseEnter={() => setLocalHoverIdx(idx())}
                   onClick={() => handleClickSlice(idx())}
                 >
                   <path
@@ -248,23 +273,33 @@ export default function InteractiveWheel() {
                     fill={fill()}
                     stroke={
                       isHovered()
-                        ? style() === "Mono"
-                          ? "rgba(255,255,255,0.45)"
-                          : "rgba(120,190,255,0.75)"
-                        : "rgba(255,255,255,0.08)"
+                        ? "rgba(255, 255, 255, 0.65)"
+                        : "rgba(255, 255, 255, 0.12)"
                     }
-                    stroke-width={isHovered() ? "1.3" : "0.8"}
+                    stroke-width={isHovered() ? "1.4" : "0.9"}
                   />
                   <text
                     x={lx}
                     y={ly + 4}
                     text-anchor="middle"
                     class="wheel-slice-label"
-                    fill={isHovered() ? "#FFFFFF" : "#D4D4D8"}
+                    fill={isHovered() ? "#FFFFFF" : "rgba(244, 244, 248, 0.88)"}
                     font-weight={isHovered() ? "600" : "500"}
                   >
                     {item.label}
                   </text>
+                  <Show when={item.hasSub}>
+                    <circle
+                      cx={dx}
+                      cy={dy}
+                      r="2.4"
+                      fill={
+                        isHovered()
+                          ? "rgba(255,255,255,0.9)"
+                          : "rgba(96,176,255,0.7)"
+                      }
+                    />
+                  </Show>
                 </g>
               );
             }}
@@ -273,20 +308,22 @@ export default function InteractiveWheel() {
           {/* Center hub (click to step back) */}
           <g
             class="wheel-hub"
-            onMouseEnter={() => setHoveredIdx(null)}
+            onMouseEnter={() => {
+              if (props.externalHoverIdx === undefined) setLocalHoverIdx(null);
+            }}
             onClick={handleCenterClick}
           >
             <circle
               cx={CX}
               cy={CY}
               r={INNER_R - 2}
-              fill="rgba(16,16,19,0.94)"
+              fill="rgba(14, 15, 19, 0.96)"
               stroke={
                 activeSubRing()
-                  ? "rgba(10,132,255,0.65)"
-                  : "rgba(255,255,255,0.20)"
+                  ? "rgba(72, 172, 255, 0.85)"
+                  : "rgba(255, 255, 255, 0.24)"
               }
-              stroke-width="1.25"
+              stroke-width="1.4"
             />
             <text
               x={CX}
@@ -301,28 +338,28 @@ export default function InteractiveWheel() {
               y={CY + 14}
               text-anchor="middle"
               class="wheel-hub-sub"
-              fill={style() === "Mono" ? "#A1A1AA" : "#60B0FF"}
+              fill={style() === "Mono" ? "#A1A1AA" : "#70BEFF"}
             >
               {hubSub()}
             </text>
           </g>
         </svg>
 
-        {/* Under-ring live preview or non-blocking toast */}
+        {/* Under-ring live preview caption or non-blocking Undo toast */}
         <div class="wheel-underbar">
           <Show
             when={toast()}
             fallback={
-              <div class="under-pill preview">
+              <div class="under-pill">
                 <span class="under-dot" />
-                <span class="under-text">{previewCaption()}</span>
+                <span>{previewCaption()}</span>
               </div>
             }
           >
             {(msg) => (
-              <div class="under-pill toast">
+              <div class="under-pill">
                 <span class="under-dot green" />
-                <span class="under-text">{msg()}</span>
+                <span>{msg()}</span>
                 <button
                   type="button"
                   class="under-btn"
@@ -333,27 +370,6 @@ export default function InteractiveWheel() {
               </div>
             )}
           </Show>
-        </div>
-      </div>
-
-      {/* Style selector */}
-      <div class="wheel-footer-bar">
-        <span class="wheel-hint">
-          Try clicking <strong>Compress</strong>, <strong>Convert</strong>, or{" "}
-          <strong>Resize</strong> to enter a sub-ring
-        </span>
-        <div class="style-switcher" role="group" aria-label="Wheel visual style">
-          <For each={["Ring", "Glass", "Mono"] as WheelStyle[]}>
-            {(s) => (
-              <button
-                type="button"
-                class={`style-btn ${style() === s ? "active" : ""}`}
-                onClick={() => setStyle(s)}
-              >
-                {s}
-              </button>
-            )}
-          </For>
         </div>
       </div>
     </div>
