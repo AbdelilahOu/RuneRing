@@ -2488,34 +2488,63 @@ fn parse_summon_args(args: &[String]) -> Option<Vec<PathBuf>> {
     Some(paths)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LaunchMode {
+    Headless,
+    Daemon,
+    Interactive { paths: Vec<PathBuf> },
+}
+
+fn parse_launch_mode(args: &[String]) -> LaunchMode {
+    if is_headless_invocation(args) {
+        return LaunchMode::Headless;
+    }
+    if args
+        .iter()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "--daemon" | "--background"))
+    {
+        return LaunchMode::Daemon;
+    }
+    if let Some(paths) = parse_summon_args(args) {
+        return LaunchMode::Interactive { paths };
+    }
+    let paths = args
+        .iter()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .map(PathBuf::from)
+        .collect();
+    LaunchMode::Interactive { paths }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let bridge = default_bridge();
 
-    // Single-instance CLI summon client mode: `runering-app --summon <paths...>`
-    if let Some(paths) = parse_summon_args(&args) {
-        let cursor = bridge.query_cursor().ok().flatten();
-        let req = SummonRequest { paths, cursor };
-        let socket = bridge.default_socket_path();
-        match SummonIpc::send(&socket, &req) {
-            Ok(()) => {
+    let initial_summon = match parse_launch_mode(&args) {
+        // Headless mode (--snap / --tree / --strip / ...): no daemon socket, no tray, no compositor required.
+        LaunchMode::Headless => {
+            App::new(app_spec())
+                .compositor(RadialCompositor::default())
+                .run();
+            return;
+        }
+        // Background daemon mode (`--daemon` / `--background`): start hidden in the tray.
+        LaunchMode::Daemon => None,
+        // Interactive launch or `--summon`: forward to an existing daemon if one is running;
+        // otherwise start the daemon and immediately open the ring.
+        LaunchMode::Interactive { paths } => {
+            let cursor = bridge.query_cursor().ok().flatten();
+            let req = SummonRequest { paths, cursor };
+            let socket = bridge.default_socket_path();
+            if SummonIpc::send(&socket, &req).is_ok() {
                 println!("Sent summon request to {}", socket.display());
                 return;
             }
-            Err(err) => {
-                eprintln!("No running RuneRing daemon at {} ({err})", socket.display());
-                std::process::exit(1);
-            }
+            Some(req)
         }
-    }
-
-    // Headless mode (--snap / --tree / --strip / ...): no daemon socket, no tray, no compositor required.
-    if is_headless_invocation(&args) {
-        App::new(app_spec())
-            .compositor(RadialCompositor::default())
-            .run();
-        return;
-    }
+    };
 
     // Live desktop mode: windowless tray daemon + transparent radial overlay + global shortcuts + Unix IPC.
     let handles = Arc::new(Mutex::new(OverlayHandles::default()));
@@ -2569,6 +2598,13 @@ fn main() {
             state.start_update_check();
         }
     });
+
+    // Interactive launches (app launcher click or `--summon` cold start) open the ring immediately.
+    if let Some(req) = initial_summon {
+        overlay.update(move |state, tx| {
+            state.summon_with(req, Some(tx));
+        });
+    }
 
     // System tray icon & menu (live mode only).
     let app_handle = app.handle();
@@ -3516,5 +3552,43 @@ mod tests {
         assert_eq!(state.phase, OverlayPhase::Summoned);
         assert_eq!(state.hovered_slice, None);
         assert!(!state.interactive_slot.has_active());
+    }
+
+    #[test]
+    fn parse_launch_mode_handles_interactive_summon_daemon_and_headless() {
+        let s = |vals: &[&str]| vals.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+
+        assert_eq!(
+            parse_launch_mode(&s(&["runering-app"])),
+            LaunchMode::Interactive { paths: vec![] }
+        );
+        assert_eq!(
+            parse_launch_mode(&s(&["runering-app", "--summon"])),
+            LaunchMode::Interactive { paths: vec![] }
+        );
+        assert_eq!(
+            parse_launch_mode(&s(&["runering-app", "--summon", "a.png", "b.pdf"])),
+            LaunchMode::Interactive {
+                paths: vec![PathBuf::from("a.png"), PathBuf::from("b.pdf")]
+            }
+        );
+        assert_eq!(
+            parse_launch_mode(&s(&["runering-app", "photo.jpg"])),
+            LaunchMode::Interactive {
+                paths: vec![PathBuf::from("photo.jpg")]
+            }
+        );
+        assert_eq!(
+            parse_launch_mode(&s(&["runering-app", "--daemon"])),
+            LaunchMode::Daemon
+        );
+        assert_eq!(
+            parse_launch_mode(&s(&["runering-app", "--background"])),
+            LaunchMode::Daemon
+        );
+        assert_eq!(
+            parse_launch_mode(&s(&["runering-app", "--snap", "out.png"])),
+            LaunchMode::Headless
+        );
     }
 }

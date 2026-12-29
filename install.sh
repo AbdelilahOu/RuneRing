@@ -48,7 +48,7 @@ if [[ "${OS_NAME}" == "Linux" ]]; then
   SERVICE_DST="${HOME}/.config/systemd/user/runering.service"
   if [[ -f "${SERVICE_SRC}" ]]; then
     mkdir -p "$(dirname "${SERVICE_DST}")"
-    sed "s|^ExecStart=.*|ExecStart=%h/.local/bin/runering-app|" "${SERVICE_SRC}" > "${SERVICE_DST}"
+    sed "s|^ExecStart=.*|ExecStart=%h/.local/bin/runering-app --daemon|" "${SERVICE_SRC}" > "${SERVICE_DST}"
     echo "Installed systemd user service to ${SERVICE_DST}"
 
     if command -v systemctl >/dev/null 2>&1; then
