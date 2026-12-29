@@ -33,7 +33,19 @@ export default function FaqSection() {
                   >
                     <span>{item.q}</span>
                     <span class="faq-plus" aria-hidden="true">
-                      +
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 14 14"
+                        fill="none"
+                      >
+                        <path
+                          d="M7 2.5V11.5M2.5 7H11.5"
+                          stroke="currentColor"
+                          stroke-width="1.75"
+                          stroke-linecap="round"
+                        />
+                      </svg>
                     </span>
                   </button>
                   <div class="faq-body-wrap">

@@ -359,8 +359,8 @@ export default function HighlightsSection() {
                 <div
                   class={`shelf-file-item ${reverted() ? "reverted" : ""}`}
                 >
-                  <div>
-                    <div style={{ "font-weight": 600, "font-size": "13.5px" }}>
+                  <div class="shelf-file-info">
+                    <div class="shelf-file-name">
                       quarterly_report_compressed.pdf
                     </div>
                     <div style={{ "font-size": "12px", color: "var(--muted)" }}>
