@@ -28,8 +28,8 @@ export default function Footer(props: {
               <span>RuneRing</span>
             </a>
             <p>
-              A fast, native, GPU-rendered radial file &amp; action menu built
-              in Rust with Anomaly’s Rune framework.
+              A native, GPU-rendered radial file &amp; action menu built in Rust
+              with Anomaly’s Rune framework.
             </p>
             <span class="footer-license-pill">MIT / Apache-2.0 · 100% Offline</span>
           </div>
@@ -120,8 +120,8 @@ export default function Footer(props: {
         </div>
 
         <div class="footer-bottom-meta">
-          <span>RuneRing · Inspired by Luma Ring, engineered in Rust + Rune.</span>
-          <span>Zero uploads · Zero telemetry · SQLite Undo</span>
+          <span>RuneRing · Inspired by Luma Ring, built in Rust with Rune.</span>
+          <span>Offline · No telemetry · SQLite Undo</span>
         </div>
       </div>
 

@@ -12,11 +12,9 @@ export default function FaqSection() {
     <section id="faq" class="section">
       <div class="container">
         <div class="section-head centered" data-reveal>
-          <span class="eyebrow">Questions</span>
+          <span class="eyebrow">FAQ</span>
           <h2>
-            Straight answers.
-            <br />
-            <span class="tone-muted">No fine print.</span>
+            Common questions.
           </h2>
         </div>
 

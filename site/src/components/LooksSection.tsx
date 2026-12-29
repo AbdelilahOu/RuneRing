@@ -26,7 +26,7 @@ export default function LooksSection() {
             <span class="tone-muted">Tuned to your desktop.</span>
           </h2>
           <p>
-            Powered by native OS compositor blur — Dual Kawase on Wayland,
+            Uses native OS compositor blur: Dual Kawase on Wayland,
             SystemMaterial Glass on macOS, and Desktop Acrylic on Windows. Press{" "}
             <kbd>S</kbd> or <kbd>M</kbd> to cycle styles live.
           </p>

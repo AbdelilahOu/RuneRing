@@ -44,17 +44,17 @@ export default function HeroSection(props: { onOpenDocs: () => void }) {
           <h1 class="hero-title">
             One ring for every file.
             <br />
-            <span class="tone-muted">Zero dialogs. Zero uploads.</span>
+            <span class="tone-muted">No dialogs. No uploads.</span>
           </h1>
 
           <p class="hero-lede">
-            Summon a GPU-rendered radial wheel under your cursor for{" "}
+            Open a GPU-rendered radial wheel under your cursor for{" "}
             <span class="inline-chip">photos</span>{" "}
             <span class="inline-chip">videos</span>{" "}
             <span class="inline-chip">PDFs</span>{" "}
             <span class="inline-chip">audio</span> and{" "}
             <span class="inline-chip">utilities</span>. Pick options inside
-            nested sub-rings and run offline tools with SQLite Undo.
+            nested sub-rings and run local tools with SQLite Undo.
           </p>
 
           <div class="hero-cta-row">

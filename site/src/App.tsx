@@ -39,22 +39,22 @@ function LandingPage(props: { onOpenDocs: () => void }) {
             <div class="metric-cell">
               <span class="metric-value">6 Rings</span>
               <span class="metric-desc">
-                Images, Video, Audio, PDF, Files, and a Starter ring tailored to
-                whatever you hold.
+                Images, Video, Audio, PDF, Files, and a Starter ring matched to
+                whatever you drop.
               </span>
             </div>
             <div class="metric-cell">
-              <span class="metric-value">0 Uploads</span>
+              <span class="metric-value">Local Only</span>
               <span class="metric-desc">
-                Every conversion, FFmpeg pipeline, PDF merge, and ONNX cutout
-                runs strictly on your machine.
+                Conversions, FFmpeg jobs, PDF merges, and ONNX models all run on
+                your machine.
               </span>
             </div>
             <div class="metric-cell">
-              <span class="metric-value">100% Native</span>
+              <span class="metric-value">Native Rust</span>
               <span class="metric-desc">
-                Pure Rust + Rune GPU rendering with analytic spring physics,
-                zero Electron overhead, and SQLite Undo.
+                Rendered on the GPU with Rune, with spring physics and a local
+                SQLite Undo log.
               </span>
             </div>
           </div>
@@ -70,37 +70,36 @@ function LandingPage(props: { onOpenDocs: () => void }) {
       <section class="section" aria-label="Engineering principles">
         <div class="container">
           <div class="section-head" data-reveal>
-            <span class="eyebrow">Engineered for Calm</span>
+            <span class="eyebrow">Under the Hood</span>
             <h2>
-              Fast by architecture.
+              Built to stay out of your way.
               <br />
-              <span class="tone-muted">Private by default.</span>
+              <span class="tone-muted">Everything stays on disk.</span>
             </h2>
           </div>
 
           <div class="trust-grid">
             <div class="trust-card" data-reveal>
-              <h3>Off-UI-thread worker pool</h3>
+              <h3>Background worker pool</h3>
               <p>
-                Zero file I/O, image decoding, HTTP calls, or subprocess work
-                ever touches the render thread — hover stays silky even while
-                FFmpeg encodes in the background.
+                File I/O, image decoding, HTTP requests, and subprocesses stay
+                off the UI thread, so hover and navigation keep responding while
+                FFmpeg encodes.
               </p>
             </div>
             <div class="trust-card" data-reveal data-reveal-delay="1">
               <h3>SHA-256 verified self-updater</h3>
               <p>
-                Built-in GitHub Releases updater verifies every archive against{" "}
-                <code>SHA256SUMS.txt</code>, streams live progress, and performs
-                an atomic binary swap.
+                Checks GitHub Releases, verifies each archive against{" "}
+                <code>SHA256SUMS.txt</code>, shows live download progress, and
+                swaps the binary atomically.
               </p>
             </div>
             <div class="trust-card" data-reveal data-reveal-delay="2">
-              <h3>Declarative rings.toml</h3>
+              <h3>Plain-text rings.toml</h3>
               <p>
-                Customize visually inside the Slice Editor or version-control
-                your shortcuts, styles, and custom shell commands in a clean
-                plain-text config file.
+                Edit rings visually in the Slice Editor or check your shortcuts,
+                styles, and custom shell commands into git as plain TOML.
               </p>
             </div>
           </div>
@@ -113,13 +112,13 @@ function LandingPage(props: { onOpenDocs: () => void }) {
           <div class="download-sheet" data-reveal>
             <AppIcon uid="download" size={60} class="download-icon" />
             <h2>
-              Ready to replace cluttered menus?
+              Install RuneRing.
               <br />
               <span class="tone-muted">Free, native, and open source.</span>
             </h2>
             <p class="download-lead">
-              Download SHA-256 verified releases for Linux, macOS, and Windows —
-              with automatic in-app updates built in.
+              SHA-256 verified builds for Linux, macOS, and Windows, with
+              in-app updates built in.
             </p>
 
             <div class="platform-grid">

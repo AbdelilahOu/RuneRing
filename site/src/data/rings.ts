@@ -636,26 +636,26 @@ export const RINGS: RingDefinition[] = [
 export const FAQ_ITEMS = [
   {
     q: "Is RuneRing really free and open source?",
-    a: "Yes. RuneRing is dual-licensed under MIT and Apache-2.0 with zero subscriptions, zero telemetry, and zero paywalled features. Prebuilt binaries are published on GitHub Releases with SHA256SUMS.txt verification, or you can build from source with Cargo.",
+    a: "Yes. RuneRing is dual-licensed under MIT and Apache-2.0 with no subscriptions, telemetry, or paid tiers. Prebuilt binaries are published on GitHub Releases with SHA256SUMS.txt checksums, or you can build from source with Cargo.",
   },
   {
     q: "Which operating systems and desktop environments work?",
-    a: "RuneRing ships natively for Linux (Wayland/Hyprland/Omarchy with Dual Kawase layer blur and systemd user daemon), macOS Apple Silicon (native NSGlassEffectView vibrancy & drag-peek), and Windows x64 (Desktop Acrylic & startup script).",
+    a: "RuneRing ships natively for Linux (Wayland, Hyprland, and Omarchy with Dual Kawase layer blur and a systemd user daemon), macOS Apple Silicon (NSGlassEffectView vibrancy and drag-peek), and Windows x64 (Desktop Acrylic and a startup script).",
   },
   {
     q: "Do any of my files or AI tasks get uploaded to a server?",
-    a: "Never. Every conversion, FFmpeg pipeline, PDF merge, EXIF strip, background cutout, and OCR scan runs strictly on your machine. Optional ONNX AI packs download once on demand with live progress bars and work 100% offline afterward.",
+    a: "No. Every conversion, FFmpeg job, PDF merge, EXIF strip, background cutout, and OCR scan runs locally on your machine. Optional ONNX AI packs download once on demand with live progress bars and work offline afterward.",
   },
   {
     q: "What happens if an action modifies or moves the wrong file?",
-    a: "RuneRing is non-destructive by design. Every file-creating tool writes a collision-safe sibling file instead of overwriting your original, and every action logs a record in a local SQLite Undo store so one click reverts the change.",
+    a: "File-creating tools write collision-safe sibling files instead of overwriting the original, and every action logs a record in a local SQLite Undo store so one click reverts the change.",
   },
   {
     q: "How does the Hyprland / Omarchy shortcut recorder avoid conflicts?",
-    a: "When you press a key combination inside Ring Settings, RuneRing queries live bindings via hyprctl binds -j before saving. If another action already owns that key, RuneRing flags the conflict and keeps your previous shortcut; if free, it updates bindings.lua and reloads Hyprland automatically.",
+    a: "When you press a key combination in Ring Settings, RuneRing checks live bindings with hyprctl binds -j before saving. If another action already uses that key, RuneRing flags the conflict and keeps your previous shortcut. If it is free, it updates bindings.lua and reloads Hyprland automatically.",
   },
   {
     q: "Can I add my own shell commands or scripts to a ring?",
-    a: "Yes. Open the built-in visual Slice Editor or edit rings.toml directly. Custom shell slices support {path}, {dir}, {stem}, and {ext} placeholders so you can open folders in VS Code, run custom ffmpeg flags, or trigger local scripts in one flick.",
+    a: "Yes. Open the visual Slice Editor or edit rings.toml directly. Custom shell slices support {path}, {dir}, {stem}, and {ext} placeholders so you can open folders in VS Code, run custom ffmpeg flags, or trigger local scripts.",
   },
 ];

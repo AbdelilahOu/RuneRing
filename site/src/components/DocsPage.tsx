@@ -178,11 +178,11 @@ cd RuneRing
           <h2>Hyprland &amp; Omarchy Setup</h2>
           <p>
             Open <strong>Ring Settings → SHORTCUT</strong> and click the keycap
-            recorder to bind any shortcut live. On Omarchy, RuneRing checks{" "}
-            <code>hyprctl binds -j</code> for conflicts first — if another
-            action already owns the key (for example{" "}
+            recorder to bind a shortcut live. On Omarchy, RuneRing checks{" "}
+            <code>hyprctl binds -j</code> for conflicts first. If another
+            action already uses that key (for example{" "}
             <code>Alt + Space → Toggle dictation</code>), it refuses the change
-            and keeps your previous shortcut intact. If free, it updates{" "}
+            and keeps your previous shortcut. If the key is free, it updates{" "}
             <code>~/.config/hypr/bindings.lua</code> and runs{" "}
             <code>hyprctl reload</code> automatically.
           </p>

@@ -1,10 +1,10 @@
 <div align="center">
   <img src="assets/icons/runering.png" width="112" height="112" alt="RuneRing App Icon" />
   <h1>RuneRing</h1>
-  <p><strong>A fast, native, GPU-rendered desktop radial file &amp; action menu</strong></p>
+  <p><strong>A native, GPU-rendered radial file &amp; action menu for the desktop</strong></p>
   <p>
-    Built in <strong>Rust</strong> with Anomaly's <a href="https://github.com/anomalyco/rune"><strong>Rune</strong></a> UI &amp; graphics framework, inspired by <a href="https://lumaring.app/">Luma Ring</a>.<br />
-    Summon a circular wheel under your cursor, drop files onto it, pick options inside nested radial sub-rings, and run offline local tools non-destructively with SQLite-backed <strong>Undo</strong>.
+    Built in Rust with Anomaly's <a href="https://github.com/anomalyco/rune">Rune</a> framework, inspired by <a href="https://lumaring.app/">Luma Ring</a>.<br />
+    Open a circular wheel under your cursor, drop files onto it, pick options inside nested sub-rings, and run local tools without overwriting originals. Every file change is logged to SQLite so you can undo it.
   </p>
   <p>
     <a href="https://github.com/AbdelilahOu/RuneRing/releases/latest"><img src="https://img.shields.io/github/v/release/AbdelilahOu/RuneRing?style=flat-square&amp;color=0A84FF" alt="Latest Release" /></a>
@@ -18,21 +18,21 @@
 
 ## Highlights
 
-- **3 GPU-Rendered Apple-Inspired Styles:** `Ring`, `Glass`, and `Mono`, paired with `Clear`, `Frosted`, and `Solid` materials, native OS compositor blur (`WindowBackdrop::Blur` on Linux/Wayland, `SystemMaterial::Glass` on macOS, `WindowBackdrop::Acrylic` on Windows), `White` / `Ice` (or custom `#RRGGBBAA`) accents, and analytic spring animations (`rune-motion`).
-- **Nested Radial Sub-Rings (Zero Action Modals):** Clicking any parameterized action (`Compress`, `Convert`, `Resize`, `Trim`, `Speed`, `Extract Audio`, etc.) transitions the ring itself into a sub-ring of options:
-  - Hover any option for a live preview caption underneath the ring (including live off-thread size & savings estimates for image compression, e.g. `75% · ~142 KB (-68%)`).
-  - Click (or press `1`–`5`) to run immediately — no separate dialog or "Run" button.
-- **Stepped Back Navigation:** Pressing `Esc` / `Backspace` or clicking the center hub steps cleanly back one level at a time: `Settings/Panel → Tool Sub-Ring → File Context Ring → Starter Ring → Hide`.
-- **6 Context-Aware Rings:** Automatically routes dropped or summoned files to the right wheel:
-  - **Images:** Convert (`PNG`/`JPG`/`WebP`), Compress (`60%`/`75%`/`85%`/`95%` with live size estimate), Lanczos3 Resize (`640px`–`2560px`), Crop, Regional Redact/Blur, Add Background, Collage, QR Decode, **Remove BG**, **Share Safely**.
+- **3 GPU-rendered styles:** `Ring`, `Glass`, and `Mono`, paired with `Clear`, `Frosted`, and `Solid` materials, native OS compositor blur (`WindowBackdrop::Blur` on Linux/Wayland, `SystemMaterial::Glass` on macOS, `WindowBackdrop::Acrylic` on Windows), `White` / `Ice` (or custom `#RRGGBBAA`) accents, and spring animations (`rune-motion`).
+- **Nested sub-rings:** Clicking a parameterized action (`Compress`, `Convert`, `Resize`, `Trim`, `Speed`, `Extract Audio`) turns the wheel itself into that tool's options instead of opening a dialog.
+  - Hover an option to preview it underneath the ring, including off-thread size and savings estimates for image compression (for example `75% · ~142 KB (-68%)`).
+  - Click an option or press `1`–`5` to run it right away.
+- **Stepped back navigation:** Pressing `Esc` or `Backspace`, or clicking the center hub, steps back one level at a time: `Settings/Panel → Tool Sub-Ring → File Context Ring → Starter Ring → Hide`.
+- **6 context-aware rings:** Dropped or summoned files open the matching wheel automatically:
+  - **Images:** Convert (`PNG`/`JPG`/`WebP`), Compress (`60%`/`75%`/`85%`/`95%` with live size estimate), Lanczos3 Resize (`640px`–`2560px`), Crop, Regional Redact/Blur, Add Background, Collage, QR Decode, Remove BG, Share Safely.
   - **Video:** Compress (`Small`/`Balanced`/`High`/`Best`), Trim (`5s`–`60s`), Video-to-GIF, Extract Audio (`MP3`/`M4A`/`WAV`/`FLAC`), Change Speed (`0.5×`–`2.0×`), Remove Audio, Save Frames, Join Clips via external `ffmpeg`.
   - **Audio:** Convert (`MP3`/`M4A`/`WAV`/`FLAC`), Trim (`5s`–`60s`), Change Speed (`0.5×`–`2.0×`) via external `ffmpeg`.
-  - **PDF:** Merge, Split, Compress, Extract Text (pure-Rust `lopdf`), Pages-to-Images (`pdftoppm`), Password Protect (`qpdf`), **OCR**.
-  - **Files:** Move/Copy with native folder picker & Undo, Zip, Copy Path, inline Rename, File Info, Organize Folder, **Pin to Floating File Shelf** (`El::drag_out`), and custom shell/app/URL/folder actions.
-  - **Starter:** Clipboard History (auto-watcher + pin/capture), Screenshot & Color Picker (with auto-cancellation when switching tools), Ring Settings, visual Slice Editor, and Local AI Packs Manager.
-- **Keycap Shortcut Recorder & Live Conflict Detection:** Record your summon shortcut directly in **Ring Settings** by pressing keys. On Hyprland/Omarchy, RuneRing checks live bindings (`hyprctl binds -j`) to catch conflicts before saving, keeps your previous shortcut if a key is already taken, and live-updates `~/.config/hypr/bindings.lua` + reloads Hyprland when free.
-- **Verified Self-Updater & AI Pack Downloads:** Built-in GitHub Releases auto-updater (SHA-256 verified against `SHA256SUMS.txt` with atomic binary swap and package-manager detection) and modular ONNX AI pack downloads (`Background Removal`, `PDF & Image OCR`, `Share Safely`), both with live streaming download progress bars.
-- **Non-Destructive & Off-UI-Thread:** Zero file I/O, network HTTP, image decoding, or subprocess calls on the UI thread. Active jobs show a smooth inner-ring loading arc while keeping hover/navigation responsive, and every file-creating or file-moving tool writes collision-safe sibling outputs backed by SQLite **Undo**.
+  - **PDF:** Merge, Split, Compress, Extract Text (pure-Rust `lopdf`), Pages-to-Images (`pdftoppm`), Password Protect (`qpdf`), OCR.
+  - **Files:** Move/Copy with native folder picker and Undo, Zip, Copy Path, inline Rename, File Info, Organize Folder, Pin to Floating File Shelf (`El::drag_out`), and custom shell/app/URL/folder actions.
+  - **Starter:** Clipboard History (auto-watcher, pin, capture), Screenshot and Color Picker (auto-cancelled when switching tools), Ring Settings, visual Slice Editor, and Local AI Packs Manager.
+- **Keycap shortcut recorder:** Record your summon shortcut in Ring Settings by pressing the keys. On Hyprland and Omarchy, RuneRing checks live bindings (`hyprctl binds -j`) first, keeps your previous shortcut if the key is already taken, and updates `~/.config/hypr/bindings.lua` plus reloads Hyprland when it is free.
+- **Verified self-updater and AI pack downloads:** Checks GitHub Releases, verifies archives against `SHA256SUMS.txt`, swaps the binary atomically (or defers to your package manager), and downloads optional ONNX packs (`Background Removal`, `PDF & Image OCR`, `Share Safely`) with live progress bars.
+- **Off the UI thread:** File I/O, HTTP requests, image decoding, and subprocesses all run on background workers. Active jobs show a loading arc inside the ring while hover and navigation stay responsive, and file-creating or file-moving tools write collision-safe sibling outputs backed by SQLite Undo.
 
 ---
 

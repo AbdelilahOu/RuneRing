@@ -38,13 +38,13 @@ export default function HighlightsSection() {
         <div class="section-head" data-reveal>
           <span class="eyebrow">Highlights</span>
           <h2>
-            The details you’ll
+            Built for daily file work.
             <br />
-            <span class="tone-muted">notice on day one.</span>
+            <span class="tone-muted">Quick, local, and reversible.</span>
           </h2>
           <p>
-            Every interaction stays lightweight, non-blocking, and strictly
-            local — built in pure Rust on Anomaly’s Rune GPU renderer.
+            Written in Rust on Anomaly’s Rune GPU renderer so every interaction
+            stays responsive and nothing leaves your machine.
           </p>
         </div>
 
@@ -56,29 +56,28 @@ export default function HighlightsSection() {
               <h3>
                 Stay inside the wheel.
                 <br />
-                <span class="tone-muted">Never fight a dialog.</span>
+                <span class="tone-muted">Skip the pop-up dialogs.</span>
               </h3>
               <ul class="highlight-bullets">
                 <li>
                   <CheckIcon />
                   <span>
-                    Clicking Compress, Convert, Resize, Trim, or Speed morphs
-                    the wheel itself into its parameter options.
+                    Clicking Compress, Convert, Resize, Trim, or Speed turns the
+                    wheel into that tool’s options.
                   </span>
                 </li>
                 <li>
                   <CheckIcon />
                   <span>
-                    Hovering previews live off-thread byte savings directly
-                    underneath the ring — click or press <kbd>1</kbd>–
-                    <kbd>5</kbd> to run.
+                    Hovering shows a live off-thread size estimate underneath
+                    the ring. Click or press <kbd>1</kbd>–<kbd>5</kbd> to run.
                   </span>
                 </li>
                 <li>
                   <CheckIcon />
                   <span>
-                    Stepped back navigation with <kbd>Esc</kbd> or center-hub
-                    click steps cleanly back one level at a time.
+                    Press <kbd>Esc</kbd> or click the center hub to step back
+                    one level at a time.
                   </span>
                 </li>
               </ul>
@@ -249,28 +248,28 @@ export default function HighlightsSection() {
               <h3>
                 Cutouts, OCR &amp; redaction.
                 <br />
-                <span class="tone-muted">Strictly on your device.</span>
+                <span class="tone-muted">All processed locally.</span>
               </h3>
               <ul class="highlight-bullets">
                 <li>
                   <CheckIcon />
                   <span>
                     Share Safely strips EXIF/GPS metadata and blurs sensitive
-                    regions before a screenshot leaves your desktop.
+                    regions before you send a screenshot.
                   </span>
                 </li>
                 <li>
                   <CheckIcon />
                   <span>
-                    Modular ONNX packs for Background Removal, OCR, and Share
-                    Safely stream in with live download progress bars.
+                    Optional ONNX packs for Background Removal, OCR, and Share
+                    Safely download on demand with live progress bars.
                   </span>
                 </li>
                 <li>
                   <CheckIcon />
                   <span>
-                    Once downloaded, every AI model executes completely offline
-                    with zero cloud API keys or accounts.
+                    Once downloaded, each model runs locally with no cloud API
+                    keys or accounts.
                   </span>
                 </li>
               </ul>
@@ -323,8 +322,8 @@ export default function HighlightsSection() {
                 <li>
                   <CheckIcon />
                   <span>
-                    Zero file I/O or subprocess work runs on the UI thread —
-                    active jobs render a smooth inner loading arc.
+                    File I/O and subprocesses run on background workers while
+                    active jobs show a loading arc inside the ring.
                   </span>
                 </li>
                 <li>

@@ -37,10 +37,10 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Convert formats in one flick</h3>
+              <h3>Convert formats in one click</h3>
               <p>
-                Turn PNG, JPG, or WebP shots into compact siblings beside the
-                original — never overwriting source files.
+                Turn PNG, JPG, or WebP images into compact siblings beside the
+                original without overwriting source files.
               </p>
             </div>
           </div>
@@ -85,8 +85,8 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             <div class="mini-demo-copy">
               <h3>H.264 CRF compression presets</h3>
               <p>
-                Pick Small, Balanced, High, or Best right in the sub-ring —
-                runs locally via FFmpeg off the UI thread.
+                Pick Small, Balanced, High, or Best right in the sub-ring.
+                FFmpeg runs locally off the UI thread.
               </p>
             </div>
           </div>
@@ -210,8 +210,8 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             <div class="mini-demo-copy">
               <h3>Pure-Rust merge &amp; split</h3>
               <p>
-                Combine multiple dropped PDFs or extract page ranges in
-                milliseconds with lopdf — zero browser uploads.
+                Combine dropped PDFs or extract page ranges locally with lopdf,
+                without uploading documents to a browser tool.
               </p>
             </div>
           </div>
@@ -383,7 +383,7 @@ export default function RingsShowcase() {
             <span class="tone-muted">It knows what you’re holding.</span>
           </h2>
           <p>
-            Drop images, videos, audio, PDFs, or folders — or summon empty for
+            Drop images, videos, audio, PDFs, or folders, or open it empty for
             daily utilities. RuneRing shows only the tools that apply.
           </p>
         </div>
