@@ -901,6 +901,29 @@ impl AppState {
         }
     }
 
+    /// Stepped back navigation shared by Escape and clicking the center hub:
+    /// Panel -> Parent ring -> File context ring -> Starter ring -> Dismiss overlay.
+    fn navigate_back_or_dismiss(&mut self, tx: Option<&mut Tx>) {
+        if self.active_panel != ActivePanel::None {
+            self.shortcut_capture = ShortcutCaptureState::Idle;
+            self.active_panel = ActivePanel::None;
+            self.tool_params = None;
+            self.sync_overlay_size();
+        } else if self.active_sub_ring.is_some() {
+            self.exit_sub_ring();
+        } else if self.category != RingCategory::Starter {
+            self.files.clear();
+            self.category = RingCategory::Starter;
+            self.hovered_slice = None;
+            if matches!(self.phase, OverlayPhase::HoveringSlice(_)) {
+                self.phase = OverlayPhase::Summoned;
+            }
+            self.sync_overlay_size();
+        } else {
+            self.dismiss(tx);
+        }
+    }
+
     fn sub_ring_preview_caption(&self) -> Option<String> {
         let sub = self.active_sub_ring.as_ref()?;
         let Some(idx) = self.hovered_slice else {
@@ -2521,20 +2544,14 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
     match &ev.key {
         Key::Escape => {
-            if s.active_panel != ActivePanel::None {
-                s.shortcut_capture = ShortcutCaptureState::Idle;
-                s.active_panel = ActivePanel::None;
-                s.tool_params = None;
-                s.sync_overlay_size();
-            } else if s.active_sub_ring.is_some() {
-                s.exit_sub_ring();
-            } else {
-                s.dismiss(Some(tx));
-            }
+            s.navigate_back_or_dismiss(Some(tx));
             true
         }
-        Key::Backspace if s.active_panel == ActivePanel::None && s.active_sub_ring.is_some() => {
-            s.exit_sub_ring();
+        Key::Backspace
+            if s.active_panel == ActivePanel::None
+                && (s.active_sub_ring.is_some() || s.category != RingCategory::Starter) =>
+        {
+            s.navigate_back_or_dismiss(Some(tx));
             true
         }
         Key::Enter if s.active_panel == ActivePanel::ToolParams => {
@@ -2863,10 +2880,8 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         .on_press(|state: &mut AppState, tx: &mut Tx| {
             if let Some(idx) = state.hovered_slice {
                 state.trigger_slice(idx, Some(tx));
-            } else if state.active_sub_ring.is_some() {
-                state.exit_sub_ring();
             } else {
-                state.dismiss(Some(tx));
+                state.navigate_back_or_dismiss(Some(tx));
             }
         })
         .on_drop_hover(|state: &mut AppState, over, tx| {
@@ -3492,7 +3507,21 @@ mod tests {
         rt.frame(3.0 / 60.0);
         assert_eq!(rt.state.category, RingCategory::Files);
 
-        // Escape dismisses overlay cleanly.
+        // First Escape from a file context ring returns to the initial Starter ring.
+        let handled = on_key(
+            &mut rt.state,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+            &mut Tx::default(),
+        );
+        assert!(handled);
+        assert_eq!(rt.state.category, RingCategory::Starter);
+        assert!(rt.state.files.is_empty());
+        assert_ne!(rt.state.phase, OverlayPhase::Hidden);
+
+        // Second Escape from Starter dismisses the overlay cleanly.
         let handled = on_key(
             &mut rt.state,
             &KeyEvent {
