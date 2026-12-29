@@ -72,6 +72,8 @@ pub struct RadialRenderParams<'a> {
     pub toast: Option<ToastViewData<'a>>,
     pub busy_label: Option<&'a str>,
     pub loading_angle: Option<f32>,
+    pub sub_ring_title: Option<&'a str>,
+    pub preview_caption: Option<&'a str>,
 }
 
 pub fn accent_to_color(accent: AccentColor) -> Color {
@@ -1043,7 +1045,7 @@ pub fn build_radial_wheel_el<S: 'static>(
     let center = p.center;
     let accent = accent_to_color(p.look.accent);
     let n = p.slices.len();
-    let total_h = if p.toast.is_some() {
+    let total_h = if p.toast.is_some() || p.preview_caption.is_some() {
         CANVAS_SIZE + TOAST_EXTRA_HEIGHT
     } else {
         CANVAS_SIZE
@@ -1147,6 +1149,12 @@ pub fn build_radial_wheel_el<S: 'static>(
         };
         let (hub_title, hub_sub) = if matches!(p.phase, OverlayPhase::DropTargetActive) {
             ("Drop Files".to_owned(), p.category.name().to_owned())
+        } else if let Some(sub_title) = p.sub_ring_title {
+            if let Some(idx) = p.hovered.filter(|&i| i < n) {
+                (p.slices[idx].label.clone(), sub_title.to_owned())
+            } else {
+                ("← Back".to_owned(), sub_title.to_owned())
+            }
         } else if let Some(idx) = p.hovered.filter(|&i| i < n) {
             let sub = if let Some(busy) = p.busy_label {
                 format!("{busy}…")
@@ -1281,6 +1289,32 @@ pub fn build_radial_wheel_el<S: 'static>(
         }
 
         root = root.child(pill);
+    } else if let Some(caption_text) = p.preview_caption {
+        // Subtle frosted preview caption directly underneath the wheel for sub-ring option hovers.
+        let pill_w = 320.0;
+        let pill_h = 30.0;
+        let preview_pill = row()
+            .key("sub-ring-preview-pill")
+            .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 10.0)
+            .size(pill_w, pill_h)
+            .px(12.0)
+            .gap(7.0)
+            .center()
+            .radius(RADIUS_PILL)
+            .fill(sheet_bg(p.look.material))
+            .border(1.0, SPECULAR_RIM)
+            .child(
+                el().size(6.0, 6.0)
+                    .radius(RADIUS_PILL)
+                    .fill(accent.alpha(0.90)),
+            )
+            .child(
+                text(caption_text)
+                    .key("sub-ring-preview-text")
+                    .font(TextStyle::new(11.5, 500.0))
+                    .color(LABEL_PRIMARY),
+            );
+        root = root.child(preview_pill);
     }
 
     root

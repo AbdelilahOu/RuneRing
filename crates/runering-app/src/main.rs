@@ -48,8 +48,411 @@ use runering_workers::{
 };
 use shelf::{render_file_shelf_panel, FileShelfState, ShelfPanelAction};
 
-type EstimateInbox = Arc<Mutex<Vec<(u64, Result<u64, String>)>>>;
+type EstimateInbox = Arc<Mutex<Vec<(u64, u8, Result<u64, String>)>>>;
 type ShortcutInbox = Arc<Mutex<Vec<(String, Result<ShortcutApplyResult, ShortcutError>)>>>;
+
+/// A single radial option inside a nested tool sub-ring (click to execute immediately).
+#[derive(Clone, Debug)]
+struct SubRingOption {
+    params: ToolParams,
+    preview: String,
+}
+
+/// Active nested radial sub-ring replacing modal dialogs for parameterized ring actions.
+#[derive(Clone, Debug)]
+struct ActiveSubRing {
+    parent_slice_idx: usize,
+    tool: ToolId,
+    title: String,
+    slices: Vec<SliceAction>,
+    options: Vec<SubRingOption>,
+    estimate_cache: HashMap<u8, Result<u64, String>>,
+    original_bytes: Option<u64>,
+    estimate_seq: u64,
+    in_flight_quality: Option<u8>,
+}
+
+fn format_compact_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+fn sub_ring_option(
+    id: &str,
+    label: &str,
+    icon: &str,
+    tool: ToolId,
+    digit: u8,
+    params: ToolParams,
+    preview: impl Into<String>,
+) -> (SliceAction, SubRingOption) {
+    (
+        SliceAction {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            icon: icon.to_owned(),
+            kind: SliceKind::BuiltIn(tool),
+            hotkey_digit: Some(digit),
+        },
+        SubRingOption {
+            params,
+            preview: preview.into(),
+        },
+    )
+}
+
+fn sub_ring_for_tool(
+    parent_slice_idx: usize,
+    tool: ToolId,
+    label: &str,
+    inputs: &[PathBuf],
+) -> Option<ActiveSubRing> {
+    use runering_workers::tools::images::ImageFormatTarget;
+    use runering_workers::tools::media::AudioFormat;
+
+    let pairs: Vec<(SliceAction, SubRingOption)> = match tool {
+        ToolId::ImageCompress => vec![
+            sub_ring_option(
+                "sub-q60",
+                "60%",
+                "compress",
+                tool,
+                1,
+                ToolParams::ImageCompress { quality: 60 },
+                "60% quality · Smallest file",
+            ),
+            sub_ring_option(
+                "sub-q75",
+                "75%",
+                "compress",
+                tool,
+                2,
+                ToolParams::ImageCompress { quality: 75 },
+                "75% quality · Balanced",
+            ),
+            sub_ring_option(
+                "sub-q85",
+                "85%",
+                "compress",
+                tool,
+                3,
+                ToolParams::ImageCompress { quality: 85 },
+                "85% quality · High quality",
+            ),
+            sub_ring_option(
+                "sub-q95",
+                "95%",
+                "compress",
+                tool,
+                4,
+                ToolParams::ImageCompress { quality: 95 },
+                "95% quality · Near lossless",
+            ),
+        ],
+        ToolId::ImageConvert => vec![
+            sub_ring_option(
+                "sub-fmt-png",
+                "PNG",
+                "convert",
+                tool,
+                1,
+                ToolParams::ImageConvert {
+                    target: ImageFormatTarget::Png,
+                },
+                "Convert image to lossless PNG",
+            ),
+            sub_ring_option(
+                "sub-fmt-jpg",
+                "JPG",
+                "convert",
+                tool,
+                2,
+                ToolParams::ImageConvert {
+                    target: ImageFormatTarget::Jpg,
+                },
+                "Convert image to compact JPG",
+            ),
+            sub_ring_option(
+                "sub-fmt-webp",
+                "WebP",
+                "convert",
+                tool,
+                3,
+                ToolParams::ImageConvert {
+                    target: ImageFormatTarget::Webp,
+                },
+                "Convert image to modern WebP",
+            ),
+        ],
+        ToolId::ImageResize => vec![
+            sub_ring_option(
+                "sub-res-640",
+                "640px",
+                "resize",
+                tool,
+                1,
+                ToolParams::ImageResize {
+                    width: 640,
+                    height: 360,
+                },
+                "Resize to 640 × 360 · Compact",
+            ),
+            sub_ring_option(
+                "sub-res-1280",
+                "1280px",
+                "resize",
+                tool,
+                2,
+                ToolParams::ImageResize {
+                    width: 1280,
+                    height: 720,
+                },
+                "Resize to 1280 × 720 · HD",
+            ),
+            sub_ring_option(
+                "sub-res-1920",
+                "1920px",
+                "resize",
+                tool,
+                3,
+                ToolParams::ImageResize {
+                    width: 1920,
+                    height: 1080,
+                },
+                "Resize to 1920 × 1080 · Full HD",
+            ),
+            sub_ring_option(
+                "sub-res-2560",
+                "2560px",
+                "resize",
+                tool,
+                4,
+                ToolParams::ImageResize {
+                    width: 2560,
+                    height: 1440,
+                },
+                "Resize to 2560 × 1440 · QHD",
+            ),
+        ],
+        ToolId::VideoCompress => vec![
+            sub_ring_option(
+                "sub-crf-32",
+                "Small",
+                "compress",
+                tool,
+                1,
+                ToolParams::VideoCompress { crf: 32 },
+                "CRF 32 · Smallest file size",
+            ),
+            sub_ring_option(
+                "sub-crf-28",
+                "Balanced",
+                "compress",
+                tool,
+                2,
+                ToolParams::VideoCompress { crf: 28 },
+                "CRF 28 · Balanced quality & size",
+            ),
+            sub_ring_option(
+                "sub-crf-22",
+                "High",
+                "compress",
+                tool,
+                3,
+                ToolParams::VideoCompress { crf: 22 },
+                "CRF 22 · High visual quality",
+            ),
+            sub_ring_option(
+                "sub-crf-18",
+                "Best",
+                "compress",
+                tool,
+                4,
+                ToolParams::VideoCompress { crf: 18 },
+                "CRF 18 · Visually lossless",
+            ),
+        ],
+        ToolId::VideoTrim | ToolId::AudioTrim => vec![
+            sub_ring_option(
+                "sub-trim-5",
+                "5s",
+                "trim",
+                tool,
+                1,
+                ToolParams::MediaTrim {
+                    start_secs: 0.0,
+                    duration_secs: 5.0,
+                },
+                "Trim first 5 seconds",
+            ),
+            sub_ring_option(
+                "sub-trim-10",
+                "10s",
+                "trim",
+                tool,
+                2,
+                ToolParams::MediaTrim {
+                    start_secs: 0.0,
+                    duration_secs: 10.0,
+                },
+                "Trim first 10 seconds",
+            ),
+            sub_ring_option(
+                "sub-trim-15",
+                "15s",
+                "trim",
+                tool,
+                3,
+                ToolParams::MediaTrim {
+                    start_secs: 0.0,
+                    duration_secs: 15.0,
+                },
+                "Trim first 15 seconds",
+            ),
+            sub_ring_option(
+                "sub-trim-30",
+                "30s",
+                "trim",
+                tool,
+                4,
+                ToolParams::MediaTrim {
+                    start_secs: 0.0,
+                    duration_secs: 30.0,
+                },
+                "Trim first 30 seconds",
+            ),
+            sub_ring_option(
+                "sub-trim-60",
+                "60s",
+                "trim",
+                tool,
+                5,
+                ToolParams::MediaTrim {
+                    start_secs: 0.0,
+                    duration_secs: 60.0,
+                },
+                "Trim first 60 seconds",
+            ),
+        ],
+        ToolId::VideoChangeSpeed | ToolId::AudioChangeSpeed => vec![
+            sub_ring_option(
+                "sub-spd-05",
+                "0.5×",
+                "speed",
+                tool,
+                1,
+                ToolParams::MediaSpeed { factor: 0.5 },
+                "0.5× · Half speed (slow-mo)",
+            ),
+            sub_ring_option(
+                "sub-spd-075",
+                "0.75×",
+                "speed",
+                tool,
+                2,
+                ToolParams::MediaSpeed { factor: 0.75 },
+                "0.75× · Slightly slower",
+            ),
+            sub_ring_option(
+                "sub-spd-125",
+                "1.25×",
+                "speed",
+                tool,
+                3,
+                ToolParams::MediaSpeed { factor: 1.25 },
+                "1.25× · Slightly faster",
+            ),
+            sub_ring_option(
+                "sub-spd-15",
+                "1.5×",
+                "speed",
+                tool,
+                4,
+                ToolParams::MediaSpeed { factor: 1.5 },
+                "1.5× · Fast playback",
+            ),
+            sub_ring_option(
+                "sub-spd-20",
+                "2.0×",
+                "speed",
+                tool,
+                5,
+                ToolParams::MediaSpeed { factor: 2.0 },
+                "2.0× · Double speed",
+            ),
+        ],
+        ToolId::VideoExtractAudio | ToolId::AudioConvert => vec![
+            sub_ring_option(
+                "sub-aud-mp3",
+                "MP3",
+                "audio",
+                tool,
+                1,
+                ToolParams::AudioFormat {
+                    format: AudioFormat::Mp3,
+                },
+                "Export audio as MP3",
+            ),
+            sub_ring_option(
+                "sub-aud-m4a",
+                "M4A",
+                "audio",
+                tool,
+                2,
+                ToolParams::AudioFormat {
+                    format: AudioFormat::M4a,
+                },
+                "Export audio as AAC M4A",
+            ),
+            sub_ring_option(
+                "sub-aud-wav",
+                "WAV",
+                "audio",
+                tool,
+                3,
+                ToolParams::AudioFormat {
+                    format: AudioFormat::Wav,
+                },
+                "Export uncompressed WAV",
+            ),
+            sub_ring_option(
+                "sub-aud-flac",
+                "FLAC",
+                "audio",
+                tool,
+                4,
+                ToolParams::AudioFormat {
+                    format: AudioFormat::Flac,
+                },
+                "Export lossless FLAC",
+            ),
+        ],
+        _ => return None,
+    };
+
+    let (slices, options): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+    let original_bytes = inputs
+        .first()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len());
+
+    Some(ActiveSubRing {
+        parent_slice_idx,
+        tool,
+        title: label.to_owned(),
+        slices,
+        options,
+        estimate_cache: HashMap::new(),
+        original_bytes,
+        estimate_seq: 0,
+        in_flight_quality: None,
+    })
+}
 
 /// Maps the active `RingMaterial` to the native cross-platform OS compositor backdrop.
 ///
@@ -123,6 +526,7 @@ struct AppState {
     look: LookConfig,
     category: RingCategory,
     active_panel: ActivePanel,
+    active_sub_ring: Option<ActiveSubRing>,
     shortcut_capture: ShortcutCaptureState,
     shortcut_inbox: ShortcutInbox,
     slice_editor: SliceEditorState,
@@ -295,6 +699,7 @@ impl Default for AppState {
             look,
             category: RingCategory::Images,
             active_panel: ActivePanel::None,
+            active_sub_ring: None,
             shortcut_capture: ShortcutCaptureState::Idle,
             shortcut_inbox: Arc::new(Mutex::new(Vec::new())),
             slice_editor: SliceEditorState::default(),
@@ -425,7 +830,7 @@ impl AppState {
     pub fn desired_overlay_size(&self) -> (f32, f32) {
         match self.active_panel {
             ActivePanel::None => {
-                if self.has_visible_toast() {
+                if self.has_visible_toast() || self.active_sub_ring.is_some() {
                     (CANVAS_SIZE, CANVAS_SIZE + TOAST_EXTRA_HEIGHT)
                 } else {
                     (CANVAS_SIZE, CANVAS_SIZE)
@@ -479,7 +884,113 @@ impl AppState {
     }
 
     fn active_slices(&self) -> &[SliceAction] {
-        self.config.slices_for(self.category)
+        if let Some(sub) = &self.active_sub_ring {
+            &sub.slices
+        } else {
+            self.config.slices_for(self.category)
+        }
+    }
+
+    fn exit_sub_ring(&mut self) {
+        if self.active_sub_ring.take().is_some() {
+            self.hovered_slice = None;
+            if matches!(self.phase, OverlayPhase::HoveringSlice(_)) {
+                self.phase = OverlayPhase::Summoned;
+            }
+            self.sync_overlay_size();
+        }
+    }
+
+    fn sub_ring_preview_caption(&self) -> Option<String> {
+        let sub = self.active_sub_ring.as_ref()?;
+        let Some(idx) = self.hovered_slice else {
+            return Some(format!("{} · Click center or Esc to go back", sub.title));
+        };
+        let opt = sub.options.get(idx)?;
+        if let ToolParams::ImageCompress { quality } = opt.params {
+            return match sub.estimate_cache.get(&quality) {
+                Some(Ok(est)) => {
+                    let est_str = format_compact_bytes(*est);
+                    if let Some(orig) = sub.original_bytes.filter(|&o| o > 0) {
+                        let diff = (orig as i64 - *est as i64) * 100 / orig as i64;
+                        if diff >= 0 {
+                            Some(format!("{quality}% · ~{est_str} (-{diff}%)"))
+                        } else {
+                            Some(format!("{quality}% · ~{est_str} (+{}%)", -diff))
+                        }
+                    } else {
+                        Some(format!("{quality}% · ~{est_str}"))
+                    }
+                }
+                Some(Err(_)) => Some(opt.preview.clone()),
+                None => {
+                    if sub.in_flight_quality == Some(quality) {
+                        Some(format!("{quality}% · Estimating size…"))
+                    } else {
+                        Some(opt.preview.clone())
+                    }
+                }
+            };
+        }
+        Some(opt.preview.clone())
+    }
+
+    fn maybe_request_sub_ring_hover_estimate(&mut self, idx: usize) {
+        let quality = match self
+            .active_sub_ring
+            .as_ref()
+            .and_then(|sub| sub.options.get(idx))
+        {
+            Some(SubRingOption {
+                params: ToolParams::ImageCompress { quality },
+                ..
+            }) => *quality,
+            _ => return,
+        };
+        let already_known = self.active_sub_ring.as_ref().is_some_and(|sub| {
+            sub.estimate_cache.contains_key(&quality) || sub.in_flight_quality == Some(quality)
+        });
+        if !already_known {
+            self.request_sub_ring_compress_estimate(quality);
+        }
+    }
+
+    fn request_sub_ring_compress_estimate(&mut self, quality: u8) {
+        let Some(input) = self.files.first().cloned() else {
+            return;
+        };
+        let Some(sub) = &mut self.active_sub_ring else {
+            return;
+        };
+        sub.estimate_seq = sub.estimate_seq.saturating_add(1);
+        let seq = sub.estimate_seq;
+        sub.in_flight_quality = Some(quality);
+
+        let inbox = self.estimate_inbox.clone();
+        let handles = self.handles.clone();
+        self.workers.submit(
+            move || {
+                let res =
+                    runering_workers::tools::images::estimate_compressed_size(&input, quality)
+                        .map_err(|e| e.to_string());
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push((seq, quality, res));
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_estimate_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
     }
 
     /// Drives the explicit `rune::machine` transition + side effects.
@@ -523,6 +1034,7 @@ impl AppState {
                     self.hovered_slice = Some(idx);
                     let angle = RadialGeometry::sector_mid_angle(idx, self.active_slices().len());
                     effects.push(MachineEffect::AnimateBulge { to: 1.0, angle });
+                    self.maybe_request_sub_ring_hover_estimate(idx);
                 }
             }
             (_, OverlayPhase::Summoned, OverlayEvent::PointerHit(_))
@@ -602,6 +1114,7 @@ impl AppState {
         self.files = req.paths;
         self.last_cursor = req.cursor;
         self.active_panel = ActivePanel::None;
+        self.active_sub_ring = None;
         self.tool_params = None;
         self.category = route_files(&self.files);
         self.sync_overlay_size();
@@ -611,6 +1124,7 @@ impl AppState {
     fn handle_dropped_files(&mut self, files: &[PathBuf], tx: Option<&mut Tx>) {
         self.files = files.to_vec();
         self.active_panel = ActivePanel::None;
+        self.active_sub_ring = None;
         self.tool_params = None;
         self.category = route_files(&self.files);
         self.sync_overlay_size();
@@ -619,6 +1133,7 @@ impl AppState {
 
     fn dismiss(&mut self, tx: Option<&mut Tx>) {
         self.active_panel = ActivePanel::None;
+        self.active_sub_ring = None;
         self.tool_params = None;
         self.sync_overlay_size();
         self.transition(OverlayEvent::Dismiss, tx);
@@ -746,7 +1261,7 @@ impl AppState {
                     runering_workers::tools::images::estimate_compressed_size(&input, quality)
                         .map_err(|e| e.to_string());
                 if let Ok(mut guard) = inbox.lock() {
-                    guard.push((seq, res));
+                    guard.push((seq, quality, res));
                 }
                 if let Ok(guard) = handles.lock() {
                     if let Some(ring) = &guard.ring {
@@ -766,7 +1281,7 @@ impl AppState {
     }
 
     fn drain_estimate_results(&mut self) -> bool {
-        let results: Vec<(u64, Result<u64, String>)> = match self.estimate_inbox.lock() {
+        let results: Vec<(u64, u8, Result<u64, String>)> = match self.estimate_inbox.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
             Err(_) => return false,
         };
@@ -774,8 +1289,15 @@ impl AppState {
             return false;
         }
         let mut changed = false;
-        if let Some(tp) = &mut self.tool_params {
-            for (seq, res) in results {
+        for (seq, quality, res) in results {
+            if let Some(sub) = &mut self.active_sub_ring {
+                if sub.in_flight_quality == Some(quality) && seq == sub.estimate_seq {
+                    sub.in_flight_quality = None;
+                }
+                sub.estimate_cache.insert(quality, res.clone());
+                changed = true;
+            }
+            if let Some(tp) = &mut self.tool_params {
                 if seq == tp.estimate_seq {
                     tp.estimating = false;
                     tp.estimated_bytes = res.ok();
@@ -896,6 +1418,26 @@ impl AppState {
         // Any slice trigger cancels a lingering interactive picker/screenshot tool first.
         self.cancel_interactive_tool();
 
+        // Inside a nested tool sub-ring: clicking an option executes immediately.
+        if let Some(sub) = self.active_sub_ring.take() {
+            if let (Some(opt_slice), Some(opt)) = (sub.slices.get(idx), sub.options.get(idx)) {
+                self.hovered_slice = None;
+                self.sync_overlay_size();
+                let exec_slice = SliceAction {
+                    id: opt_slice.id.clone(),
+                    label: format!("{} ({})", sub.title, opt_slice.label),
+                    icon: opt_slice.icon.clone(),
+                    kind: SliceKind::BuiltIn(sub.tool),
+                    hotkey_digit: None,
+                };
+                self.submit_slice_job(sub.parent_slice_idx, exec_slice, opt.params.clone(), tx);
+                return;
+            }
+            // Invalid index: restore sub-ring cleanly.
+            self.active_sub_ring = Some(sub);
+            return;
+        }
+
         let Some(slice) = self.active_slices().get(idx).cloned() else {
             return;
         };
@@ -966,24 +1508,22 @@ impl AppState {
                 }
             }
             SliceKind::BuiltIn(tool) => {
-                if let Some(default_params) = dispatch::default_params_for_tool(tool, &self.files) {
-                    let mut tp =
-                        ToolParamsState::new(idx, tool, slice.label.clone(), default_params);
-                    if let ToolParams::ImageCompress { quality } = tp.params {
-                        tp.original_bytes = self
-                            .files
-                            .first()
-                            .and_then(|p| std::fs::metadata(p).ok())
-                            .map(|m| m.len());
-                        self.tool_params = Some(tp);
-                        self.active_panel = ActivePanel::ToolParams;
-                        self.sync_overlay_size();
-                        self.request_compress_estimate(quality);
-                    } else {
-                        self.tool_params = Some(tp);
-                        self.active_panel = ActivePanel::ToolParams;
-                        self.sync_overlay_size();
+                // Parameterized ring actions open as nested radial sub-rings (no modal dialog!).
+                if let Some(sub) = sub_ring_for_tool(idx, tool, &slice.label, &self.files) {
+                    self.active_sub_ring = Some(sub);
+                    self.hovered_slice = None;
+                    if matches!(self.phase, OverlayPhase::HoveringSlice(_)) {
+                        self.phase = OverlayPhase::Summoned;
                     }
+                    self.sync_overlay_size();
+                    return;
+                }
+                // Only freeform text input (FileRename) opens an inline sheet.
+                if let Some(default_params) = dispatch::default_params_for_tool(tool, &self.files) {
+                    let tp = ToolParamsState::new(idx, tool, slice.label.clone(), default_params);
+                    self.tool_params = Some(tp);
+                    self.active_panel = ActivePanel::ToolParams;
+                    self.sync_overlay_size();
                     return;
                 }
             }
@@ -1986,9 +2526,15 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.active_panel = ActivePanel::None;
                 s.tool_params = None;
                 s.sync_overlay_size();
+            } else if s.active_sub_ring.is_some() {
+                s.exit_sub_ring();
             } else {
                 s.dismiss(Some(tx));
             }
+            true
+        }
+        Key::Backspace if s.active_panel == ActivePanel::None && s.active_sub_ring.is_some() => {
+            s.exit_sub_ring();
             true
         }
         Key::Enter if s.active_panel == ActivePanel::ToolParams => {
@@ -2275,6 +2821,8 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
     };
     let busy_summary = s.busy_summary();
     let loading_angle = s.loading_angle();
+    let sub_ring_title = s.active_sub_ring.as_ref().map(|sub| sub.title.as_str());
+    let preview_caption = s.sub_ring_preview_caption();
 
     let wheel = render_ring_style(
         &RadialRenderParams {
@@ -2291,6 +2839,8 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             toast,
             busy_label: busy_summary.as_deref(),
             loading_angle,
+            sub_ring_title,
+            preview_caption: preview_caption.as_deref(),
         },
         |state: &mut AppState, action, tx| state.handle_toast_action(action, Some(tx)),
     );
@@ -2313,6 +2863,8 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         .on_press(|state: &mut AppState, tx: &mut Tx| {
             if let Some(idx) = state.hovered_slice {
                 state.trigger_slice(idx, Some(tx));
+            } else if state.active_sub_ring.is_some() {
+                state.exit_sub_ring();
             } else {
                 state.dismiss(Some(tx));
             }
@@ -3212,7 +3764,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_params_image_compress_quality_change_updates_estimate_and_runs() {
+    fn sub_ring_image_compress_hover_updates_estimate_and_click_runs_immediately() {
         // Minimal valid 1x1 RGBA PNG.
         const ONE_BY_ONE_PNG: &[u8] = &[
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
@@ -3238,31 +3790,44 @@ mod tests {
         );
         assert_eq!(state.category, RingCategory::Images);
 
+        // Triggering Compress enters a nested radial sub-ring (no modal dialog!).
         let compress_idx = state
             .active_slices()
             .iter()
             .position(|s| matches!(s.kind, SliceKind::BuiltIn(ToolId::ImageCompress)))
             .expect("ImageCompress slice");
         state.trigger_slice(compress_idx, None);
-        assert_eq!(state.active_panel, ActivePanel::ToolParams);
+        assert_eq!(state.active_panel, ActivePanel::None);
+        assert!(state.active_sub_ring.is_some());
+        let labels: Vec<&str> = state
+            .active_slices()
+            .iter()
+            .map(|s| s.label.as_str())
+            .collect();
+        assert_eq!(labels, vec!["60%", "75%", "85%", "95%"]);
 
-        // Change quality preset to 60 and wait for background estimate.
-        state.handle_tool_params_action(ToolParamsAction::SetQuality(60), None);
+        // Hovering slice 0 ("60%") triggers off-UI-thread size estimate and populates preview caption.
+        state.transition(
+            OverlayEvent::PointerHit(runering_core::HitResult::Slice(0)),
+            None,
+        );
         for _ in 0..100 {
             if state.drain_estimate_results() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let tp = state.tool_params.as_ref().expect("tool_params active");
-        assert_eq!(tp.params, ToolParams::ImageCompress { quality: 60 });
+        let preview = state
+            .sub_ring_preview_caption()
+            .expect("preview caption should be visible");
         assert!(
-            tp.estimated_bytes.is_some_and(|b| b > 0),
-            "expected positive estimated compressed size"
+            preview.starts_with("60% · ~"),
+            "unexpected compress preview caption: {preview}"
         );
 
-        // Execute compression and verify output is created.
-        state.handle_tool_params_action(ToolParamsAction::Run, None);
+        // Clicking slice 0 ("60%") executes compression immediately and exits the sub-ring.
+        state.trigger_slice(0, None);
+        assert!(state.active_sub_ring.is_none());
         for _ in 0..100 {
             if state.drain_job_completions(None) {
                 break;
@@ -3271,6 +3836,21 @@ mod tests {
         }
         let out = state.last_output.clone().expect("compressed output path");
         assert!(out.exists(), "compressed sibling image should exist");
+
+        // Re-entering a sub-ring and pressing Escape returns to parent ring without dismissing.
+        state.trigger_slice(compress_idx, None);
+        assert!(state.active_sub_ring.is_some());
+        let mut tx = Tx::default();
+        assert!(on_key(
+            &mut state,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::NONE,
+            },
+            &mut tx,
+        ));
+        assert!(state.active_sub_ring.is_none());
+        assert_ne!(state.phase, OverlayPhase::Hidden);
     }
 
     #[test]
