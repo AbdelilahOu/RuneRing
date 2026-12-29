@@ -13,7 +13,7 @@ function CodeBlock(props: { code: string; label?: string }) {
     <div class="code-block">
       <div class="code-block-header">
         <span class="code-label">{props.label ?? "shell"}</span>
-        <button type="button" class="copy-btn" onClick={copy}>
+        <button type="button" class="copy-pill" onClick={copy}>
           {copied() ? "Copied" : "Copy"}
         </button>
       </div>
@@ -39,10 +39,10 @@ export default function DocsPage(props: { onNavigateHome: () => void }) {
         </nav>
         <button
           type="button"
-          class="btn-secondary docs-back-btn"
+          class="btn-paper docs-back-btn"
           onClick={props.onNavigateHome}
         >
-          Back to Overview
+          ← Back to Overview
         </button>
       </aside>
 
