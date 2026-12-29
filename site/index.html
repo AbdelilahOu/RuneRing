@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <title>RuneRing — Native GPU-Rendered Radial File &amp; Action Menu</title>
+    <meta
+      name="description"
+      content="Summon a fast, native radial wheel under your cursor on Linux, macOS, and Windows. Drop files, choose options in nested sub-rings with live previews, and run offline tools with SQLite Undo — built in Rust with Rune."
+    />
+    <meta
+      name="keywords"
+      content="RuneRing, radial menu, pie menu, Luma Ring, Rust desktop app, Rune framework, Hyprland, Omarchy, Wayland, macOS, Windows, file converter, offline PDF tools, image compressor, local AI"
+    />
+    <meta name="author" content="RuneRing" />
+    <meta name="theme-color" content="#0A0A0C" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="index, follow" />
+
+    <link rel="canonical" href="https://runering.app/" />
+    <link rel="icon" type="image/svg+xml" href="/runering.svg" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/runering.png" />
+    <link rel="apple-touch-icon" href="/runering.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="RuneRing" />
+    <meta property="og:url" content="https://runering.app/" />
+    <meta property="og:title" content="RuneRing — Native GPU-Rendered Radial File &amp; Action Menu" />
+    <meta
+      property="og:description"
+      content="Drop files onto a circular GPU wheel under your cursor. Nested sub-rings, live size estimates, offline local AI, keycap shortcut recording, and SQLite Undo — for Linux, macOS, and Windows."
+    />
+    <meta property="og:image" content="https://runering.app/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="RuneRing native GPU-rendered radial file and action menu" />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="RuneRing — Native GPU-Rendered Radial File &amp; Action Menu" />
+    <meta
+      name="twitter:description"
+      content="Summon a native Rust radial wheel under your cursor. Nested sub-rings, 6 context-aware rings, offline AI packs, and SQLite Undo on Linux, macOS, and Windows."
+    />
+    <meta name="twitter:image" content="https://runering.app/og-image.png" />
+    <meta name="twitter:image:alt" content="RuneRing radial menu app icon and wheel preview" />
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "RuneRing",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Linux, macOS, Windows",
+        "description": "A fast, native, GPU-rendered desktop radial file & action menu built in Rust with Rune. Features 6 context-aware rings, nested radial sub-rings, offline local AI packs, live shortcut recording, and SQLite-backed Undo.",
+        "url": "https://runering.app/",
+        "downloadUrl": "https://github.com/AbdelilahOu/RuneRing/releases/latest",
+        "softwareVersion": "0.2.0",
+        "license": "https://opensource.org/licenses/MIT",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "image": "https://runering.app/og-image.png"
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/index.tsx"></script>
+  </body>
+</html>

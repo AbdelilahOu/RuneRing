@@ -1,0 +1,21 @@
+{
+  "name": "RuneRing",
+  "short_name": "RuneRing",
+  "description": "Native GPU-rendered desktop radial file & action menu built in Rust with Rune.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A0A0C",
+  "theme_color": "#0A0A0C",
+  "icons": [
+    {
+      "src": "/runering.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/runering.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

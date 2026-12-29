@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="canvas-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0B0E"/>
+      <stop offset="55%" stop-color="#111115"/>
+      <stop offset="100%" stop-color="#090A0D"/>
+    </linearGradient>
+    <radialGradient id="blue-ambient" cx="78%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#0A84FF" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#0A84FF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F1F4F8"/>
+    </linearGradient>
+    <linearGradient id="blue-wedge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38A1FF"/>
+      <stop offset="55%" stop-color="#0A84FF"/>
+      <stop offset="100%" stop-color="#0066E8"/>
+    </linearGradient>
+    <linearGradient id="grey-wedge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E3E7EE"/>
+      <stop offset="100%" stop-color="#CFD5DF"/>
+    </linearGradient>
+    <linearGradient id="dark-ring-body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#27272B"/>
+      <stop offset="100%" stop-color="#161619"/>
+    </linearGradient>
+    <mask id="icon-mask">
+      <rect width="96" height="96" fill="black"/>
+      <circle cx="48" cy="48" r="31" fill="white"/>
+      <circle cx="48" cy="48" r="12.5" fill="black"/>
+      <line x1="48" y1="14" x2="48" y2="82" stroke="black" stroke-width="3"/>
+      <line x1="14" y1="48" x2="82" y2="48" stroke="black" stroke-width="3"/>
+    </mask>
+    <mask id="hero-ring-mask">
+      <rect x="650" y="75" width="480" height="480" fill="black"/>
+      <circle cx="890" cy="315" r="196" fill="white"/>
+      <circle cx="890" cy="315" r="78" fill="black"/>
+      <line x1="890" y1="110" x2="890" y2="520" stroke="black" stroke-width="10"/>
+      <line x1="685" y1="315" x2="1095" y2="315" stroke="black" stroke-width="10"/>
+    </mask>
+  </defs>
+
+  <!-- Deep obsidian canvas + subtle blue optical glow behind the wheel -->
+  <rect width="1200" height="630" fill="url(#canvas-bg)"/>
+  <rect width="1200" height="630" fill="url(#blue-ambient)"/>
+
+  <!-- Subtle architectural grid lines -->
+  <g stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1">
+    <line x1="0" y1="126" x2="1200" y2="126"/>
+    <line x1="0" y1="504" x2="1200" y2="504"/>
+    <line x1="84" y1="0" x2="84" y2="630"/>
+    <line x1="1116" y1="0" x2="1116" y2="630"/>
+  </g>
+
+  <!-- Left Column: App Icon + Title + Tagline + Platform Pills -->
+  <g transform="translate(84, 134)">
+    <!-- Mini RuneRing App Icon (96x96) -->
+    <rect x="4" y="4" width="88" height="88" rx="21" fill="url(#tile-bg)" stroke="#D5DBE5" stroke-width="1.5"/>
+    <g mask="url(#icon-mask)">
+      <path d="M 48 48 L 48 14 A 34 34 0 0 1 82 48 Z" fill="url(#grey-wedge)"/>
+      <path d="M 48 48 L 82 48 A 34 34 0 0 1 48 82 Z" fill="url(#grey-wedge)"/>
+      <path d="M 48 48 L 48 82 A 34 34 0 0 1 14 48 Z" fill="url(#grey-wedge)"/>
+      <path d="M 48 48 L 14 48 A 34 34 0 0 1 48 14 Z" fill="url(#blue-wedge)"/>
+    </g>
+    <circle cx="48" cy="48" r="11" fill="#FFFFFF" stroke="#D8DEE8" stroke-width="1"/>
+
+    <!-- Headline -->
+    <text x="0" y="164" fill="#F5F5F7" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="68" font-weight="700" letter-spacing="-2.4">RuneRing</text>
+
+    <!-- Subtitle -->
+    <text x="0" y="216" fill="#A1A1AA" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="25" font-weight="400">
+      Native GPU-rendered radial file &amp; action menu.
+    </text>
+    <text x="0" y="252" fill="#71717A" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="21" font-weight="400">
+      Nested sub-rings · Offline local AI · SQLite Undo.
+    </text>
+
+    <!-- Platform Pills -->
+    <g transform="translate(0, 294)">
+      <rect x="0" y="0" width="174" height="38" rx="8" fill="#1C1C1E" stroke="#FFFFFF" stroke-opacity="0.14"/>
+      <text x="87" y="24" text-anchor="middle" fill="#E4E4E7" font-family="Inter, sans-serif" font-size="14.5" font-weight="500">Linux · Wayland</text>
+
+      <rect x="188" y="0" width="108" height="38" rx="8" fill="#1C1C1E" stroke="#FFFFFF" stroke-opacity="0.14"/>
+      <text x="242" y="24" text-anchor="middle" fill="#E4E4E7" font-family="Inter, sans-serif" font-size="14.5" font-weight="500">macOS</text>
+
+      <rect x="310" y="0" width="118" height="38" rx="8" fill="#1C1C1E" stroke="#FFFFFF" stroke-opacity="0.14"/>
+      <text x="369" y="24" text-anchor="middle" fill="#E4E4E7" font-family="Inter, sans-serif" font-size="14.5" font-weight="500">Windows</text>
+
+      <rect x="442" y="0" width="124" height="38" rx="8" fill="#0A84FF" fill-opacity="0.16" stroke="#0A84FF" stroke-opacity="0.45"/>
+      <text x="504" y="24" text-anchor="middle" fill="#60B0FF" font-family="Inter, sans-serif" font-size="14.5" font-weight="600">Rust + Rune</text>
+    </g>
+  </g>
+
+  <!-- Right Column: Stylized GPU Radial Wheel Preview -->
+  <g>
+    <g mask="url(#hero-ring-mask)">
+      <path d="M 890 315 L 890 110 A 205 205 0 0 1 1095 315 Z" fill="url(#dark-ring-body)"/>
+      <path d="M 890 315 L 1095 315 A 205 205 0 0 1 890 520 Z" fill="url(#dark-ring-body)"/>
+      <path d="M 890 315 L 890 520 A 205 205 0 0 1 685 315 Z" fill="url(#dark-ring-body)"/>
+      <path d="M 890 315 L 685 315 A 205 205 0 0 1 890 110 Z" fill="url(#blue-wedge)"/>
+    </g>
+    <!-- Crisp outer specular rim -->
+    <circle cx="890" cy="315" r="196" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5"/>
+    <!-- Center Hub -->
+    <circle cx="890" cy="315" r="74" fill="#141417" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+    <text x="890" y="311" text-anchor="middle" fill="#F5F5F7" font-family="Inter, sans-serif" font-size="22" font-weight="600">75%</text>
+    <text x="890" y="336" text-anchor="middle" fill="#60B0FF" font-family="Inter, sans-serif" font-size="14" font-weight="500">Compress</text>
+
+    <!-- Quadrant labels -->
+    <text x="794" y="232" text-anchor="middle" fill="#FFFFFF" font-family="Inter, sans-serif" font-size="18" font-weight="600">75%</text>
+    <text x="986" y="232" text-anchor="middle" fill="#D4D4D8" font-family="Inter, sans-serif" font-size="18" font-weight="500">85%</text>
+    <text x="986" y="408" text-anchor="middle" fill="#D4D4D8" font-family="Inter, sans-serif" font-size="18" font-weight="500">95%</text>
+    <text x="794" y="408" text-anchor="middle" fill="#D4D4D8" font-family="Inter, sans-serif" font-size="18" font-weight="500">60%</text>
+
+    <!-- Under-ring live preview pill -->
+    <rect x="748" y="538" width="284" height="38" rx="8" fill="#1C1C1E" stroke="#FFFFFF" stroke-opacity="0.18"/>
+    <circle cx="770" cy="557" r="4" fill="#0A84FF"/>
+    <text x="898" y="562" text-anchor="middle" fill="#F5F5F7" font-family="JetBrains Mono, monospace" font-size="14" font-weight="500">75% · ~142 KB (-68%)</text>
+  </g>
+</svg>

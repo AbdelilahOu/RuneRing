@@ -1,0 +1,29 @@
+{
+  "name": "runering-site",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "alchemy:dev": "alchemy dev",
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy"
+  },
+  "dependencies": {
+    "solid-js": "^1.9.5"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "latest",
+    "alchemy": "latest",
+    "effect": "~4.2.0",
+    "typescript": "^5.8.2",
+    "vite": "^7.0.0",
+    "vite-plugin-solid": "^2.11.6"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
