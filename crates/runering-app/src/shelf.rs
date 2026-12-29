@@ -158,7 +158,7 @@ pub fn render_file_shelf_panel<S: 'static>(
                 .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
-    let mut list = col().key("shelf-list").w_full().grow(1.0).gap(8.0);
+    let mut list = col().key("shelf-list").w_full().gap(8.0);
 
     if shelf.pinned_files.is_empty() {
         list = list.child(
@@ -291,7 +291,8 @@ pub fn render_file_shelf_panel<S: 'static>(
         )
         .child(text(footer_text).font(caption()).color(LABEL_TERTIARY));
 
-    el().key("shelf-panel-frame")
+    col()
+        .key("shelf-panel-frame")
         .w_full()
         .h_full()
         .px(8.0)
@@ -300,7 +301,6 @@ pub fn render_file_shelf_panel<S: 'static>(
             col()
                 .key("shelf-panel")
                 .w_full()
-                .h_full()
                 .px(18.0)
                 .py(16.0)
                 .gap(12.0)

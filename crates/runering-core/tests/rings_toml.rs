@@ -278,13 +278,9 @@ fn save_and_load_rings_config_round_trips_look_and_all_six_rings() {
     let nested_path = base.join("nested").join("config").join("rings.toml");
 
     for (style, material, accent) in [
-        (RingStyle::Solar, RingMaterial::Frosted, AccentColor::Amber),
+        (RingStyle::Ring, RingMaterial::Frosted, AccentColor::White),
         (RingStyle::Mono, RingMaterial::Solid, AccentColor::Ice),
-        (
-            RingStyle::Liquid,
-            RingMaterial::Clear,
-            AccentColor::Champagne,
-        ),
+        (RingStyle::Glass, RingMaterial::Clear, AccentColor::White),
     ] {
         let mut cfg = RingsConfig::builtin_defaults();
         cfg.look = LookConfig {
@@ -364,7 +360,7 @@ fn auto_check_updates_defaults_to_true_and_round_trips_false() {
 [look]
 style = "Ring"
 material = "Frosted"
-accent = "Amber"
+accent = "Ice"
 radius = 148.0
 follow_cursor = true
 "#;

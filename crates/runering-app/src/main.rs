@@ -40,9 +40,9 @@ use runering_core::{
     SliceKind, ToolId,
 };
 use runering_workers::{
-    check_for_update, download_and_apply_update, AiPackId, AiPackRegistry, AiPackStatus,
-    ApplyOutcome, JobId, JobOutcome, JobStatus, ReleaseInfo, UndoStore, UpdateCheckResult,
-    WorkerPool, DEFAULT_GITHUB_REPO,
+    check_for_update, download_and_apply_update_with_progress, AiPackId, AiPackRegistry,
+    AiPackStatus, ApplyOutcome, JobId, JobOutcome, JobStatus, ReleaseInfo, UndoStore,
+    UpdateCheckResult, WorkerPool, DEFAULT_GITHUB_REPO,
 };
 use shelf::{render_file_shelf_panel, FileShelfState, ShelfPanelAction};
 
@@ -1278,7 +1278,7 @@ impl AppState {
     fn start_update_check(&mut self) {
         if matches!(
             self.update_state,
-            UpdateUiState::Checking | UpdateUiState::Installing
+            UpdateUiState::Checking | UpdateUiState::Installing { .. }
         ) {
             return;
         }
@@ -1319,28 +1319,47 @@ impl AppState {
         let UpdateUiState::Available(release) = self.update_state.clone() else {
             return;
         };
-        self.update_state = UpdateUiState::Installing;
+        self.update_state = UpdateUiState::Installing {
+            downloaded: 0,
+            total: None,
+        };
         let inbox = self.update_inbox.clone();
         let handles = self.handles.clone();
         let token = Self::update_auth_token();
 
         self.workers.submit(
             move || {
+                let progress_inbox = inbox.clone();
+                let progress_handles = handles.clone();
                 let next = match std::env::current_exe() {
-                    Ok(current_exe) => {
-                        match download_and_apply_update(&release, &current_exe, token.as_deref()) {
-                            Ok(ApplyOutcome::Applied { version, .. }) => {
-                                UpdateUiState::Installed { version }
+                    Ok(current_exe) => match download_and_apply_update_with_progress(
+                        &release,
+                        &current_exe,
+                        token.as_deref(),
+                        move |downloaded, total| {
+                            if let Ok(mut guard) = progress_inbox.lock() {
+                                guard.push(UpdateUiState::Installing { downloaded, total });
                             }
-                            Ok(ApplyOutcome::PackageManaged {
-                                version, html_url, ..
-                            }) => UpdateUiState::PackageManaged {
-                                version,
-                                url: html_url,
-                            },
-                            Err(err) => UpdateUiState::Error(err.to_string()),
+                            if let Ok(guard) = progress_handles.lock() {
+                                if let Some(ring) = &guard.ring {
+                                    ring.update(|state, _tx| {
+                                        state.drain_update_results();
+                                    });
+                                }
+                            }
+                        },
+                    ) {
+                        Ok(ApplyOutcome::Applied { version, .. }) => {
+                            UpdateUiState::Installed { version }
                         }
-                    }
+                        Ok(ApplyOutcome::PackageManaged {
+                            version, html_url, ..
+                        }) => UpdateUiState::PackageManaged {
+                            version,
+                            url: html_url,
+                        },
+                        Err(err) => UpdateUiState::Error(err.to_string()),
+                    },
                     Err(err) => UpdateUiState::Error(format!("Cannot locate executable: {err}")),
                 };
                 if let Ok(mut guard) = inbox.lock() {
@@ -1381,7 +1400,7 @@ impl AppState {
         for spec in AiPackRegistry::catalog() {
             if matches!(
                 self.ai_pack_statuses.get(&spec.id),
-                Some(AiPackUiStatus::Downloading)
+                Some(AiPackUiStatus::Downloading { .. })
             ) {
                 continue;
             }
@@ -1412,18 +1431,42 @@ impl AppState {
             AiPacksPanelAction::Download(id) => {
                 if matches!(
                     self.ai_pack_statuses.get(&id),
-                    Some(AiPackUiStatus::Downloading)
+                    Some(AiPackUiStatus::Downloading { .. })
                 ) {
                     return;
                 }
-                self.ai_pack_statuses
-                    .insert(id, AiPackUiStatus::Downloading);
+                self.ai_pack_statuses.insert(
+                    id,
+                    AiPackUiStatus::Downloading {
+                        downloaded: 0,
+                        total: None,
+                    },
+                );
                 let registry = self.ai_pack_registry.clone();
                 let inbox = self.ai_pack_inbox.clone();
                 let handles = self.handles.clone();
                 self.workers.submit(
                     move || {
-                        let next = match registry.download_pack(id) {
+                        let progress_inbox = inbox.clone();
+                        let progress_handles = handles.clone();
+                        let next = match registry.download_pack_with_progress(
+                            id,
+                            move |downloaded, total| {
+                                if let Ok(mut guard) = progress_inbox.lock() {
+                                    guard.push((
+                                        id,
+                                        AiPackUiStatus::Downloading { downloaded, total },
+                                    ));
+                                }
+                                if let Ok(guard) = progress_handles.lock() {
+                                    if let Some(ring) = &guard.ring {
+                                        ring.update(|state, _tx| {
+                                            state.drain_ai_pack_results();
+                                        });
+                                    }
+                                }
+                            },
+                        ) {
                             Ok(path) => {
                                 let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                                 AiPackUiStatus::Installed(bytes)
@@ -2122,16 +2165,6 @@ fn app_spec() -> AppSpec<AppState> {
                     Some(1),
                 );
             }),
-            ("solar", |s| {
-                configure_scene(
-                    s,
-                    RingStyle::Solar,
-                    RingMaterial::Frosted,
-                    AccentColor::White,
-                    RingCategory::Images,
-                    Some(1),
-                );
-            }),
             ("mono", |s| {
                 configure_scene(
                     s,
@@ -2150,16 +2183,6 @@ fn app_spec() -> AppSpec<AppState> {
                     AccentColor::White,
                     RingCategory::Images,
                     Some(2),
-                );
-            }),
-            ("liquid", |s| {
-                configure_scene(
-                    s,
-                    RingStyle::Liquid,
-                    RingMaterial::Solid,
-                    AccentColor::White,
-                    RingCategory::Images,
-                    Some(0),
                 );
             }),
             ("frosted", |s| {
@@ -2212,7 +2235,7 @@ fn app_spec() -> AppSpec<AppState> {
             ("bloom", |s| {
                 configure_scene(
                     s,
-                    RingStyle::Liquid,
+                    RingStyle::Glass,
                     RingMaterial::Frosted,
                     AccentColor::White,
                     RingCategory::Images,
@@ -2257,7 +2280,7 @@ fn app_spec() -> AppSpec<AppState> {
             ("audio", |s| {
                 configure_scene(
                     s,
-                    RingStyle::Liquid,
+                    RingStyle::Mono,
                     RingMaterial::Solid,
                     AccentColor::White,
                     RingCategory::Audio,
@@ -2344,7 +2367,7 @@ fn app_spec() -> AppSpec<AppState> {
             ("shelf", |s| {
                 configure_scene(
                     s,
-                    RingStyle::Solar,
+                    RingStyle::Ring,
                     RingMaterial::Frosted,
                     AccentColor::White,
                     RingCategory::Files,
@@ -2859,12 +2882,12 @@ mod tests {
         assert_eq!(state.active_panel, ActivePanel::Settings);
 
         assert_eq!(state.look.accent, AccentColor::White);
-        state.handle_settings_action(SettingsPanelAction::SetStyle(RingStyle::Liquid), None);
+        state.handle_settings_action(SettingsPanelAction::SetStyle(RingStyle::Glass), None);
         state.handle_settings_action(SettingsPanelAction::SetMaterial(RingMaterial::Clear), None);
-        state.handle_settings_action(SettingsPanelAction::SetAccent(AccentColor::Champagne), None);
-        assert_eq!(state.look.style, RingStyle::Liquid);
+        state.handle_settings_action(SettingsPanelAction::SetAccent(AccentColor::Ice), None);
+        assert_eq!(state.look.style, RingStyle::Glass);
         assert_eq!(state.look.material, RingMaterial::Clear);
-        assert_eq!(state.look.accent, AccentColor::Champagne);
+        assert_eq!(state.look.accent, AccentColor::Ice);
 
         // Escape closes active panel before dismissing overlay.
         let handled = on_key(

@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -35,22 +35,22 @@ const CATALOG: &[AiPackSpec] = &[
         id: AiPackId::BackgroundRemoval,
         name: "Background Removal",
         model_filename: "rmbg-1.4-quantized.onnx",
-        approx_mb: 176,
-        download_url: "https://models.runering.dev/ai-packs/rmbg-1.4-quantized.onnx",
+        approx_mb: 42,
+        download_url: "https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model_quantized.onnx",
     },
     AiPackSpec {
         id: AiPackId::PdfOcr,
         name: "PDF & Image OCR",
-        model_filename: "ppocr-v4-multilingual.onnx",
-        approx_mb: 28,
-        download_url: "https://models.runering.dev/ai-packs/ppocr-v4-multilingual.onnx",
+        model_filename: "ppocr-v5-det.onnx",
+        approx_mb: 84,
+        download_url: "https://huggingface.co/monkt/paddleocr-onnx/resolve/main/detection/v5/det.onnx",
     },
     AiPackSpec {
         id: AiPackId::ShareSafelyPii,
         name: "Share Safely (Face & PII)",
-        model_filename: "pii-ner-compact.onnx",
-        approx_mb: 14,
-        download_url: "https://models.runering.dev/ai-packs/pii-ner-compact.onnx",
+        model_filename: "ultraface-rfb-320.onnx",
+        approx_mb: 1,
+        download_url: "https://github.com/onnx/models/raw/main/validated/vision/body_analysis/ultraface/models/version-RFB-320.onnx",
     },
 ];
 
@@ -116,6 +116,21 @@ impl AiPackRegistry {
     ///
     /// Intended to be called off the UI thread.
     pub fn download_pack(&self, id: AiPackId) -> Result<PathBuf, WorkerError> {
+        self.download_pack_with_progress(id, |_, _| {})
+    }
+
+    /// Downloads the model pack for `id` while reporting `(downloaded_bytes, total_bytes)`
+    /// progress to `on_progress`.
+    ///
+    /// Intended to be called off the UI thread.
+    pub fn download_pack_with_progress<F>(
+        &self,
+        id: AiPackId,
+        mut on_progress: F,
+    ) -> Result<PathBuf, WorkerError>
+    where
+        F: FnMut(u64, Option<u64>),
+    {
         let spec = Self::spec(id);
         let final_path = self.model_path(id);
         fs::create_dir_all(&self.root_dir)?;
@@ -138,12 +153,35 @@ impl AiPackRegistry {
                 stderr: err.to_string(),
             })?;
 
+        let total_bytes = resp
+            .header("Content-Length")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&n| n > 0);
+        on_progress(0, total_bytes);
+
         let write_result: Result<u64, WorkerError> = (|| {
             let mut reader = resp.into_reader();
             let mut file = File::create(&tmp_path)?;
-            let bytes = io::copy(&mut reader, &mut file)?;
+            let mut buf = [0u8; 64 * 1024];
+            let mut downloaded: u64 = 0;
+            let mut last_reported: u64 = 0;
+            loop {
+                let n = reader.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                file.write_all(&buf[..n])?;
+                downloaded += n as u64;
+                if downloaded.saturating_sub(last_reported) >= 128 * 1024
+                    || total_bytes.is_some_and(|t| downloaded >= t)
+                {
+                    last_reported = downloaded;
+                    on_progress(downloaded, total_bytes);
+                }
+            }
             file.flush()?;
-            Ok(bytes)
+            on_progress(downloaded, total_bytes);
+            Ok(downloaded)
         })();
 
         let bytes = match write_result {

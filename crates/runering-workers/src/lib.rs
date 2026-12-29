@@ -19,8 +19,8 @@ pub use tools::ai::{
 };
 pub use undo::{RevertReport, UndoEntry, UndoId, UndoStore};
 pub use updater::{
-    apply_downloaded_binary, check_for_update, download_and_apply_update, expected_asset_name,
-    extract_binary_from_archive, is_newer_version, is_package_managed_install,
-    parse_github_release_json, parse_sha256_sums, verify_sha256, ApplyOutcome, ReleaseInfo, SemVer,
-    UpdateCheckResult, DEFAULT_GITHUB_REPO,
+    apply_downloaded_binary, check_for_update, download_and_apply_update,
+    download_and_apply_update_with_progress, expected_asset_name, extract_binary_from_archive,
+    is_newer_version, is_package_managed_install, parse_github_release_json, parse_sha256_sums,
+    verify_sha256, ApplyOutcome, ReleaseInfo, SemVer, UpdateCheckResult, DEFAULT_GITHUB_REPO,
 };

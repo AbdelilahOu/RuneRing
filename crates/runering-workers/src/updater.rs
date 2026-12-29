@@ -408,15 +408,50 @@ fn build_get_request(
     req
 }
 
-fn read_response_bytes(resp: ureq::Response, limit: u64) -> Result<Vec<u8>, WorkerError> {
-    let mut buf = Vec::new();
-    resp.into_reader().take(limit + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > limit {
-        return Err(WorkerError::InvalidInput(format!(
-            "Remote payload exceeded maximum allowed size ({limit} bytes)"
-        )));
+fn read_response_bytes_with_progress<F>(
+    resp: ureq::Response,
+    limit: u64,
+    mut on_progress: F,
+) -> Result<Vec<u8>, WorkerError>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    let total_bytes = resp
+        .header("Content-Length")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0);
+    on_progress(0, total_bytes);
+
+    let mut buf = Vec::with_capacity(total_bytes.map(|n| n.min(limit) as usize).unwrap_or(0));
+    let mut reader = resp.into_reader().take(limit + 1);
+    let mut chunk = [0u8; 64 * 1024];
+    let mut last_reported: u64 = 0;
+
+    loop {
+        let n = reader.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        let downloaded = buf.len() as u64;
+        if downloaded > limit {
+            return Err(WorkerError::InvalidInput(format!(
+                "Remote payload exceeded maximum allowed size ({limit} bytes)"
+            )));
+        }
+        if downloaded.saturating_sub(last_reported) >= 128 * 1024
+            || total_bytes.is_some_and(|t| downloaded >= t)
+        {
+            last_reported = downloaded;
+            on_progress(downloaded, total_bytes);
+        }
     }
+    on_progress(buf.len() as u64, total_bytes);
     Ok(buf)
+}
+
+fn read_response_bytes(resp: ureq::Response, limit: u64) -> Result<Vec<u8>, WorkerError> {
+    read_response_bytes_with_progress(resp, limit, |_, _| {})
 }
 
 /// Checks GitHub Releases for a newer version of RuneRing.
@@ -454,6 +489,20 @@ pub fn download_and_apply_update(
     current_exe: &Path,
     token: Option<&str>,
 ) -> Result<ApplyOutcome, WorkerError> {
+    download_and_apply_update_with_progress(release, current_exe, token, |_, _| {})
+}
+
+/// Same as [`download_and_apply_update`], reporting `(downloaded_bytes, total_bytes)`
+/// progress while downloading the release archive.
+pub fn download_and_apply_update_with_progress<F>(
+    release: &ReleaseInfo,
+    current_exe: &Path,
+    token: Option<&str>,
+    on_progress: F,
+) -> Result<ApplyOutcome, WorkerError>
+where
+    F: FnMut(u64, Option<u64>),
+{
     if is_package_managed_install(current_exe) {
         return Ok(ApplyOutcome::PackageManaged {
             version: release.version.clone(),
@@ -469,7 +518,8 @@ pub fn download_and_apply_update(
     let asset_resp = build_get_request(&release.asset_url, &user_agent, token, DOWNLOAD_TIMEOUT)
         .call()
         .map_err(|err| WorkerError::InvalidInput(format!("Failed to download update: {err}")))?;
-    let archive_bytes = read_response_bytes(asset_resp, MAX_RELEASE_BYTES)?;
+    let archive_bytes =
+        read_response_bytes_with_progress(asset_resp, MAX_RELEASE_BYTES, on_progress)?;
 
     if let Some(checksums_url) = &release.checksums_url {
         let sums_resp = build_get_request(checksums_url, &user_agent, token, HTTP_TIMEOUT)

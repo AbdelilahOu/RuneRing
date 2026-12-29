@@ -43,7 +43,10 @@ pub enum ActivePanel {
 pub enum AiPackUiStatus {
     #[default]
     Idle,
-    Downloading,
+    Downloading {
+        downloaded: u64,
+        total: Option<u64>,
+    },
     Installed(u64),
     Error(String),
 }
@@ -75,7 +78,10 @@ pub enum UpdateUiState {
     Checking,
     UpToDate,
     Available(ReleaseInfo),
-    Installing,
+    Installing {
+        downloaded: u64,
+        total: Option<u64>,
+    },
     Installed {
         version: String,
     },
@@ -84,6 +90,47 @@ pub enum UpdateUiState {
         url: String,
     },
     Error(String),
+}
+
+fn format_download_progress(downloaded: u64, total: Option<u64>) -> (String, f32) {
+    match total {
+        Some(t) if t > 0 => {
+            let frac = (downloaded as f64 / t as f64).clamp(0.0, 1.0) as f32;
+            let pct = (frac * 100.0).round() as u32;
+            (
+                format!(
+                    "{pct}% · {} / {}",
+                    format_byte_size(downloaded),
+                    format_byte_size(t)
+                ),
+                frac,
+            )
+        }
+        _ if downloaded > 0 => (format!("{} downloaded…", format_byte_size(downloaded)), 0.35),
+        _ => ("Connecting…".to_owned(), 0.08),
+    }
+}
+
+fn render_progress_bar(key: &str, fraction: f32, accent: Color) -> El {
+    let pct = (fraction.clamp(0.02, 1.0) * 100.0).round() as u32;
+    let fill_grow = (pct as f32).max(1.0);
+    let rem_grow = (100.0 - fill_grow).max(0.0);
+    let mut track = row()
+        .key(key.to_owned())
+        .w_full()
+        .h(5.0)
+        .radius(3.0)
+        .fill(SEGMENT_TRACK_BG)
+        .child(
+            el().h_full()
+                .grow(fill_grow)
+                .radius(3.0)
+                .fill(accent),
+        );
+    if rem_grow > 0.0 {
+        track = track.child(el().h_full().grow(rem_grow));
+    }
+    track
 }
 
 /// Curated global summon shortcut presets in Ring Settings.
@@ -345,7 +392,7 @@ pub fn render_clipboard_panel<S: 'static>(
                 .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
-    let mut list = col().key("clipboard-list").w_full().grow(1.0).gap(7.0);
+    let mut list = col().key("clipboard-list").w_full().gap(7.0);
 
     if ordered.is_empty() {
         list = list.child(
@@ -454,7 +501,8 @@ pub fn render_clipboard_panel<S: 'static>(
         .font(caption())
         .color(LABEL_TERTIARY);
 
-    el().key("clipboard-panel-frame")
+    col()
+        .key("clipboard-panel-frame")
         .w_full()
         .h_full()
         .px(8.0)
@@ -463,7 +511,6 @@ pub fn render_clipboard_panel<S: 'static>(
             col()
                 .key("clipboard-panel")
                 .w_full()
-                .h_full()
                 .px(18.0)
                 .py(16.0)
                 .gap(12.0)
@@ -818,21 +865,28 @@ pub fn render_settings_panel<S: 'static>(
         );
 
     // Grouped UPDATES card
-    let (status_text, status_color) = match update_state {
-        UpdateUiState::Idle => ("Ready to check".to_owned(), LABEL_SECONDARY),
-        UpdateUiState::Checking => ("Checking for updates…".to_owned(), accent),
-        UpdateUiState::UpToDate => ("Up to date".to_owned(), SYSTEM_GREEN),
-        UpdateUiState::Available(rel) => (format!("Update v{} available", rel.version), accent),
-        UpdateUiState::Installing => ("Installing update…".to_owned(), accent),
+    let (status_text, status_color, update_progress) = match update_state {
+        UpdateUiState::Idle => ("Ready to check".to_owned(), LABEL_SECONDARY, None),
+        UpdateUiState::Checking => ("Checking for updates…".to_owned(), accent, None),
+        UpdateUiState::UpToDate => ("Up to date".to_owned(), SYSTEM_GREEN, None),
+        UpdateUiState::Available(rel) => {
+            (format!("Update v{} available", rel.version), accent, None)
+        }
+        UpdateUiState::Installing { downloaded, total } => {
+            let (label, frac) = format_download_progress(*downloaded, *total);
+            (format!("Downloading · {label}"), accent, Some(frac))
+        }
         UpdateUiState::Installed { version } => (
             format!("Updated to v{version} · restart to apply"),
             SYSTEM_GREEN,
+            None,
         ),
         UpdateUiState::PackageManaged { version, .. } => (
             format!("v{version} available (package-managed)"),
             SYSTEM_ORANGE,
+            None,
         ),
-        UpdateUiState::Error(msg) => (truncate_preview(msg, 32), SYSTEM_RED),
+        UpdateUiState::Error(msg) => (truncate_preview(msg, 32), SYSTEM_RED, None),
     };
 
     let auto_color = if auto_check_updates {
@@ -956,7 +1010,7 @@ pub fn render_settings_panel<S: 'static>(
         _ => {}
     }
 
-    let updates_card = col()
+    let mut updates_card = col()
         .key("settings-updates-card")
         .w_full()
         .px(12.0)
@@ -977,7 +1031,7 @@ pub fn render_settings_panel<S: 'static>(
                         .h(20.0)
                         .px(7.0)
                         .center()
-                        .radius(6.0)
+                        .radius(4.0)
                         .fill(CONTROL_BG)
                         .child(
                             text(format!("v{current_version}"))
@@ -991,15 +1045,20 @@ pub fn render_settings_panel<S: 'static>(
                         .font(caption())
                         .color(status_color),
                 ),
-        )
-        .child(update_actions);
+        );
+    if let Some(frac) = update_progress {
+        updates_card =
+            updates_card.child(render_progress_bar("settings-update-progress", frac, accent));
+    }
+    updates_card = updates_card.child(update_actions);
 
     let footer = text("Saved to rings.toml · Esc close")
         .key("settings-footer")
         .font(caption())
         .color(LABEL_TERTIARY);
 
-    el().key("settings-panel-frame")
+    col()
+        .key("settings-panel-frame")
         .w_full()
         .h_full()
         .px(8.0)
@@ -1008,7 +1067,6 @@ pub fn render_settings_panel<S: 'static>(
             col()
                 .key("settings-panel")
                 .w_full()
-                .h_full()
                 .px(18.0)
                 .py(14.0)
                 .gap(10.0)
@@ -1559,7 +1617,8 @@ pub fn render_tool_params_panel<S: 'static>(
         .font(caption())
         .color(LABEL_TERTIARY);
 
-    el().key("tool-params-panel-frame")
+    col()
+        .key("tool-params-panel-frame")
         .w_full()
         .h_full()
         .px(8.0)
@@ -1568,16 +1627,14 @@ pub fn render_tool_params_panel<S: 'static>(
             col()
                 .key("tool-params-panel")
                 .w_full()
-                .h_full()
                 .px(18.0)
-                .py(18.0)
-                .gap(14.0)
+                .py(16.0)
+                .gap(12.0)
                 .radius(RADIUS_SHEET)
                 .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(header)
                 .child(body_el)
-                .child(el().grow(1.0))
                 .child(actions)
                 .child(footer),
             look.material,
@@ -1699,7 +1756,7 @@ pub fn render_slice_editor_panel<S: 'static>(
         tabs_row = tabs_row.child(seg);
     }
 
-    let mut list_col = col().key("slice-editor-list").w_full().grow(1.0).gap(4.0);
+    let mut list_col = col().key("slice-editor-list").w_full().gap(4.0);
     if slices.is_empty() {
         list_col = list_col.child(
             el().key("slice-editor-empty")
@@ -1965,7 +2022,8 @@ pub fn render_slice_editor_panel<S: 'static>(
         .font(caption())
         .color(LABEL_TERTIARY);
 
-    el().key("slice-editor-panel-frame")
+    col()
+        .key("slice-editor-panel-frame")
         .w_full()
         .h_full()
         .px(8.0)
@@ -1974,7 +2032,6 @@ pub fn render_slice_editor_panel<S: 'static>(
             col()
                 .key("slice-editor-panel")
                 .w_full()
-                .h_full()
                 .px(18.0)
                 .py(14.0)
                 .gap(8.0)
@@ -2080,39 +2137,41 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
-    let mut list = col().key("ai-packs-list").w_full().grow(1.0).gap(9.0);
+    let mut list = col().key("ai-packs-list").w_full().gap(9.0);
 
     for spec in AiPackRegistry::catalog() {
         let id = spec.id;
         let slug = ai_pack_slug(id);
         let status = statuses.get(&id).cloned().unwrap_or_default();
         let is_installed = matches!(status, AiPackUiStatus::Installed(_));
-        let is_downloading = matches!(status, AiPackUiStatus::Downloading);
+        let is_downloading = matches!(status, AiPackUiStatus::Downloading { .. });
 
-        let (status_label, status_color, status_fill, status_border) = match &status {
+        let (status_label, status_color, status_fill, status_border, progress_frac) = match &status
+        {
             AiPackUiStatus::Idle => (
                 "Built-in Offline + Pack".to_owned(),
                 LABEL_SECONDARY,
                 CONTROL_BG,
                 HAIRLINE,
+                None,
             ),
-            AiPackUiStatus::Downloading => (
-                "Downloading…".to_owned(),
-                accent,
-                accent.alpha(0.14),
-                accent.alpha(0.45),
-            ),
+            AiPackUiStatus::Downloading { downloaded, total } => {
+                let (label, frac) = format_download_progress(*downloaded, *total);
+                (label, accent, accent.alpha(0.14), accent.alpha(0.45), Some(frac))
+            }
             AiPackUiStatus::Installed(bytes) => (
                 format!("Installed · {}", format_byte_size(*bytes)),
                 SYSTEM_GREEN,
                 SYSTEM_GREEN.alpha(0.14),
                 SYSTEM_GREEN.alpha(0.40),
+                None,
             ),
             AiPackUiStatus::Error(msg) => (
                 truncate_preview(msg, 28),
                 SYSTEM_RED,
                 SYSTEM_RED.alpha(0.14),
                 SYSTEM_RED.alpha(0.40),
+                None,
             ),
         };
 
@@ -2159,7 +2218,7 @@ pub fn render_ai_packs_panel<S: 'static>(
 
         let icon_color = if is_installed { SYSTEM_GREEN } else { accent };
 
-        let card = col()
+        let mut card = col()
             .key(format!("ai-pack-card-{slug}"))
             .w_full()
             .px(12.0)
@@ -2252,6 +2311,14 @@ pub fn render_ai_packs_panel<S: 'static>(
                     ),
             );
 
+        if let Some(frac) = progress_frac {
+            card = card.child(render_progress_bar(
+                &format!("ai-pack-progress-{slug}"),
+                frac,
+                accent,
+            ));
+        }
+
         list = list.child(card);
     }
 
@@ -2261,7 +2328,8 @@ pub fn render_ai_packs_panel<S: 'static>(
             .font(caption())
             .color(LABEL_TERTIARY);
 
-    el().key("ai-packs-panel-frame")
+    col()
+        .key("ai-packs-panel-frame")
         .w_full()
         .h_full()
         .px(8.0)
@@ -2270,7 +2338,6 @@ pub fn render_ai_packs_panel<S: 'static>(
             col()
                 .key("ai-packs-panel")
                 .w_full()
-                .h_full()
                 .px(18.0)
                 .py(16.0)
                 .gap(11.0)

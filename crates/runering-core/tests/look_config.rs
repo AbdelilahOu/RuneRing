@@ -52,7 +52,7 @@ fn look_config_toml_roundtrip_and_defaults() {
     assert!(def.follow_cursor);
 
     let custom = LookConfig {
-        style: RingStyle::Liquid,
+        style: RingStyle::Glass,
         material: RingMaterial::Clear,
         accent: AccentColor::Custom([0x12, 0x34, 0x56, 0xCC]),
         radius: 164.0,
@@ -64,16 +64,10 @@ fn look_config_toml_roundtrip_and_defaults() {
 }
 
 #[test]
-fn ring_styles_cover_all_five_cycle_and_roundtrip() {
+fn ring_styles_cover_all_three_cycle_and_roundtrip() {
     assert_eq!(
         RingStyle::ALL,
-        [
-            RingStyle::Ring,
-            RingStyle::Solar,
-            RingStyle::Glass,
-            RingStyle::Liquid,
-            RingStyle::Mono,
-        ]
+        [RingStyle::Ring, RingStyle::Glass, RingStyle::Mono]
     );
 
     let mut cur = RingStyle::Ring;
@@ -94,9 +88,7 @@ fn ring_styles_cover_all_five_cycle_and_roundtrip() {
         visited,
         vec![
             (RingStyle::Ring, "Ring"),
-            (RingStyle::Solar, "Solar"),
             (RingStyle::Glass, "Glass"),
-            (RingStyle::Liquid, "Liquid"),
             (RingStyle::Mono, "Mono"),
         ]
     );

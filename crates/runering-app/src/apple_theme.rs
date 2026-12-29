@@ -193,12 +193,12 @@ pub const SYSTEM_BLUE: Color = Color {
 // Concentric Corner Radii (R_inner = R_outer - padding)
 // ---------------------------------------------------------------------------
 
-pub const RADIUS_SHEET: f32 = 26.0;
-pub const RADIUS_CARD: f32 = 16.0;
-pub const RADIUS_TRACK: f32 = 999.0;
-pub const RADIUS_CONTROL: f32 = 999.0;
-pub const RADIUS_SEGMENT_THUMB: f32 = 999.0;
-pub const RADIUS_PILL: f32 = 999.0;
+pub const RADIUS_SHEET: f32 = 13.0;
+pub const RADIUS_CARD: f32 = 8.0;
+pub const RADIUS_TRACK: f32 = 6.0;
+pub const RADIUS_CONTROL: f32 = 6.0;
+pub const RADIUS_SEGMENT_THUMB: f32 = 5.0;
+pub const RADIUS_PILL: f32 = 7.0;
 
 // ---------------------------------------------------------------------------
 // Apple HIG Typography Helpers

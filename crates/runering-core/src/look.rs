@@ -8,27 +8,17 @@ use crate::RadialGeometry;
 pub enum RingStyle {
     #[default]
     Ring,
-    Solar,
     Glass,
-    Liquid,
     Mono,
 }
 
 impl RingStyle {
-    pub const ALL: [Self; 5] = [
-        Self::Ring,
-        Self::Solar,
-        Self::Glass,
-        Self::Liquid,
-        Self::Mono,
-    ];
+    pub const ALL: [Self; 3] = [Self::Ring, Self::Glass, Self::Mono];
 
     pub const fn next(self) -> Self {
         match self {
-            Self::Ring => Self::Solar,
-            Self::Solar => Self::Glass,
-            Self::Glass => Self::Liquid,
-            Self::Liquid => Self::Mono,
+            Self::Ring => Self::Glass,
+            Self::Glass => Self::Mono,
             Self::Mono => Self::Ring,
         }
     }
@@ -36,9 +26,7 @@ impl RingStyle {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Ring => "Ring",
-            Self::Solar => "Solar",
             Self::Glass => "Glass",
-            Self::Liquid => "Liquid",
             Self::Mono => "Mono",
         }
     }
@@ -80,29 +68,23 @@ impl RingMaterial {
 pub enum AccentColor {
     #[default]
     White,
-    Champagne,
-    Amber,
     Ice,
     Custom([u8; 4]),
 }
 
 impl AccentColor {
-    pub const PRESETS: [Self; 4] = [Self::White, Self::Champagne, Self::Amber, Self::Ice];
+    pub const PRESETS: [Self; 2] = [Self::White, Self::Ice];
 
     pub const fn next(self) -> Self {
         match self {
-            Self::Amber => Self::Ice,
-            Self::Ice => Self::Champagne,
-            Self::Champagne => Self::White,
-            Self::White | Self::Custom(_) => Self::Amber,
+            Self::Ice => Self::White,
+            Self::White | Self::Custom(_) => Self::Ice,
         }
     }
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::White => "White",
-            Self::Champagne => "Champagne",
-            Self::Amber => "Amber",
             Self::Ice => "Ice",
             Self::Custom(_) => "Custom",
         }
@@ -111,8 +93,6 @@ impl AccentColor {
     pub const fn to_rgba_u8(self) -> [u8; 4] {
         match self {
             Self::White => [0xF5, 0xF5, 0xF7, 0xFF],
-            Self::Champagne => [0xE5, 0xC9, 0x9B, 0xFF],
-            Self::Amber => [0xFF, 0x9F, 0x0A, 0xFF],
             Self::Ice => [0x0A, 0x84, 0xFF, 0xFF],
             Self::Custom(rgba) => rgba,
         }
