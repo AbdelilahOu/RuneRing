@@ -185,6 +185,9 @@ pub fn clipboard_text_for_outcome(
         SliceKind::BuiltIn(ToolId::ImageQrDecode) => {
             outcome.summary.strip_prefix("QR: ").map(str::to_owned)
         }
+        SliceKind::BuiltIn(ToolId::StarterColorPicker) => {
+            outcome.summary.strip_prefix("Copied ").map(str::to_owned)
+        }
         _ => None,
     }
 }
@@ -733,8 +736,9 @@ fn run_starter_screenshot(slot: &InteractiveProcessSlot) -> Result<JobOutcome, W
 }
 
 fn run_starter_color_picker(slot: &InteractiveProcessSlot) -> Result<JobOutcome, WorkerError> {
-    let mut cmd = Command::new("hyprpicker");
-    cmd.arg("-a");
+    // Run hyprpicker without `-a` so it never forks a background `wl-copy` holding stdout open;
+    // RuneRing copies the picked hex natively via `clipboard_text_for_outcome` -> `tx.copy(...)`.
+    let cmd = Command::new("hyprpicker");
     let out = match run_cancellable_command(cmd, slot) {
         CancellableOutput::Cancelled => return Err(cancelled_worker_error("hyprpicker")),
         CancellableOutput::SpawnError(err) => {
@@ -758,13 +762,11 @@ fn run_starter_color_picker(slot: &InteractiveProcessSlot) -> Result<JobOutcome,
         });
     }
     let picked = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let summary = if picked.is_empty() {
-        "Color copied to clipboard".to_owned()
-    } else {
-        format!("Picked {picked}")
-    };
+    if picked.is_empty() {
+        return Err(cancelled_worker_error("hyprpicker"));
+    }
     Ok(JobOutcome {
-        summary,
+        summary: format!("Copied {picked}"),
         primary_output: None,
         undo_id: None,
     })

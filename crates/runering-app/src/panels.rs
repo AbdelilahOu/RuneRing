@@ -20,7 +20,8 @@ use crate::apple_theme::{
     SYSTEM_ORANGE, SYSTEM_RED,
 };
 use crate::dispatch::ToolParams;
-use crate::radial::look_renderer::{accent_to_color, slice_icon_shape};
+use crate::icons::slice_icon_el;
+use crate::radial::look_renderer::accent_to_color;
 
 /// Selectable icon presets in the visual Slice Editor icon picker.
 pub const SLICE_ICON_PRESETS: [&str; 8] = [
@@ -2187,7 +2188,6 @@ pub fn render_slice_editor_panel<S: 'static>(
     } else {
         let count = slices.len();
         for (idx, slice) in slices.iter().take(8).enumerate() {
-            let icon_shape = slice_icon_shape(&slice.icon, accent.alpha(0.92));
             let label_preview = truncate_preview(&slice.label, 28);
             let can_up = idx > 0;
             let can_down = idx + 1 < count;
@@ -2203,9 +2203,8 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .fill(CARD_BG)
                 .border(1.0, HAIRLINE)
                 .child(
-                    canvas(icon_shape)
-                        .key(format!("se-slice-icon-{idx}"))
-                        .size(16.0, 16.0),
+                    slice_icon_el(&slice.icon, 16.0, accent.alpha(0.92))
+                        .key(format!("se-slice-icon-{idx}")),
                 )
                 .child(
                     col()
@@ -2367,7 +2366,7 @@ pub fn render_slice_editor_panel<S: 'static>(
             .center()
             .radius(RADIUS_SEGMENT_THUMB)
             .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectIcon(idx)))
-            .child(canvas(slice_icon_shape(preset, icon_color)).size(16.0, 16.0));
+            .child(slice_icon_el(preset, 16.0, icon_color));
         if active {
             cell = cell
                 .fill(active_segment_fill(accent))
@@ -2661,10 +2660,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                             .radius(RADIUS_CONTROL)
                             .fill(icon_color.alpha(0.14))
                             .border(1.0, icon_color.alpha(0.30))
-                            .child(
-                                canvas(slice_icon_shape(ai_pack_icon(id), icon_color))
-                                    .size(16.0, 16.0),
-                            ),
+                            .child(slice_icon_el(ai_pack_icon(id), 16.0, icon_color)),
                     )
                     .child(
                         col()

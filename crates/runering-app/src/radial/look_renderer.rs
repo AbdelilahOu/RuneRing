@@ -15,7 +15,7 @@ use crate::apple_theme::{
 };
 
 /// Default logical square canvas size for the compact radial overlay.
-pub const CANVAS_SIZE: f32 = 264.0;
+pub const CANVAS_SIZE: f32 = 224.0;
 /// Extra vertical space appended below the wheel when the under-ring preview or toast pill is active.
 pub const TOAST_EXTRA_HEIGHT: f32 = 40.0;
 /// Width of the standalone completion toast overlay (ring hidden).
@@ -125,6 +125,7 @@ fn push_closed_contour(mut path: Path, pts: &[[f32; 2]]) -> Path {
 
 /// Builds crisp 18x18 Lucide / SF Symbols-inspired geometric vector icons
 /// with uniform stroke weight, rounded caps, and optical padding (`2.5..15.5`).
+#[allow(dead_code)]
 pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
     let w = 1.65;
     let thin = 1.45;
@@ -1279,7 +1280,7 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .absolute(ax - 12.0, ay - 12.0)
                     .size(24.0, 24.0)
                     .center()
-                    .child(canvas(slice_icon_shape(&slice.icon, icon_color)).size(18.0, 18.0))
+                    .child(crate::icons::slice_icon_el(&slice.icon, 18.0, icon_color))
             };
             root = root.child(badge_el);
         }
@@ -1326,8 +1327,18 @@ pub fn build_radial_wheel_el<S: 'static>(
         };
 
         let hub_base_r = geo.inner_radius;
-        let hub_w = (hub_base_r * 1.78).max(20.0);
-        let hub_h = (hub_base_r * 1.78).max(20.0);
+        let hub_w = (hub_base_r * 1.66).max(20.0);
+        let hub_h = (hub_base_r * 1.66).max(20.0);
+        let title_chars = hub_title.chars().count();
+        let hub_title_size = if title_chars > 11 {
+            8.0
+        } else if title_chars > 8 {
+            8.8
+        } else {
+            9.5
+        };
+        let hub_title_display = truncate_toast_message(&hub_title, 13);
+        let hub_sub_display = truncate_toast_message(&hub_sub, 15);
         let hub_sub_color = if p.look.style == RingStyle::Mono {
             LABEL_SECONDARY.alpha(0.60 * content_alpha)
         } else {
@@ -1337,18 +1348,20 @@ pub fn build_radial_wheel_el<S: 'static>(
             .key("center-hub")
             .absolute(center[0] - hub_w * 0.5, center[1] - hub_h * 0.5)
             .size(hub_w, hub_h)
+            .px(3.0)
+            .clip_x()
             .center()
-            .gap(2.0)
+            .gap(1.5)
             .child(
-                text(hub_title)
+                text(hub_title_display)
                     .key("hub-title")
-                    .font(TextStyle::new(11.5, 600.0))
+                    .font(TextStyle::new(hub_title_size, 600.0))
                     .color(LABEL_PRIMARY.alpha(content_alpha)),
             )
             .child(
-                text(hub_sub)
+                text(hub_sub_display)
                     .key("hub-subtitle")
-                    .font(TextStyle::new(8.5, 500.0))
+                    .font(TextStyle::new(7.5, 500.0))
                     .color(hub_sub_color),
             );
         root = root.child(hub_content);
@@ -1356,34 +1369,34 @@ pub fn build_radial_wheel_el<S: 'static>(
 
     // 7. In-overlay macOS floating pill toast positioned cleanly below the wheel.
     if let Some(toast) = &p.toast {
-        let pill_w = (CANVAS_SIZE - 12.0).max(248.0);
+        let pill_w = (CANVAS_SIZE - 8.0).max(200.0);
         let pill_h = 34.0;
         let pill = build_toast_pill(toast, p.look, pill_w, pill_h, on_toast)
             .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 6.0);
         root = root.child(pill);
     } else if let Some(caption_text) = p.preview_caption {
         // Subtle frosted preview caption directly underneath the wheel for sub-ring option hovers.
-        let pill_w = (CANVAS_SIZE - 16.0).max(240.0);
-        let pill_h = 30.0;
+        let pill_w = (CANVAS_SIZE - 10.0).max(200.0);
+        let pill_h = 28.0;
         let preview_pill = row()
             .key("sub-ring-preview-pill")
             .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 8.0)
             .size(pill_w, pill_h)
-            .px(10.0)
-            .gap(6.0)
+            .px(8.0)
+            .gap(5.0)
             .center()
             .radius(RADIUS_PILL)
             .fill(sheet_bg(p.look.material))
             .border(1.0, SPECULAR_RIM)
             .child(
-                el().size(6.0, 6.0)
+                el().size(5.0, 5.0)
                     .radius(RADIUS_PILL)
                     .fill(accent.alpha(0.90)),
             )
             .child(
                 text(caption_text)
                     .key("sub-ring-preview-text")
-                    .font(TextStyle::new(11.0, 500.0))
+                    .font(TextStyle::new(10.0, 500.0))
                     .color(LABEL_PRIMARY),
             );
         root = root.child(preview_pill);

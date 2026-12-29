@@ -63,8 +63,8 @@ pub struct RadialGeometry {
 impl Default for RadialGeometry {
     fn default() -> Self {
         Self {
-            inner_radius: 44.0,
-            outer_radius: 108.0,
+            inner_radius: 38.0,
+            outer_radius: 92.0,
             hover_margin: 14.0,
         }
     }

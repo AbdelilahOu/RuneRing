@@ -2,6 +2,7 @@
 
 mod apple_theme;
 mod dispatch;
+mod icons;
 mod panels;
 mod radial;
 mod shelf;
@@ -1621,6 +1622,7 @@ impl AppState {
                     primary_output,
                     undo_id,
                 } => {
+                    let should_show_toast = was_interactive && self.phase == OverlayPhase::Hidden;
                     if was_undo {
                         // Undo returns cleanly to the ring with a confirmation toast.
                         self.toast_only_mode = false;
@@ -1633,14 +1635,8 @@ impl AppState {
                         self.hovered_slice = None;
                         self.bloom.set(0.0);
                         self.bulge.set(0.0);
-                        if was_interactive && self.phase == OverlayPhase::Hidden {
+                        if should_show_toast {
                             self.phase = OverlayPhase::ToastFeedback(undo_id.unwrap_or(0));
-                            if let Ok(guard) = self.handles.lock() {
-                                if let Some(ring) = &guard.ring {
-                                    ring.show();
-                                    ring.request_keys();
-                                }
-                            }
                         }
                     }
                     self.arm_toast(
@@ -1649,6 +1645,14 @@ impl AppState {
                         undo_id.unwrap_or(0),
                         tx.as_deref_mut(),
                     );
+                    if !was_undo && should_show_toast {
+                        if let Ok(guard) = self.handles.lock() {
+                            if let Some(ring) = &guard.ring {
+                                ring.show();
+                                ring.request_keys();
+                            }
+                        }
+                    }
                 }
                 JobStatus::Failed(err) => {
                     if dispatch::is_cancelled_error(&err) {
@@ -4269,11 +4273,11 @@ mod tests {
         };
 
         // ActivePanel::None without toast -> square compact CANVAS_SIZE (264x264).
-        assert_eq!(state.desired_overlay_size(), (264.0, 264.0));
+        assert_eq!(state.desired_overlay_size(), (224.0, 224.0));
 
         // ActivePanel::None with inline ToastFeedback -> adds TOAST_EXTRA_HEIGHT (40px) below the wheel.
         state.phase = OverlayPhase::ToastFeedback(1);
-        assert_eq!(state.desired_overlay_size(), (264.0, 304.0));
+        assert_eq!(state.desired_overlay_size(), (224.0, 264.0));
 
         // Standalone toast_only_mode (ring hidden) -> compact floating pill (340x48).
         state.toast_only_mode = true;
