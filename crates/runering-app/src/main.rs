@@ -20,15 +20,16 @@ use panels::{
 };
 use radial::look_renderer::RadialFxState;
 use radial::{
-    render_ring_style, RadialCompositor, RadialRenderParams, ToastAction, ToastViewData,
-    CANVAS_SIZE, TOAST_EXTRA_HEIGHT,
+    render_ring_style, render_standalone_toast, RadialCompositor, RadialRenderParams, ToastAction,
+    ToastViewData, CANVAS_SIZE, STANDALONE_TOAST_HEIGHT, STANDALONE_TOAST_WIDTH,
+    TOAST_EXTRA_HEIGHT,
 };
 use rune::machine::{Attempt, Effects, Seq};
 use rune::{
-    el, App, AppSpec, ClipboardContent, Color, Cx, DisplayTarget, DoublePress, El,
-    FileDialogOptions, Key, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput, OverlayLevel,
-    OverlayOptions, OverlaySpec, ShortcutModifier, TextEdit, Tray, TrayEvent, TrayIcon, TrayItem,
-    TraySpec, Tx, WindowBackdrop,
+    el, Align, App, AppSpec, ClipboardContent, Color, Cx, Display, DisplayEvent, DisplayTarget,
+    DoublePress, El, FileDialogOptions, Key, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput,
+    OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, ShortcutModifier,
+    TextEdit, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowBackdrop,
 };
 use rune_motion::{Animated, Spring};
 use runering_bridge::{
@@ -38,8 +39,8 @@ use runering_bridge::{
 use runering_core::{
     load_rings_config, normalize_shortcut, route_files, save_rings_config, step_overlay_phase,
     AccentColor, ClipboardHistory, ClipboardKind, LookConfig, OverlayEvent, OverlayPhase,
-    RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction, SliceKind,
-    ToolId,
+    RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, ScreenPosition,
+    SliceAction, SliceKind, ToolId,
 };
 use runering_workers::{
     check_for_update, download_and_apply_update_with_progress, AiPackId, AiPackRegistry,
@@ -504,6 +505,7 @@ struct ActiveJob {
     label: String,
     started_at: f64,
     interactive: bool,
+    is_undo: bool,
 }
 
 /// Decoupled toast state so toasts remain visible while the user freely hovers slices.
@@ -520,10 +522,13 @@ struct AppState {
     toast_attempt: Option<(Attempt, f64)>,
     active_jobs: Vec<ActiveJob>,
     active_toast: Option<ActiveToast>,
+    toast_only_mode: bool,
     interactive_slot: dispatch::InteractiveProcessSlot,
     config: RingsConfig,
     config_warning: Option<String>,
     look: LookConfig,
+    hovered_position: Option<ScreenPosition>,
+    display_logical_height: Option<f32>,
     category: RingCategory,
     active_panel: ActivePanel,
     active_sub_ring: Option<ActiveSubRing>,
@@ -693,10 +698,13 @@ impl Default for AppState {
             toast_attempt: None,
             active_jobs: Vec::new(),
             active_toast: None,
+            toast_only_mode: false,
             interactive_slot: dispatch::InteractiveProcessSlot::default(),
             config,
             config_warning,
             look,
+            hovered_position: None,
+            display_logical_height: None,
             category: RingCategory::Images,
             active_panel: ActivePanel::None,
             active_sub_ring: None,
@@ -830,13 +838,15 @@ impl AppState {
     pub fn desired_overlay_size(&self) -> (f32, f32) {
         match self.active_panel {
             ActivePanel::None => {
-                if self.has_visible_toast() || self.active_sub_ring.is_some() {
+                if self.toast_only_mode && self.has_visible_toast() {
+                    (STANDALONE_TOAST_WIDTH, STANDALONE_TOAST_HEIGHT)
+                } else if self.has_visible_toast() || self.active_sub_ring.is_some() {
                     (CANVAS_SIZE, CANVAS_SIZE + TOAST_EXTRA_HEIGHT)
                 } else {
                     (CANVAS_SIZE, CANVAS_SIZE)
                 }
             }
-            ActivePanel::Settings => (456.0, 560.0),
+            ActivePanel::Settings => (456.0, 684.0),
             ActivePanel::Clipboard => {
                 let h = (180.0 + self.clipboard.entries().len().min(6) as f32 * 52.0)
                     .clamp(260.0, 480.0);
@@ -863,10 +873,19 @@ impl AppState {
         }
     }
 
+    pub fn desired_overlay_placement(&self) -> OverlayPlacement {
+        overlay_placement_for(
+            self.config.position,
+            self.desired_overlay_size(),
+            self.display_logical_height,
+        )
+    }
+
     fn sync_overlay_size(&self) {
         if let Ok(guard) = self.handles.lock() {
             if let Some(ring) = &guard.ring {
                 ring.resize(self.desired_overlay_size());
+                ring.set_placement(Some(self.desired_overlay_placement()));
             }
         }
     }
@@ -902,15 +921,18 @@ impl AppState {
     }
 
     /// Stepped back navigation shared by Escape and clicking the center hub:
-    /// Panel -> Parent ring -> File context ring -> Starter ring -> Dismiss overlay.
+    /// Toast-only -> Dismiss | Panel -> Parent ring -> File context ring -> Starter ring -> Dismiss overlay.
     fn navigate_back_or_dismiss(&mut self, tx: Option<&mut Tx>) {
         if self.active_panel != ActivePanel::None {
             self.shortcut_capture = ShortcutCaptureState::Idle;
+            self.hovered_position = None;
             self.active_panel = ActivePanel::None;
             self.tool_params = None;
             self.sync_overlay_size();
         } else if self.active_sub_ring.is_some() {
             self.exit_sub_ring();
+        } else if self.toast_only_mode {
+            self.dismiss(tx);
         } else if self.category != RingCategory::Starter {
             self.files.clear();
             self.category = RingCategory::Starter;
@@ -1136,6 +1158,8 @@ impl AppState {
     fn summon_with(&mut self, req: SummonRequest, tx: Option<&mut Tx>) {
         self.files = req.paths;
         self.last_cursor = req.cursor;
+        self.toast_only_mode = false;
+        self.hovered_position = None;
         self.active_panel = ActivePanel::None;
         self.active_sub_ring = None;
         self.tool_params = None;
@@ -1146,6 +1170,8 @@ impl AppState {
 
     fn handle_dropped_files(&mut self, files: &[PathBuf], tx: Option<&mut Tx>) {
         self.files = files.to_vec();
+        self.toast_only_mode = false;
+        self.hovered_position = None;
         self.active_panel = ActivePanel::None;
         self.active_sub_ring = None;
         self.tool_params = None;
@@ -1155,6 +1181,8 @@ impl AppState {
     }
 
     fn dismiss(&mut self, tx: Option<&mut Tx>) {
+        self.toast_only_mode = false;
+        self.hovered_position = None;
         self.active_panel = ActivePanel::None;
         self.active_sub_ring = None;
         self.tool_params = None;
@@ -1416,6 +1444,7 @@ impl AppState {
             label,
             started_at: self.now,
             interactive,
+            is_undo: false,
         });
 
         if interactive {
@@ -1577,11 +1606,12 @@ impl AppState {
             return changed;
         }
         for (job_id, status) in completed {
-            let was_interactive = self
+            let (was_interactive, was_undo) = self
                 .active_jobs
                 .iter()
                 .find(|j| j.id == job_id)
-                .is_some_and(|j| j.interactive);
+                .map(|j| (j.interactive, j.is_undo))
+                .unwrap_or((false, false));
             self.active_jobs.retain(|j| j.id != job_id);
 
             match status {
@@ -1591,15 +1621,25 @@ impl AppState {
                     primary_output,
                     undo_id,
                 } => {
-                    if was_interactive && self.phase == OverlayPhase::Hidden {
-                        self.phase = OverlayPhase::Summoned;
-                        self.hovered_slice = None;
+                    if was_undo {
+                        // Undo returns cleanly to the ring with a confirmation toast.
+                        self.toast_only_mode = false;
                         self.bloom.set(1.0);
                         self.bulge.set(0.0);
-                        if let Ok(guard) = self.handles.lock() {
-                            if let Some(ring) = &guard.ring {
-                                ring.show();
-                                ring.request_keys();
+                    } else {
+                        // Quick-action "Act & Disappear": hide the ring and show only the compact toast pill.
+                        self.toast_only_mode = true;
+                        self.active_sub_ring = None;
+                        self.hovered_slice = None;
+                        self.bloom.set(0.0);
+                        self.bulge.set(0.0);
+                        if was_interactive && self.phase == OverlayPhase::Hidden {
+                            self.phase = OverlayPhase::ToastFeedback(undo_id.unwrap_or(0));
+                            if let Ok(guard) = self.handles.lock() {
+                                if let Some(ring) = &guard.ring {
+                                    ring.show();
+                                    ring.request_keys();
+                                }
                             }
                         }
                     }
@@ -1612,12 +1652,28 @@ impl AppState {
                 }
                 JobStatus::Failed(err) => {
                     if dispatch::is_cancelled_error(&err) {
+                        if was_interactive && self.phase == OverlayPhase::Hidden {
+                            // User cancelled an interactive tool (Screenshot / Color Picker) -> return to ring.
+                            self.toast_only_mode = false;
+                            self.phase = OverlayPhase::Summoned;
+                            self.hovered_slice = None;
+                            self.bloom.set(1.0);
+                            self.bulge.set(0.0);
+                            self.sync_overlay_size();
+                            if let Ok(guard) = self.handles.lock() {
+                                if let Some(ring) = &guard.ring {
+                                    ring.show();
+                                    ring.request_keys();
+                                }
+                            }
+                        }
                         continue;
                     }
+                    self.toast_only_mode = !was_undo;
                     if was_interactive && self.phase == OverlayPhase::Hidden {
-                        self.phase = OverlayPhase::Summoned;
+                        self.phase = OverlayPhase::ToastFeedback(0);
                         self.hovered_slice = None;
-                        self.bloom.set(1.0);
+                        self.bloom.set(0.0);
                         self.bulge.set(0.0);
                         if let Ok(guard) = self.handles.lock() {
                             if let Some(ring) = &guard.ring {
@@ -1633,27 +1689,22 @@ impl AppState {
         true
     }
 
-    fn handle_toast_action(&mut self, action: ToastAction, tx: Option<&mut Tx>) {
+    fn handle_toast_action(&mut self, action: ToastAction, mut tx: Option<&mut Tx>) {
         match action {
             ToastAction::Reveal(_) => {
                 if let Some(path) = self.last_output.clone() {
-                    if let Some(tx_ref) = tx {
-                        match tx_ref.reveal_path(&path) {
-                            Ok(()) => {
-                                self.toast_message = format!(
-                                    "Revealed {}",
-                                    path.file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or("output")
-                                );
-                            }
-                            Err(err) => {
-                                self.toast_message = format!("Reveal failed: {err}");
-                            }
-                        }
-                    } else {
-                        self.toast_message = format!("Revealed {}", path.display());
+                    if let Some(tx_ref) = tx.as_deref_mut() {
+                        let _ = tx_ref.reveal_path(&path);
                     }
+                    self.toast_message = format!(
+                        "Revealed {}",
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("output")
+                    );
+                    // Reveal dismisses the overlay immediately without returning to the ring.
+                    self.dismiss(tx);
+                    return;
                 } else {
                     self.toast_message = "No output file to reveal".to_owned();
                 }
@@ -1662,10 +1713,15 @@ impl AppState {
                 }
             }
             ToastAction::Undo(id) => {
+                // Clicking Undo returns cleanly to the ring.
+                self.toast_only_mode = false;
+                self.bloom.set(1.0);
+                self.bulge.set(0.0);
                 if id == 0 {
                     self.toast_message = "Nothing to undo".to_owned();
                     self.toast_attempt = None;
                     self.active_toast = None;
+                    self.sync_overlay_size();
                     self.transition(OverlayEvent::Summon, tx);
                     return;
                 }
@@ -1710,7 +1766,9 @@ impl AppState {
                     label: "Undo".to_owned(),
                     started_at: self.now,
                     interactive: false,
+                    is_undo: true,
                 });
+                self.sync_overlay_size();
                 self.transition(OverlayEvent::StartExecution(job_id), tx);
             }
         }
@@ -1773,6 +1831,14 @@ impl AppState {
                 self.look.accent = accent;
                 self.persist_rings_config_async();
             }
+            SettingsPanelAction::SetPosition(position) => {
+                self.config.position = position;
+                self.sync_overlay_size();
+                self.persist_rings_config_async();
+            }
+            SettingsPanelAction::HoverPosition(position) => {
+                self.hovered_position = position;
+            }
             SettingsPanelAction::ToggleRecordShortcut => {
                 if matches!(self.shortcut_capture, ShortcutCaptureState::Listening { .. }) {
                     self.shortcut_capture = ShortcutCaptureState::Idle;
@@ -1816,6 +1882,7 @@ impl AppState {
             }
             SettingsPanelAction::Close => {
                 self.shortcut_capture = ShortcutCaptureState::Idle;
+                self.hovered_position = None;
                 self.active_panel = ActivePanel::None;
                 self.sync_overlay_size();
             }
@@ -2639,7 +2706,10 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         if now >= due && s.seq.current() == attempt && s.has_visible_toast() {
             s.toast_attempt = None;
             s.active_toast = None;
-            if matches!(s.phase, OverlayPhase::ToastFeedback(_)) {
+            if s.toast_only_mode {
+                // Letting the completion toast expire dismisses the overlay completely.
+                s.dismiss(Some(tx));
+            } else if matches!(s.phase, OverlayPhase::ToastFeedback(_)) {
                 s.transition(OverlayEvent::Summon, Some(tx));
             } else {
                 s.sync_overlay_size();
@@ -2648,6 +2718,72 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed
+}
+
+const SCREEN_ANCHOR_MARGIN: f32 = 24.0;
+const FALLBACK_CENTER_TOP_MARGIN: f32 = 140.0;
+
+/// Compute the native overlay placement for the selected screen anchor.
+fn overlay_placement_for(
+    position: ScreenPosition,
+    overlay_size: (f32, f32),
+    display_logical_height: Option<f32>,
+) -> OverlayPlacement {
+    match position {
+        ScreenPosition::TopLeft => OverlayPlacement::Edge {
+            edge: ScreenEdge::Top,
+            margin: SCREEN_ANCHOR_MARGIN,
+            align: Align::Start,
+            inset: SCREEN_ANCHOR_MARGIN,
+        },
+        ScreenPosition::TopRight => OverlayPlacement::Edge {
+            edge: ScreenEdge::Top,
+            margin: SCREEN_ANCHOR_MARGIN,
+            align: Align::End,
+            inset: SCREEN_ANCHOR_MARGIN,
+        },
+        ScreenPosition::BottomLeft => OverlayPlacement::Edge {
+            edge: ScreenEdge::Bottom,
+            margin: SCREEN_ANCHOR_MARGIN,
+            align: Align::Start,
+            inset: SCREEN_ANCHOR_MARGIN,
+        },
+        ScreenPosition::BottomRight => OverlayPlacement::Edge {
+            edge: ScreenEdge::Bottom,
+            margin: SCREEN_ANCHOR_MARGIN,
+            align: Align::End,
+            inset: SCREEN_ANCHOR_MARGIN,
+        },
+        ScreenPosition::Center => {
+            let margin = match display_logical_height {
+                Some(dh) if dh > overlay_size.1 => {
+                    ((dh - overlay_size.1) * 0.5).max(SCREEN_ANCHOR_MARGIN)
+                }
+                _ => FALLBACK_CENTER_TOP_MARGIN,
+            };
+            OverlayPlacement::Edge {
+                edge: ScreenEdge::Top,
+                margin,
+                align: Align::Center,
+                inset: 0.0,
+            }
+        }
+    }
+}
+
+fn on_displays(s: &mut AppState, _ev: &DisplayEvent, displays: &[Display], _tx: &mut Tx) {
+    let target = displays
+        .iter()
+        .find(|d| d.primary)
+        .or_else(|| displays.first());
+    if let Some(d) = target {
+        let scale = (d.scale as f32).max(1.0);
+        let logical_h = d.size.1 as f32 / scale;
+        if logical_h.is_finite() && logical_h > 0.0 {
+            s.display_logical_height = Some(logical_h);
+            s.sync_overlay_size();
+        }
+    }
 }
 
 fn on_global_summon(s: &mut AppState, tx: &mut Tx) {
@@ -2728,6 +2864,8 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         ActivePanel::Settings => {
             let panel = render_settings_panel(
                 s.look,
+                s.config.position,
+                s.hovered_position,
                 env!("CARGO_PKG_VERSION"),
                 &s.config.summon_shortcut,
                 &s.shortcut_capture,
@@ -2836,6 +2974,21 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
     } else {
         None
     };
+    if s.toast_only_mode {
+        if let Some(t) = toast {
+            let pill = render_standalone_toast(&t, s.look, |state: &mut AppState, action, tx| {
+                state.handle_toast_action(action, Some(tx));
+            });
+            return el()
+                .key("runering-root")
+                .w_full()
+                .h_full()
+                .center()
+                .fill(Color::TRANSPARENT)
+                .child(pill);
+        }
+    }
+
     let busy_summary = s.busy_summary();
     let loading_angle = s.loading_angle();
     let sub_ring_title = s.active_sub_ring.as_ref().map(|sub| sub.title.as_str());
@@ -2996,6 +3149,27 @@ fn app_spec() -> AppSpec<AppState> {
                 s.toast_message =
                     "Saved screenshot /home/abdelilah/Pictures/runering-1735412345678.png"
                         .to_owned();
+            }),
+            ("toast-only", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::White,
+                    RingCategory::Images,
+                    None,
+                );
+                s.toast_only_mode = true;
+                s.phase = OverlayPhase::ToastFeedback(1);
+                s.last_output = Some(PathBuf::from(
+                    "/home/abdelilah/Pictures/runering-1735412345678.png",
+                ));
+                s.toast_message = "Compressed · -58%".to_owned();
+                s.active_toast = Some(ActiveToast {
+                    undo_id: 1,
+                    message: s.toast_message.clone(),
+                    has_output: true,
+                });
             }),
             ("bloom", |s| {
                 configure_scene(
@@ -3360,10 +3534,12 @@ fn main() {
         .global_double_press(DoublePress::new(ShortcutModifier::Alt), on_global_summon);
 
     let initial_backdrop = desired_window_backdrop(overlay_state.look.material);
+    let initial_placement = overlay_state.desired_overlay_placement();
     let overlay = app.overlay(
         OverlaySpec::new("runering", (CANVAS_SIZE, CANVAS_SIZE), view)
             .options(OverlayOptions {
                 display: DisplayTarget::UnderPointer,
+                placement: Some(initial_placement),
                 follow_pointer: false,
                 input: OverlayInput::All,
                 level: OverlayLevel::AboveOverlays,
@@ -3373,6 +3549,7 @@ fn main() {
             })
             .window_backdrop(initial_backdrop)
             .modifier_keys()
+            .on_displays(on_displays)
             .on_key(on_key)
             .poll(poll)
             .compositor(RadialCompositor::default()),
@@ -4091,16 +4268,21 @@ mod tests {
             ..Default::default()
         };
 
-        // ActivePanel::None without toast -> square CANVAS_SIZE (384x384).
-        assert_eq!(state.desired_overlay_size(), (384.0, 384.0));
+        // ActivePanel::None without toast -> square compact CANVAS_SIZE (264x264).
+        assert_eq!(state.desired_overlay_size(), (264.0, 264.0));
 
-        // ActivePanel::None with ToastFeedback -> adds 36px below the wheel.
+        // ActivePanel::None with inline ToastFeedback -> adds TOAST_EXTRA_HEIGHT (40px) below the wheel.
         state.phase = OverlayPhase::ToastFeedback(1);
-        assert_eq!(state.desired_overlay_size(), (384.0, 420.0));
+        assert_eq!(state.desired_overlay_size(), (264.0, 304.0));
 
-        // ActivePanel::Settings -> 456x560 (Style, Material, Accent, Shortcut, Updates).
+        // Standalone toast_only_mode (ring hidden) -> compact floating pill (340x48).
+        state.toast_only_mode = true;
+        assert_eq!(state.desired_overlay_size(), (340.0, 48.0));
+        state.toast_only_mode = false;
+
+        // ActivePanel::Settings -> 456x684 (Style, Material, Accent, Position, Shortcut, Updates).
         state.active_panel = ActivePanel::Settings;
-        assert_eq!(state.desired_overlay_size(), (456.0, 560.0));
+        assert_eq!(state.desired_overlay_size(), (456.0, 684.0));
 
         // ActivePanel::ToolParams -> 436x410.
         state.active_panel = ActivePanel::ToolParams;
@@ -4331,6 +4513,7 @@ mod tests {
             label: "Compress".to_owned(),
             started_at: 1.0,
             interactive: false,
+            is_undo: false,
         });
         state.transition(OverlayEvent::StartExecution(42), None);
         assert_eq!(state.phase, OverlayPhase::Executing(42));
@@ -4460,5 +4643,190 @@ mod tests {
             parse_launch_mode(&s(&["runering-app", "--snap", "out.png"])),
             LaunchMode::Headless
         );
+    }
+
+    #[test]
+    fn overlay_placement_for_all_five_anchors_and_display_centering() {
+        assert_eq!(
+            overlay_placement_for(ScreenPosition::TopLeft, (264.0, 264.0), Some(1080.0)),
+            OverlayPlacement::Edge {
+                edge: ScreenEdge::Top,
+                margin: SCREEN_ANCHOR_MARGIN,
+                align: Align::Start,
+                inset: SCREEN_ANCHOR_MARGIN,
+            }
+        );
+        assert_eq!(
+            overlay_placement_for(ScreenPosition::TopRight, (264.0, 264.0), Some(1080.0)),
+            OverlayPlacement::Edge {
+                edge: ScreenEdge::Top,
+                margin: SCREEN_ANCHOR_MARGIN,
+                align: Align::End,
+                inset: SCREEN_ANCHOR_MARGIN,
+            }
+        );
+        assert_eq!(
+            overlay_placement_for(ScreenPosition::BottomLeft, (264.0, 264.0), Some(1080.0)),
+            OverlayPlacement::Edge {
+                edge: ScreenEdge::Bottom,
+                margin: SCREEN_ANCHOR_MARGIN,
+                align: Align::Start,
+                inset: SCREEN_ANCHOR_MARGIN,
+            }
+        );
+        assert_eq!(
+            overlay_placement_for(ScreenPosition::BottomRight, (264.0, 264.0), Some(1080.0)),
+            OverlayPlacement::Edge {
+                edge: ScreenEdge::Bottom,
+                margin: SCREEN_ANCHOR_MARGIN,
+                align: Align::End,
+                inset: SCREEN_ANCHOR_MARGIN,
+            }
+        );
+        // Center vertically centers based on logical display height: (1080 - 264) / 2 = 408.
+        assert_eq!(
+            overlay_placement_for(ScreenPosition::Center, (264.0, 264.0), Some(1080.0)),
+            OverlayPlacement::Edge {
+                edge: ScreenEdge::Top,
+                margin: 408.0,
+                align: Align::Center,
+                inset: 0.0,
+            }
+        );
+        // Without display height yet, falls back to FALLBACK_CENTER_TOP_MARGIN.
+        assert_eq!(
+            overlay_placement_for(ScreenPosition::Center, (264.0, 264.0), None),
+            OverlayPlacement::Edge {
+                edge: ScreenEdge::Top,
+                margin: FALLBACK_CENTER_TOP_MARGIN,
+                align: Align::Center,
+                inset: 0.0,
+            }
+        );
+    }
+
+    #[test]
+    fn settings_position_selector_clicks_update_config_position() {
+        let state = AppState {
+            active_panel: ActivePanel::Settings,
+            ..Default::default()
+        };
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (456.0, 684.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
+        rt.frame(0.0);
+
+        for (key, expected) in [
+            ("pos-opt-top-left", ScreenPosition::TopLeft),
+            ("pos-opt-top-right", ScreenPosition::TopRight),
+            ("pos-opt-bottom-left", ScreenPosition::BottomLeft),
+            ("pos-opt-bottom-right", ScreenPosition::BottomRight),
+            ("pos-opt-center", ScreenPosition::Center),
+        ] {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.config.position, expected, "clicking {key}");
+        }
+    }
+
+    #[test]
+    fn act_and_disappear_reveal_and_expiry_dismiss_while_undo_and_cancel_return_to_ring() {
+        // 1. Completing a normal action enters toast_only_mode and renders only the floating pill.
+        let mut state = AppState {
+            now: 10.0,
+            ..Default::default()
+        };
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        state.active_jobs.push(ActiveJob {
+            id: 1,
+            label: "Compress".to_owned(),
+            started_at: 10.0,
+            interactive: false,
+            is_undo: false,
+        });
+        state.job_inbox.lock().unwrap().push((
+            1,
+            runering_workers::JobStatus::Completed {
+                summary: "Compressed · -58%".to_owned(),
+                primary_output: Some(PathBuf::from("/tmp/compressed.png")),
+                undo_id: Some(7),
+            },
+        ));
+        assert!(state.drain_job_completions(None));
+        assert!(state.toast_only_mode);
+        assert!(state.has_visible_toast());
+        assert_eq!(
+            state.desired_overlay_size(),
+            (STANDALONE_TOAST_WIDTH, STANDALONE_TOAST_HEIGHT)
+        );
+
+        // Clicking Reveal dismisses the overlay immediately without returning to the ring.
+        let mut tx = Tx::default();
+        state.handle_toast_action(ToastAction::Reveal(7), Some(&mut tx));
+        assert_eq!(state.phase, OverlayPhase::Hidden);
+        assert!(!state.toast_only_mode);
+
+        // 2. Letting the completion toast expire dismisses the overlay completely.
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        state.toast_only_mode = true;
+        state.arm_toast("Copied path".to_owned(), None, 0, Some(&mut tx));
+        let due = state.toast_attempt.expect("toast_attempt armed").1;
+        poll(&mut state, due + 0.1, &mut tx);
+        assert_eq!(state.phase, OverlayPhase::Hidden);
+        assert!(!state.toast_only_mode);
+        assert!(!state.has_visible_toast());
+
+        // 3. Cancelling an interactive action (Screenshot / Color Picker) returns to the ring.
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        state.active_jobs.push(ActiveJob {
+            id: 2,
+            label: "Screenshot".to_owned(),
+            started_at: 20.0,
+            interactive: true,
+            is_undo: false,
+        });
+        state.phase = OverlayPhase::Hidden;
+        state.job_inbox.lock().unwrap().push((
+            2,
+            runering_workers::JobStatus::Failed(
+                "__RUNERING_CANCELLED__: Screenshot cancelled".to_owned(),
+            ),
+        ));
+        assert!(state.drain_job_completions(None));
+        assert!(!state.toast_only_mode);
+        assert_eq!(state.phase, OverlayPhase::Summoned);
+
+        // 4. Clicking Undo on a toast returns to the ring (not dismissed).
+        state.toast_only_mode = true;
+        state.arm_toast("Compressed".to_owned(), None, 0, Some(&mut tx));
+        state.handle_toast_action(ToastAction::Undo(0), Some(&mut tx));
+        assert!(!state.toast_only_mode);
+        assert_eq!(state.phase, OverlayPhase::Summoned);
     }
 }

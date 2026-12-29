@@ -456,3 +456,42 @@ follow_cursor = true
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn screen_position_defaults_to_center_and_round_trips() {
+    use runering_core::ScreenPosition;
+
+    let legacy_toml = r#"
+[look]
+style = "Ring"
+material = "Frosted"
+accent = "White"
+radius = 108.0
+follow_cursor = true
+"#;
+    let (cfg, warning) = load_rings_config_str(legacy_toml);
+    assert!(warning.is_none(), "unexpected warning: {warning:?}");
+    assert_eq!(cfg.position, ScreenPosition::Center);
+
+    let base = std::env::temp_dir().join(format!(
+        "runering-position-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let path = base.join("rings.toml");
+
+    for pos in ScreenPosition::ALL {
+        let mut custom_cfg = RingsConfig::builtin_defaults();
+        custom_cfg.position = pos;
+        save_rings_config(&path, &custom_cfg).expect("save_rings_config should succeed");
+
+        let (loaded, warn) = load_rings_config(&path);
+        assert!(warn.is_none(), "unexpected warning: {warn:?}");
+        assert_eq!(loaded.position, pos);
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+

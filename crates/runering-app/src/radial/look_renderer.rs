@@ -14,10 +14,14 @@ use crate::apple_theme::{
     OBSIDIAN_DEEP, OBSIDIAN_ELEVATED, OBSIDIAN_MID, RADIUS_PILL, SPECULAR_RIM,
 };
 
-/// Default logical square canvas size for the radial overlay.
-pub const CANVAS_SIZE: f32 = 384.0;
-/// Extra vertical space appended below the wheel when the toast pill is active.
-pub const TOAST_EXTRA_HEIGHT: f32 = 36.0;
+/// Default logical square canvas size for the compact radial overlay.
+pub const CANVAS_SIZE: f32 = 264.0;
+/// Extra vertical space appended below the wheel when the under-ring preview or toast pill is active.
+pub const TOAST_EXTRA_HEIGHT: f32 = 40.0;
+/// Width of the standalone completion toast overlay (ring hidden).
+pub const STANDALONE_TOAST_WIDTH: f32 = 340.0;
+/// Height of the standalone completion toast overlay (ring hidden).
+pub const STANDALONE_TOAST_HEIGHT: f32 = 48.0;
 /// Effect slot mark used by `RadialCompositor` to render `rune-fx` glow/aura passes behind the wheel.
 pub const FX_MARK_UNDERLAY: u32 = 101;
 /// Effect slot mark for `rune-fx` specular/liquid highlight accents above the ring body.
@@ -119,345 +123,479 @@ fn push_closed_contour(mut path: Path, pts: &[[f32; 2]]) -> Path {
     path
 }
 
-/// Builds crisp 16x16 geometric vector icons for built-in and custom slices.
+/// Builds crisp 18x18 Lucide / SF Symbols-inspired geometric vector icons
+/// with uniform stroke weight, rounded caps, and optical padding (`2.5..15.5`).
 pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
     let w = 1.65;
+    let thin = 1.45;
+    let muted = color.alpha(0.72);
     let s = Shape::new();
     match icon_name {
+        // Bidirectional swap arrows (Convert)
         "convert" => s
-            .stroke([[3.0, 6.0], [13.0, 6.0]], w, color)
-            .stroke([[10.0, 3.0], [13.0, 6.0], [10.0, 9.0]], w, color)
-            .stroke([[13.0, 11.0], [3.0, 11.0]], w, color)
-            .stroke([[6.0, 8.0], [3.0, 11.0], [6.0, 14.0]], w, color),
+            .stroke_with([[3.0, 6.2], [15.0, 6.2]], false, w, LineCap::Round, color)
+            .stroke_with(
+                [[11.8, 3.0], [15.0, 6.2], [11.8, 9.4]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with([[15.0, 12.2], [3.0, 12.2]], false, w, LineCap::Round, muted)
+            .stroke_with(
+                [[6.2, 9.0], [3.0, 12.2], [6.2, 15.4]],
+                false,
+                w,
+                LineCap::Round,
+                muted,
+            ),
+        // Inward opposing chevrons + center seam (Compress)
         "compress" => s
-            .stroke([[2.5, 4.5], [6.5, 8.0], [2.5, 11.5]], w, color)
-            .stroke([[13.5, 4.5], [9.5, 8.0], [13.5, 11.5]], w, color)
-            .stroke([[8.0, 2.5], [8.0, 13.5]], 1.3, color.alpha(0.65)),
+            .stroke_with(
+                [[2.5, 5.2], [6.8, 9.0], [2.5, 12.8]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[15.5, 5.2], [11.2, 9.0], [15.5, 12.8]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with([[9.0, 2.8], [9.0, 15.2]], false, thin, LineCap::Round, muted),
+        // Diagonal expand arrows (Resize)
         "resize" => s
             .stroke_with(
-                [[3.0, 3.0], [13.0, 3.0], [13.0, 13.0], [3.0, 13.0]],
+                [[3.2, 3.2], [14.8, 3.2], [14.8, 14.8], [3.2, 14.8]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
-                color.alpha(0.75),
+                muted,
             )
-            .stroke([[6.5, 9.5], [11.0, 5.0]], w, color)
-            .stroke([[8.0, 5.0], [11.0, 5.0], [11.0, 8.0]], w, color),
+            .stroke_with([[6.8, 11.2], [12.4, 5.6]], false, w, LineCap::Round, color)
+            .stroke_with(
+                [[8.8, 5.6], [12.4, 5.6], [12.4, 9.2]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            ),
+        // Intersecting L-arms (Crop)
         "crop" => s
-            .stroke([[5.0, 2.5], [5.0, 11.0], [13.5, 11.0]], w, color)
-            .stroke([[2.5, 5.0], [11.0, 5.0], [11.0, 13.5]], w, color),
+            .stroke_with(
+                [[5.5, 2.5], [5.5, 12.5], [15.5, 12.5]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[2.5, 5.5], [12.5, 5.5], [12.5, 15.5]],
+                false,
+                w,
+                LineCap::Round,
+                muted,
+            ),
+        // 3 finder squares + data modules (QR Decode)
         "qr" => s
-            .rounded_rect([2.5, 2.5, 4.2, 4.2], 0.8, color)
-            .rounded_rect([9.3, 2.5, 4.2, 4.2], 0.8, color)
-            .rounded_rect([2.5, 9.3, 4.2, 4.2], 0.8, color)
-            .rounded_rect([9.3, 9.3, 2.0, 2.0], 0.4, color)
-            .rounded_rect([11.8, 11.8, 1.8, 1.8], 0.4, color),
+            .rounded_rect([2.6, 2.6, 4.8, 4.8], 1.1, color)
+            .rounded_rect([10.6, 2.6, 4.8, 4.8], 1.1, color)
+            .rounded_rect([2.6, 10.6, 4.8, 4.8], 1.1, color)
+            .rounded_rect([10.6, 10.6, 2.1, 2.1], 0.5, muted)
+            .rounded_rect([13.3, 13.3, 2.1, 2.1], 0.5, color)
+            .rounded_rect([13.3, 10.6, 2.1, 2.1], 0.5, muted),
+        // Archive box with zipper teeth (Zip)
         "zip" => s
             .stroke_with(
-                [[3.5, 3.0], [12.5, 3.0], [12.5, 13.0], [3.5, 13.0]],
+                [[3.5, 2.8], [14.5, 2.8], [14.5, 15.2], [3.5, 15.2]],
                 true,
-                1.5,
+                thin,
                 LineCap::Round,
                 color,
             )
-            .stroke([[8.0, 3.5], [8.0, 12.5]], 1.4, color.alpha(0.8))
-            .stroke([[6.2, 6.0], [9.8, 6.0]], 1.3, color)
-            .stroke([[6.2, 9.0], [9.8, 9.0]], 1.3, color),
+            .stroke_with([[9.0, 3.4], [9.0, 14.6]], false, thin, LineCap::Round, muted)
+            .stroke_with([[7.0, 6.2], [11.0, 6.2]], false, thin, LineCap::Round, color)
+            .stroke_with([[7.0, 9.2], [11.0, 9.2]], false, thin, LineCap::Round, color)
+            .stroke_with([[7.0, 12.2], [11.0, 12.2]], false, thin, LineCap::Round, color),
+        // Forward slashes + path dot (Copy Path)
         "copy-path" => s
-            .stroke([[3.0, 12.5], [7.0, 3.5]], w, color)
-            .stroke([[7.5, 12.5], [11.5, 3.5]], w, color)
-            .stroke([[12.0, 11.5], [13.5, 11.5]], 2.0, color),
+            .stroke_with([[3.2, 14.2], [7.6, 3.8]], false, w, LineCap::Round, color)
+            .stroke_with([[8.2, 14.2], [12.6, 3.8]], false, w, LineCap::Round, muted)
+            .rounded_rect([13.2, 12.0, 2.4, 2.4], 1.2, color),
+        // Crisp diagonal pencil (Rename)
         "rename" => s
-            .stroke(
+            .stroke_with(
                 [
-                    [3.0, 13.0],
-                    [5.5, 12.5],
-                    [12.5, 5.5],
-                    [10.5, 3.5],
-                    [3.5, 10.5],
-                    [3.0, 13.0],
+                    [3.0, 15.0],
+                    [6.0, 14.3],
+                    [14.6, 5.7],
+                    [12.3, 3.4],
+                    [3.7, 12.0],
                 ],
-                1.5,
+                true,
+                thin,
+                LineCap::Round,
                 color,
             )
-            .stroke([[9.0, 5.0], [11.0, 7.0]], 1.3, color.alpha(0.8)),
-        "move" => s.stroke([[3.0, 8.0], [13.0, 8.0]], w, color).stroke(
-            [[9.0, 4.0], [13.0, 8.0], [9.0, 12.0]],
-            w,
-            color,
-        ),
+            .stroke_with([[10.5, 5.2], [12.8, 7.5]], false, thin, LineCap::Round, muted),
+        // Rightward arrow into destination bar (Move)
+        "move" => s
+            .stroke_with([[2.8, 9.0], [13.2, 9.0]], false, w, LineCap::Round, color)
+            .stroke_with(
+                [[9.4, 5.0], [13.4, 9.0], [9.4, 13.0]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with([[15.4, 4.5], [15.4, 13.5]], false, thin, LineCap::Round, muted),
+        // Overlapping rounded sheets (Copy)
         "copy" => s
             .stroke_with(
-                [[5.5, 5.5], [13.0, 5.5], [13.0, 13.0], [5.5, 13.0]],
+                [[6.2, 6.2], [15.0, 6.2], [15.0, 15.0], [6.2, 15.0]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
                 color,
             )
-            .stroke(
-                [[3.0, 10.5], [3.0, 3.0], [10.5, 3.0]],
-                1.4,
-                color.alpha(0.7),
+            .stroke_with(
+                [[3.0, 11.8], [3.0, 3.0], [11.8, 3.0]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
             ),
+        // Clipboard board + top clip + lines (Clipboard)
         "clipboard" => s
             .stroke_with(
-                [[4.0, 4.0], [12.0, 4.0], [12.0, 13.5], [4.0, 13.5]],
+                [[4.2, 4.4], [13.8, 4.4], [13.8, 15.4], [4.2, 15.4]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
                 color,
             )
-            .rounded_rect([6.0, 2.2, 4.0, 2.4], 0.8, color),
-        "color" => s
-            .stroke([[4.0, 12.0], [11.5, 4.5]], w, color)
-            .rounded_rect([9.5, 2.5, 4.0, 4.0], 2.0, color)
-            .rounded_rect([2.5, 10.5, 3.0, 3.0], 1.5, color.alpha(0.75)),
-        "settings" => s
+            .rounded_rect([6.5, 2.4, 5.0, 2.8], 1.0, color)
+            .stroke_with([[6.8, 8.8], [11.2, 8.8]], false, thin, LineCap::Round, muted)
+            .stroke_with([[6.8, 11.8], [10.0, 11.8]], false, thin, LineCap::Round, muted),
+        // Viewfinder reticle + lens (Screenshot)
+        "screenshot" => s
+            .stroke_with([[2.8, 6.2], [2.8, 2.8], [6.2, 2.8]], false, w, LineCap::Round, color)
+            .stroke_with([[11.8, 2.8], [15.2, 2.8], [15.2, 6.2]], false, w, LineCap::Round, color)
+            .stroke_with([[2.8, 11.8], [2.8, 15.2], [6.2, 15.2]], false, w, LineCap::Round, color)
             .stroke_with(
-                [
-                    [8.0, 3.0],
-                    [12.5, 5.5],
-                    [12.5, 10.5],
-                    [8.0, 13.0],
-                    [3.5, 10.5],
-                    [3.5, 5.5],
-                ],
-                true,
-                1.5,
+                [[11.8, 15.2], [15.2, 15.2], [15.2, 11.8]],
+                false,
+                w,
                 LineCap::Round,
                 color,
             )
-            .rounded_rect([6.5, 6.5, 3.0, 3.0], 1.5, color),
+            .rounded_rect([6.5, 6.5, 5.0, 5.0], 2.5, muted),
+        // Eyedropper pipette (Color Picker)
+        "color" => s
+            .stroke_with([[3.8, 14.2], [11.8, 6.2]], false, w, LineCap::Round, color)
+            .stroke_with([[9.4, 4.6], [13.4, 8.6]], false, w, LineCap::Round, muted)
+            .rounded_rect([11.2, 2.6, 4.2, 4.2], 2.1, color)
+            .rounded_rect([2.6, 12.4, 3.0, 3.0], 1.5, muted),
+        // Clean sliders / dial (Settings)
+        "settings" => s
+            .stroke_with([[3.0, 5.5], [15.0, 5.5]], false, thin, LineCap::Round, muted)
+            .rounded_rect([10.0, 3.6, 3.8, 3.8], 1.9, color)
+            .stroke_with([[3.0, 12.5], [15.0, 12.5]], false, thin, LineCap::Round, muted)
+            .rounded_rect([4.2, 10.6, 3.8, 3.8], 1.9, color),
+        // Two documents joining with arrow (PDF Merge)
         "pdf-merge" => s
             .stroke_with(
-                [[2.5, 3.0], [7.5, 3.0], [7.5, 13.0], [2.5, 13.0]],
+                [[2.6, 3.2], [8.0, 3.2], [8.0, 14.8], [2.6, 14.8]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
-                color.alpha(0.75),
+                muted,
             )
             .stroke_with(
-                [[8.5, 3.0], [13.5, 3.0], [13.5, 13.0], [8.5, 13.0]],
+                [[10.0, 3.2], [15.4, 3.2], [15.4, 14.8], [10.0, 14.8]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
                 color,
             )
-            .stroke([[5.5, 8.0], [10.5, 8.0]], w, color),
+            .stroke_with([[6.2, 9.0], [11.8, 9.0]], false, w, LineCap::Round, color),
+        // Two documents separated by cut line (PDF Split)
         "pdf-split" => s
             .stroke_with(
-                [[2.5, 3.0], [6.5, 3.0], [6.5, 13.0], [2.5, 13.0]],
+                [[2.6, 3.4], [7.0, 3.4], [7.0, 14.6], [2.6, 14.6]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
                 color,
             )
             .stroke_with(
-                [[9.5, 3.0], [13.5, 3.0], [13.5, 13.0], [9.5, 13.0]],
+                [[11.0, 3.4], [15.4, 3.4], [15.4, 14.6], [11.0, 14.6]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
                 color,
             )
-            .stroke([[8.0, 2.0], [8.0, 14.0]], 1.2, color.alpha(0.6)),
+            .stroke_with([[9.0, 2.2], [9.0, 15.8]], false, thin, LineCap::Round, muted),
+        // Landscape photo frame (PDF to Images)
         "pdf-images" => s
             .stroke_with(
-                [[2.5, 3.0], [13.5, 3.0], [13.5, 13.0], [2.5, 13.0]],
+                [[2.6, 3.2], [15.4, 3.2], [15.4, 14.8], [2.6, 14.8]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
                 color,
             )
-            .stroke(
+            .stroke_with(
                 [
-                    [3.5, 11.5],
-                    [6.8, 7.8],
-                    [9.2, 10.2],
-                    [11.2, 8.2],
-                    [13.0, 11.5],
+                    [3.8, 13.0],
+                    [7.4, 8.8],
+                    [10.2, 11.4],
+                    [12.4, 9.2],
+                    [14.4, 13.0],
                 ],
-                1.4,
+                false,
+                thin,
+                LineCap::Round,
                 color,
             )
-            .rounded_rect([4.5, 4.8, 2.2, 2.2], 1.1, color),
+            .rounded_rect([4.8, 5.2, 2.4, 2.4], 1.2, muted),
+        // Document with text lines (Extract Text)
         "pdf-text" => s
             .stroke_with(
-                [[3.5, 2.5], [12.5, 2.5], [12.5, 13.5], [3.5, 13.5]],
+                [[3.6, 2.6], [14.4, 2.6], [14.4, 15.4], [3.6, 15.4]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
-                color.alpha(0.8),
+                muted,
             )
-            .stroke([[5.5, 5.5], [10.5, 5.5]], 1.4, color)
-            .stroke([[5.5, 8.2], [10.5, 8.2]], 1.4, color)
-            .stroke([[5.5, 10.8], [8.8, 10.8]], 1.4, color),
+            .stroke_with([[6.0, 6.2], [12.0, 6.2]], false, thin, LineCap::Round, color)
+            .stroke_with([[6.0, 9.2], [12.0, 9.2]], false, thin, LineCap::Round, color)
+            .stroke_with([[6.0, 12.2], [9.8, 12.2]], false, thin, LineCap::Round, color),
+        // Padlock (PDF Protect)
+        "pdf-protect" => s
+            .stroke_with(
+                [[4.0, 8.2], [14.0, 8.2], [14.0, 15.2], [4.0, 15.2]],
+                true,
+                thin,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[6.2, 8.2], [6.2, 5.2], [9.0, 3.0], [11.8, 5.2], [11.8, 8.2]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .rounded_rect([8.0, 10.6, 2.0, 2.4], 1.0, color),
+        // Timeline scissor brackets + playhead (Trim)
         "trim" => s
-            .stroke([[3.0, 3.5], [3.0, 12.5]], w, color)
-            .stroke([[13.0, 3.5], [13.0, 12.5]], w, color)
-            .stroke([[3.0, 5.5], [13.0, 5.5]], 1.3, color.alpha(0.75))
-            .stroke([[3.0, 10.5], [13.0, 10.5]], 1.3, color.alpha(0.75))
-            .stroke([[8.0, 2.5], [8.0, 13.5]], 1.5, color),
+            .stroke_with([[3.2, 4.0], [3.2, 14.0]], false, w, LineCap::Round, color)
+            .stroke_with([[14.8, 4.0], [14.8, 14.0]], false, w, LineCap::Round, color)
+            .stroke_with([[3.2, 6.2], [14.8, 6.2]], false, thin, LineCap::Round, muted)
+            .stroke_with([[3.2, 11.8], [14.8, 11.8]], false, thin, LineCap::Round, muted)
+            .stroke_with([[9.0, 2.5], [9.0, 15.5]], false, w, LineCap::Round, color),
+        // Film frame with play triangle (To GIF)
         "gif" => s
             .stroke_with(
-                [[2.5, 3.5], [13.5, 3.5], [13.5, 12.5], [2.5, 12.5]],
+                [[2.6, 3.8], [15.4, 3.8], [15.4, 14.2], [2.6, 14.2]],
                 true,
-                1.4,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[7.2, 6.4], [12.0, 9.0], [7.2, 11.6]],
+                true,
+                w,
+                LineCap::Round,
+                color,
+            ),
+        // 4 balanced equalizer waveform bars (Audio)
+        "audio" => s
+            .stroke_with([[3.4, 11.0], [3.4, 7.0]], false, w, LineCap::Round, muted)
+            .stroke_with([[7.1, 13.6], [7.1, 4.4]], false, w, LineCap::Round, color)
+            .stroke_with([[10.9, 14.8], [10.9, 3.2]], false, w, LineCap::Round, color)
+            .stroke_with([[14.6, 11.8], [14.6, 6.2]], false, w, LineCap::Round, muted),
+        // Speaker with mute slash (Mute / Remove Audio)
+        "mute" => s
+            .stroke_with(
+                [[3.0, 7.0], [6.0, 7.0], [9.5, 4.0], [9.5, 14.0], [6.0, 11.0], [3.0, 11.0]],
+                true,
+                thin,
                 LineCap::Round,
                 color,
             )
-            .stroke(
-                [[6.5, 5.8], [10.5, 8.0], [6.5, 10.2], [6.5, 5.8]],
-                1.4,
+            .stroke_with([[12.2, 6.8], [15.4, 11.2]], false, w, LineCap::Round, muted)
+            .stroke_with([[15.4, 6.8], [12.2, 11.2]], false, w, LineCap::Round, muted),
+        // Double fast-forward chevrons (Speed)
+        "speed" => s
+            .stroke_with(
+                [[3.2, 4.8], [8.2, 9.0], [3.2, 13.2]],
+                false,
+                w,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[9.4, 4.8], [14.4, 9.0], [9.4, 13.2]],
+                false,
+                w,
+                LineCap::Round,
                 color,
             ),
-        "audio" => s
-            .stroke([[3.0, 9.5], [3.0, 6.5]], w, color.alpha(0.75))
-            .stroke([[6.3, 12.0], [6.3, 4.0]], w, color)
-            .stroke([[9.7, 13.0], [9.7, 3.0]], w, color)
-            .stroke([[13.0, 10.5], [13.0, 5.5]], w, color.alpha(0.85)),
-        "speed" => s
-            .stroke([[3.0, 4.5], [7.5, 8.0], [3.0, 11.5]], w, color)
-            .stroke([[8.5, 4.5], [13.0, 8.0], [8.5, 11.5]], w, color),
+        // Tactile pushpin (File Shelf)
         "pin" => s
-            .stroke([[5.0, 2.8], [11.0, 2.8]], w, color)
-            .stroke(
+            .stroke_with([[5.5, 3.0], [12.5, 3.0]], false, w, LineCap::Round, color)
+            .stroke_with(
                 [
-                    [6.0, 2.8],
-                    [6.0, 7.2],
-                    [4.0, 9.5],
-                    [12.0, 9.5],
-                    [10.0, 7.2],
-                    [10.0, 2.8],
+                    [6.6, 3.0],
+                    [6.6, 7.8],
+                    [4.4, 10.6],
+                    [13.6, 10.6],
+                    [11.4, 7.8],
+                    [11.4, 3.0],
                 ],
-                1.45,
+                false,
+                thin,
+                LineCap::Round,
                 color,
             )
-            .stroke([[8.0, 9.5], [8.0, 14.0]], 1.65, color),
+            .stroke_with([[9.0, 10.6], [9.0, 15.6]], false, w, LineCap::Round, muted),
+        // Info badge (File Info)
+        "info" => s
+            .rounded_rect([2.8, 2.8, 12.4, 12.4], 6.2, color.alpha(0.18))
+            .stroke_with(
+                [[9.0, 2.8], [13.4, 4.6], [15.2, 9.0], [13.4, 13.4], [9.0, 15.2], [4.6, 13.4], [2.8, 9.0], [4.6, 4.6]],
+                true,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .rounded_rect([8.1, 5.4, 1.8, 1.8], 0.9, color)
+            .stroke_with([[9.0, 8.8], [9.0, 12.8]], false, w, LineCap::Round, color),
+        // 4-tile grid (Organize Folder / Collage)
+        "organize" | "collage" => s
+            .rounded_rect([3.0, 3.0, 5.0, 5.0], 1.3, color)
+            .rounded_rect([10.0, 3.0, 5.0, 5.0], 1.3, muted)
+            .rounded_rect([3.0, 10.0, 5.0, 5.0], 1.3, muted)
+            .rounded_rect([10.0, 10.0, 5.0, 5.0], 1.3, color),
+        // Terminal window (Custom Shell)
         "terminal" => s
             .stroke_with(
-                [[2.5, 3.0], [13.5, 3.0], [13.5, 13.0], [2.5, 13.0]],
+                [[2.6, 3.2], [15.4, 3.2], [15.4, 14.8], [2.6, 14.8]],
                 true,
-                1.4,
+                thin,
                 LineCap::Round,
-                color.alpha(0.8),
+                muted,
             )
-            .stroke([[4.5, 6.0], [7.2, 8.2], [4.5, 10.4]], w, color)
-            .stroke([[8.2, 10.4], [11.5, 10.4]], w, color),
+            .stroke_with(
+                [[5.0, 6.8], [8.0, 9.2], [5.0, 11.6]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with([[9.4, 11.6], [13.0, 11.6]], false, w, LineCap::Round, color),
+        // Folder silhouette (Folder Target)
         "folder" => s.stroke_with(
             [
-                [2.5, 4.0],
-                [6.5, 4.0],
-                [7.8, 5.5],
-                [13.5, 5.5],
-                [13.5, 12.5],
-                [2.5, 12.5],
+                [2.6, 4.4],
+                [7.2, 4.4],
+                [8.8, 6.2],
+                [15.4, 6.2],
+                [15.4, 14.2],
+                [2.6, 14.2],
             ],
             true,
-            1.45,
+            thin,
             LineCap::Round,
             color,
         ),
+        // Chain link (URL)
         "link" => s
-            .stroke([[6.5, 9.5], [9.5, 6.5]], w, color)
-            .stroke(
-                [[8.5, 4.5], [10.8, 2.8], [13.2, 5.2], [11.5, 7.5]],
-                1.45,
-                color,
-            )
-            .stroke(
-                [[7.5, 11.5], [5.2, 13.2], [2.8, 10.8], [4.5, 8.5]],
-                1.45,
-                color,
-            ),
-        "star" => s.stroke_with(
-            [
-                [8.0, 2.2],
-                [9.6, 6.0],
-                [13.6, 6.3],
-                [10.5, 9.0],
-                [11.5, 13.2],
-                [8.0, 11.0],
-                [4.5, 13.2],
-                [5.5, 9.0],
-                [2.4, 6.3],
-                [6.4, 6.0],
-            ],
-            true,
-            1.4,
-            LineCap::Round,
-            color,
-        ),
-        "cutout" => s
-            // Framing corner ticks representing removed background
-            .stroke(
-                [[2.5, 5.2], [2.5, 2.5], [5.2, 2.5]],
-                1.35,
-                color.alpha(0.65),
-            )
-            .stroke(
-                [[10.8, 2.5], [13.5, 2.5], [13.5, 5.2]],
-                1.35,
-                color.alpha(0.65),
-            )
-            .stroke(
-                [[2.5, 10.8], [2.5, 13.5], [5.2, 13.5]],
-                1.35,
-                color.alpha(0.65),
-            )
-            .stroke(
-                [[10.8, 13.5], [13.5, 13.5], [13.5, 10.8]],
-                1.35,
-                color.alpha(0.65),
-            )
-            // Centered isolated subject silhouette (head + shoulders)
-            .rounded_rect([6.2, 4.4, 3.6, 3.6], 1.8, color)
-            .stroke(
-                [[4.6, 12.2], [5.8, 9.6], [10.2, 9.6], [11.4, 12.2]],
-                w,
-                color,
-            ),
-        "shield" => s
+            .stroke_with([[7.2, 10.8], [10.8, 7.2]], false, w, LineCap::Round, color)
             .stroke_with(
-                [
-                    [8.0, 2.2],
-                    [13.2, 4.2],
-                    [12.6, 9.2],
-                    [8.0, 13.8],
-                    [3.4, 9.2],
-                    [2.8, 4.2],
-                ],
-                true,
-                1.5,
+                [[9.4, 5.0], [12.0, 3.0], [15.0, 6.0], [13.0, 8.6]],
+                false,
+                thin,
                 LineCap::Round,
                 color,
             )
-            .stroke([[5.8, 8.0], [7.4, 9.6], [10.4, 6.4]], w, color),
+            .stroke_with(
+                [[8.6, 13.0], [6.0, 15.0], [3.0, 12.0], [5.0, 9.4]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            ),
+        // 5-point star (Favorite)
+        "star" => s.stroke_with(
+            [
+                [9.0, 2.4],
+                [10.9, 6.8],
+                [15.4, 7.2],
+                [11.9, 10.2],
+                [13.0, 15.0],
+                [9.0, 12.4],
+                [5.0, 15.0],
+                [6.1, 10.2],
+                [2.6, 7.2],
+                [7.1, 6.8],
+            ],
+            true,
+            thin,
+            LineCap::Round,
+            color,
+        ),
+        // Subject cutout brackets + person silhouette (Remove BG)
+        "cutout" => s
+            .stroke_with([[2.6, 5.8], [2.6, 2.6], [5.8, 2.6]], false, thin, LineCap::Round, muted)
+            .stroke_with([[12.2, 2.6], [15.4, 2.6], [15.4, 5.8]], false, thin, LineCap::Round, muted)
+            .stroke_with([[2.6, 12.2], [2.6, 15.4], [5.8, 15.4]], false, thin, LineCap::Round, muted)
+            .stroke_with([[12.2, 15.4], [15.4, 15.4], [15.4, 12.2]], false, thin, LineCap::Round, muted)
+            .rounded_rect([7.0, 4.8, 4.0, 4.0], 2.0, color)
+            .stroke_with(
+                [[5.0, 13.8], [6.4, 10.8], [11.6, 10.8], [13.0, 13.8]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            ),
+        // Privacy shield + check (Share Safely / Redact)
+        "shield" | "redact" => s
+            .stroke_with(
+                [
+                    [9.0, 2.4],
+                    [14.8, 4.6],
+                    [14.2, 10.4],
+                    [9.0, 15.6],
+                    [3.8, 10.4],
+                    [3.2, 4.6],
+                ],
+                true,
+                thin,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with([[6.4, 9.0], [8.3, 10.9], [11.8, 7.2]], false, w, LineCap::Round, color),
+        // Scan viewfinder + text lines (OCR)
         "ocr" => s
-            // Viewfinder scan brackets
-            .stroke([[2.5, 5.5], [2.5, 2.5], [5.5, 2.5]], 1.4, color.alpha(0.75))
-            .stroke(
-                [[10.5, 2.5], [13.5, 2.5], [13.5, 5.5]],
-                1.4,
-                color.alpha(0.75),
-            )
-            .stroke(
-                [[2.5, 10.5], [2.5, 13.5], [5.5, 13.5]],
-                1.4,
-                color.alpha(0.75),
-            )
-            .stroke(
-                [[10.5, 13.5], [13.5, 13.5], [13.5, 10.5]],
-                1.4,
-                color.alpha(0.75),
-            )
-            // Recognized text lines + horizontal scan beam
-            .stroke([[5.2, 6.2], [10.8, 6.2]], 1.45, color)
-            .stroke([[5.2, 9.8], [9.4, 9.8]], 1.45, color)
-            .stroke([[3.2, 8.0], [12.8, 8.0]], 1.15, color.alpha(0.55)),
+            .stroke_with([[2.6, 6.0], [2.6, 2.6], [6.0, 2.6]], false, thin, LineCap::Round, muted)
+            .stroke_with([[12.0, 2.6], [15.4, 2.6], [15.4, 6.0]], false, thin, LineCap::Round, muted)
+            .stroke_with([[2.6, 12.0], [2.6, 15.4], [6.0, 15.4]], false, thin, LineCap::Round, muted)
+            .stroke_with([[12.0, 15.4], [15.4, 15.4], [15.4, 12.0]], false, thin, LineCap::Round, muted)
+            .stroke_with([[5.6, 6.8], [12.4, 6.8]], false, thin, LineCap::Round, color)
+            .stroke_with([[5.6, 11.2], [10.6, 11.2]], false, thin, LineCap::Round, color)
+            .stroke_with([[3.4, 9.0], [14.6, 9.0]], false, 1.2, LineCap::Round, muted),
+        // Fallback clean geometric dot-burst
         _ => s
-            .rounded_rect([5.0, 5.0, 6.0, 6.0], 3.0, color)
-            .stroke([[8.0, 2.0], [8.0, 4.0]], 1.3, color.alpha(0.7))
-            .stroke([[8.0, 12.0], [8.0, 14.0]], 1.3, color.alpha(0.7)),
+            .rounded_rect([6.2, 6.2, 5.6, 5.6], 2.8, color)
+            .stroke_with([[9.0, 2.4], [9.0, 4.4]], false, thin, LineCap::Round, muted)
+            .stroke_with([[9.0, 13.6], [9.0, 15.6]], false, thin, LineCap::Round, muted),
     }
 }
 
@@ -1094,12 +1232,13 @@ pub fn build_radial_wheel_el<S: 'static>(
             .size(CANVAS_SIZE, CANVAS_SIZE),
     );
 
-    // 5. Slice icons & labels positioned at each sector's radial anchor.
+    // 5. Compact icon-only slices on main rings (or concise value labels inside parameter sub-rings).
     let content_alpha = ((p.bloom - 0.45) / 0.40).clamp(0.0, 1.0);
+    let in_sub_ring = p.sub_ring_title.is_some();
     if content_alpha > 0.02 {
         for (idx, slice) in p.slices.iter().enumerate() {
             let is_hovered = p.hovered == Some(idx);
-            let radial_frac = if is_hovered { 0.54 } else { 0.51 };
+            let radial_frac = if is_hovered { 0.53 } else { 0.50 };
             let Some([ax, ay]) = geo.sector_anchor(center, idx, n, radial_frac) else {
                 continue;
             };
@@ -1110,38 +1249,42 @@ pub fn build_radial_wheel_el<S: 'static>(
                     accent.alpha(content_alpha)
                 }
             } else if p.look.style == RingStyle::Mono {
-                LABEL_PRIMARY.alpha(0.52 * content_alpha)
+                LABEL_PRIMARY.alpha(0.54 * content_alpha)
             } else {
-                LABEL_PRIMARY.alpha(0.84 * content_alpha)
+                LABEL_PRIMARY.alpha(0.86 * content_alpha)
             };
-            let label_color = if is_hovered {
-                LABEL_PRIMARY.alpha(content_alpha)
-            } else if p.look.style == RingStyle::Mono {
-                LABEL_SECONDARY.alpha(0.46 * content_alpha)
-            } else {
-                LABEL_SECONDARY.alpha(0.72 * content_alpha)
-            };
-            let label_size = if is_hovered { 10.5 } else { 9.5 };
 
-            let badge = col()
-                .key(format!("slice-badge-{}", slice.id))
-                .absolute(ax - 32.0, ay - 20.0)
-                .size(64.0, 40.0)
-                .center()
-                .gap(2.0)
-                .child(canvas(slice_icon_shape(&slice.icon, icon_color)).size(16.0, 16.0))
-                .child(
-                    text(slice.label.as_str())
-                        .font(TextStyle::new(
-                            label_size,
-                            if is_hovered { 600.0 } else { 500.0 },
-                        ))
-                        .color(label_color),
-                );
-            root = root.child(badge);
+            let badge_el = if in_sub_ring {
+                let label_color = if is_hovered {
+                    LABEL_PRIMARY.alpha(content_alpha)
+                } else {
+                    LABEL_PRIMARY.alpha(0.78 * content_alpha)
+                };
+                col()
+                    .key(format!("slice-badge-{}", slice.id))
+                    .absolute(ax - 26.0, ay - 12.0)
+                    .size(52.0, 24.0)
+                    .center()
+                    .child(
+                        text(slice.label.as_str())
+                            .font(TextStyle::new(
+                                if is_hovered { 11.5 } else { 10.5 },
+                                if is_hovered { 600.0 } else { 500.0 },
+                            ))
+                            .color(label_color),
+                    )
+            } else {
+                col()
+                    .key(format!("slice-badge-{}", slice.id))
+                    .absolute(ax - 12.0, ay - 12.0)
+                    .size(24.0, 24.0)
+                    .center()
+                    .child(canvas(slice_icon_shape(&slice.icon, icon_color)).size(18.0, 18.0))
+            };
+            root = root.child(badge_el);
         }
 
-        // 6. Center hub readout.
+        // 6. Center hub readout (shows hovered slice name cleanly in the compact hub).
         let mono_count_sub = if n == 1 {
             "1 action".to_owned()
         } else {
@@ -1161,7 +1304,7 @@ pub fn build_radial_wheel_el<S: 'static>(
             } else if p.look.style == RingStyle::Mono {
                 mono_count_sub
             } else {
-                format!("{} · {}", p.category.name(), p.look.style.name())
+                p.category.name().to_owned()
             };
             (p.slices[idx].label.clone(), sub)
         } else if let Some(busy) = p.busy_label {
@@ -1183,8 +1326,8 @@ pub fn build_radial_wheel_el<S: 'static>(
         };
 
         let hub_base_r = geo.inner_radius;
-        let hub_w = (hub_base_r * 1.72).max(20.0);
-        let hub_h = (hub_base_r * 1.72).max(20.0);
+        let hub_w = (hub_base_r * 1.78).max(20.0);
+        let hub_h = (hub_base_r * 1.78).max(20.0);
         let hub_sub_color = if p.look.style == RingStyle::Mono {
             LABEL_SECONDARY.alpha(0.60 * content_alpha)
         } else {
@@ -1195,17 +1338,17 @@ pub fn build_radial_wheel_el<S: 'static>(
             .absolute(center[0] - hub_w * 0.5, center[1] - hub_h * 0.5)
             .size(hub_w, hub_h)
             .center()
-            .gap(3.0)
+            .gap(2.0)
             .child(
                 text(hub_title)
                     .key("hub-title")
-                    .font(TextStyle::new(13.0, 600.0))
+                    .font(TextStyle::new(11.5, 600.0))
                     .color(LABEL_PRIMARY.alpha(content_alpha)),
             )
             .child(
                 text(hub_sub)
                     .key("hub-subtitle")
-                    .font(TextStyle::new(9.5, 500.0))
+                    .font(TextStyle::new(8.5, 500.0))
                     .color(hub_sub_color),
             );
         root = root.child(hub_content);
@@ -1213,92 +1356,21 @@ pub fn build_radial_wheel_el<S: 'static>(
 
     // 7. In-overlay macOS floating pill toast positioned cleanly below the wheel.
     if let Some(toast) = &p.toast {
-        let undo_id = toast.undo_id;
-        let show_reveal = toast.has_output;
-        let show_undo = undo_id > 0;
-        let visible_buttons = usize::from(show_reveal) + usize::from(show_undo);
-        let max_chars = match visible_buttons {
-            2 => 24,
-            1 => 32,
-            _ => 40,
-        };
-        let display_message = truncate_toast_message(toast.message, max_chars);
-
-        let pill_w = 356.0;
-        let pill_h = 36.0;
-        let mut pill = row()
-            .key("toast-pill")
-            .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 8.0)
-            .size(pill_w, pill_h)
-            .px(12.0)
-            .gap(8.0)
-            .center_y()
-            .radius(RADIUS_PILL)
-            .fill(sheet_bg(p.look.material))
-            .border(1.0, SPECULAR_RIM)
-            .child(
-                el().key("toast-dot")
-                    .size(7.0, 7.0)
-                    .radius(RADIUS_PILL)
-                    .fill(accent),
-            )
-            .child(
-                col().grow(1.0).clip_x().child(
-                    text(display_message)
-                        .key("toast-message")
-                        .font(TextStyle::new(11.5, 500.0))
-                        .color(LABEL_PRIMARY),
-                ),
-            );
-
-        if show_reveal {
-            pill = pill.child(
-                row()
-                    .key("toast-reveal-btn")
-                    .role("button")
-                    .label("Reveal")
-                    .h(22.0)
-                    .px(9.0)
-                    .center()
-                    .radius(RADIUS_PILL)
-                    .fill(CONTROL_BG)
-                    .border(1.0, HAIRLINE)
-                    .on_press(move |s: &mut S, tx: &mut Tx| {
-                        on_toast(s, ToastAction::Reveal(undo_id), tx)
-                    })
-                    .child(text("Reveal").font(badge()).color(LABEL_PRIMARY)),
-            );
-        }
-
-        if show_undo {
-            pill = pill.child(
-                row()
-                    .key("toast-undo-btn")
-                    .role("button")
-                    .label("Undo")
-                    .h(22.0)
-                    .px(10.0)
-                    .center()
-                    .radius(RADIUS_PILL)
-                    .fill(accent)
-                    .on_press(move |s: &mut S, tx: &mut Tx| {
-                        on_toast(s, ToastAction::Undo(undo_id), tx)
-                    })
-                    .child(text("Undo").font(badge()).color(on_accent_label(accent))),
-            );
-        }
-
+        let pill_w = (CANVAS_SIZE - 12.0).max(248.0);
+        let pill_h = 34.0;
+        let pill = build_toast_pill(toast, p.look, pill_w, pill_h, on_toast)
+            .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 6.0);
         root = root.child(pill);
     } else if let Some(caption_text) = p.preview_caption {
         // Subtle frosted preview caption directly underneath the wheel for sub-ring option hovers.
-        let pill_w = 320.0;
+        let pill_w = (CANVAS_SIZE - 16.0).max(240.0);
         let pill_h = 30.0;
         let preview_pill = row()
             .key("sub-ring-preview-pill")
-            .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 10.0)
+            .absolute((CANVAS_SIZE - pill_w) * 0.5, total_h - pill_h - 8.0)
             .size(pill_w, pill_h)
-            .px(12.0)
-            .gap(7.0)
+            .px(10.0)
+            .gap(6.0)
             .center()
             .radius(RADIUS_PILL)
             .fill(sheet_bg(p.look.material))
@@ -1311,13 +1383,123 @@ pub fn build_radial_wheel_el<S: 'static>(
             .child(
                 text(caption_text)
                     .key("sub-ring-preview-text")
-                    .font(TextStyle::new(11.5, 500.0))
+                    .font(TextStyle::new(11.0, 500.0))
                     .color(LABEL_PRIMARY),
             );
         root = root.child(preview_pill);
     }
 
     root
+}
+
+fn build_toast_pill<S: 'static>(
+    toast: &ToastViewData<'_>,
+    look: LookConfig,
+    pill_w: f32,
+    pill_h: f32,
+    on_toast: impl Fn(&mut S, ToastAction, &mut Tx) + Copy + 'static,
+) -> El {
+    let accent = accent_to_color(look.accent);
+    let undo_id = toast.undo_id;
+    let show_reveal = toast.has_output;
+    let show_undo = undo_id > 0;
+    let visible_buttons = usize::from(show_reveal) + usize::from(show_undo);
+    let max_chars = if pill_w >= 320.0 {
+        match visible_buttons {
+            2 => 24,
+            1 => 32,
+            _ => 42,
+        }
+    } else {
+        match visible_buttons {
+            2 => 16,
+            1 => 22,
+            _ => 30,
+        }
+    };
+    let display_message = truncate_toast_message(toast.message, max_chars);
+
+    let mut pill = row()
+        .key("toast-pill")
+        .size(pill_w, pill_h)
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .radius(RADIUS_PILL)
+        .fill(sheet_bg(look.material))
+        .border(1.0, SPECULAR_RIM)
+        .child(
+            el().key("toast-dot")
+                .size(7.0, 7.0)
+                .radius(RADIUS_PILL)
+                .fill(accent),
+        )
+        .child(
+            col().grow(1.0).clip_x().child(
+                text(display_message)
+                    .key("toast-message")
+                    .font(TextStyle::new(11.5, 500.0))
+                    .color(LABEL_PRIMARY),
+            ),
+        );
+
+    if show_reveal {
+        pill = pill.child(
+            row()
+                .key("toast-reveal-btn")
+                .role("button")
+                .label("Reveal")
+                .h(22.0)
+                .px(9.0)
+                .center()
+                .radius(RADIUS_PILL)
+                .fill(CONTROL_BG)
+                .border(1.0, HAIRLINE)
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_toast(s, ToastAction::Reveal(undo_id), tx)
+                })
+                .child(text("Reveal").font(badge()).color(LABEL_PRIMARY)),
+        );
+    }
+
+    if show_undo {
+        pill = pill.child(
+            row()
+                .key("toast-undo-btn")
+                .role("button")
+                .label("Undo")
+                .h(22.0)
+                .px(10.0)
+                .center()
+                .radius(RADIUS_PILL)
+                .fill(accent)
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_toast(s, ToastAction::Undo(undo_id), tx)
+                })
+                .child(text("Undo").font(badge()).color(on_accent_label(accent))),
+        );
+    }
+
+    pill
+}
+
+/// Renders ONLY the compact floating completion toast pill (ring hidden) for the
+/// quick-action "act & disappear" flow.
+pub fn render_standalone_toast<S: 'static>(
+    toast: &ToastViewData<'_>,
+    look: LookConfig,
+    on_toast: impl Fn(&mut S, ToastAction, &mut Tx) + Copy + 'static,
+) -> El {
+    el().key("standalone-toast-canvas")
+        .size(STANDALONE_TOAST_WIDTH, STANDALONE_TOAST_HEIGHT)
+        .center()
+        .child(build_toast_pill(
+            toast,
+            look,
+            STANDALONE_TOAST_WIDTH - 12.0,
+            36.0,
+            on_toast,
+        ))
 }
 
 /// Convenience entry point matching the Phase 1 spec (`render_ring_style`).
