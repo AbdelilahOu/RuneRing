@@ -4,7 +4,17 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "site/**"
+      - "**/*.md"
+      - "docs/**"
+      - ".github/workflows/deploy-site.yml"
   pull_request:
+    paths-ignore:
+      - "site/**"
+      - "**/*.md"
+      - "docs/**"
+      - ".github/workflows/deploy-site.yml"
 
 env:
   CARGO_TERM_COLOR: always
