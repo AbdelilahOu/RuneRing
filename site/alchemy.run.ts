@@ -10,6 +10,10 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const site = yield* Cloudflare.Website.Vite("Website", {
+      domain: "ring.ar7al.dev",
+      assets: {
+        notFoundHandling: "single-page-application",
+      },
       memo: {
         include: [
           "src/**",

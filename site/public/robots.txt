@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://runering.app/sitemap.xml
+Sitemap: https://ring.ar7al.dev/sitemap.xml

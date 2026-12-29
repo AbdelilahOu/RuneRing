@@ -17,11 +17,13 @@
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "latest",
+    "@effect/platform-node": "~4.2.0",
     "alchemy": "latest",
     "effect": "~4.2.0",
     "typescript": "^5.8.2",
     "vite": "^7.0.0",
-    "vite-plugin-solid": "^2.11.6"
+    "vite-plugin-solid": "^2.11.6",
+    "ws": "^8.21.0"
   },
   "engines": {
     "node": ">=22"
