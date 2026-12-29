@@ -16,7 +16,7 @@
 
 ---
 
-## ✨ Highlights
+## Highlights
 
 - **3 GPU-Rendered Apple-Inspired Styles:** `Ring`, `Glass`, and `Mono`, paired with `Clear`, `Frosted`, and `Solid` materials, native OS compositor blur (`WindowBackdrop::Blur` on Linux/Wayland, `SystemMaterial::Glass` on macOS, `WindowBackdrop::Acrylic` on Windows), `White` / `Ice` (or custom `#RRGGBBAA`) accents, and analytic spring animations (`rune-motion`).
 - **Nested Radial Sub-Rings (Zero Action Modals):** Clicking any parameterized action (`Compress`, `Convert`, `Resize`, `Trim`, `Speed`, `Extract Audio`, etc.) transitions the ring itself into a sub-ring of options:
@@ -36,7 +36,7 @@
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Install from GitHub Releases
 Download the latest release archive for your platform from [GitHub Releases](https://github.com/AbdelilahOu/RuneRing/releases/latest) (`runering-linux-x86_64.tar.gz`, `runering-macos-arm64.zip`, or `runering-windows-x86_64.zip`) and verify with `SHA256SUMS.txt`.
@@ -88,7 +88,7 @@ See [packaging/README.md](packaging/README.md) for Arch/Omarchy `PKGBUILD`, `sys
 
 ---
 
-## ⚙️ Configuration (`rings.toml`)
+## Configuration (`rings.toml`)
 
 RuneRing loads user configuration from:
 - **Linux:** `$XDG_CONFIG_HOME/runering/rings.toml` (default `~/.config/runering/rings.toml`)
@@ -112,7 +112,7 @@ ShellCommand = { cmd = "code", args = ["{path}"] }
 
 ---
 
-## 🧱 Architecture
+## Architecture
 
 ```text
 RuneRing/
@@ -128,7 +128,7 @@ RuneRing/
 
 ---
 
-## 🧪 Development & Headless Verification
+## Development & Headless Verification
 
 ```bash
 # Run the full test suite
@@ -147,6 +147,6 @@ cargo run -p runering-app -- --snap target/slice-editor.png --scene slice-editor
 
 ---
 
-## 📄 License
+## License
 
 Dual-licensed under `MIT OR Apache-2.0`.
