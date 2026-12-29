@@ -48,7 +48,7 @@ fn look_config_toml_roundtrip_and_defaults() {
     assert_eq!(def.style, RingStyle::Ring);
     assert_eq!(def.material, RingMaterial::Frosted);
     assert_eq!(def.accent, AccentColor::White);
-    assert!((def.radius - 148.0).abs() < f32::EPSILON);
+    assert!((def.radius - 108.0).abs() < f32::EPSILON);
     assert!(def.follow_cursor);
 
     let custom = LookConfig {

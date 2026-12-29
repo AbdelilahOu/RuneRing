@@ -104,11 +104,44 @@ fn default_summon_shortcut() -> String {
     "alt+space".to_owned()
 }
 
+/// Screen anchor position for the RuneRing overlay, settings sheets, and floating toast pill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ScreenPosition {
+    #[default]
+    Center,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl ScreenPosition {
+    pub const ALL: [Self; 5] = [
+        Self::Center,
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Center => "Center",
+            Self::TopLeft => "Top Left",
+            Self::TopRight => "Top Right",
+            Self::BottomLeft => "Bottom Left",
+            Self::BottomRight => "Bottom Right",
+        }
+    }
+}
+
 /// Top-level `rings.toml` configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RingsConfig {
     pub look: LookConfig,
+    #[serde(default)]
+    pub position: ScreenPosition,
     #[serde(default = "default_rings")]
     pub rings: Vec<RingDefinition>,
     #[serde(default = "default_auto_check_updates")]
@@ -127,6 +160,7 @@ impl RingsConfig {
     pub fn builtin_defaults() -> Self {
         Self {
             look: LookConfig::default(),
+            position: ScreenPosition::default(),
             rings: Self::builtin_rings(),
             auto_check_updates: default_auto_check_updates(),
             summon_shortcut: default_summon_shortcut(),

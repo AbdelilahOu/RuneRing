@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 pub use clipboard::{ClipboardEntry, ClipboardHistory, ClipboardKind};
 pub use config::{
     expand_shell_template, hyprland_bind_line, load_rings_config, load_rings_config_str,
-    normalize_shortcut, save_rings_config, FolderMode, RingDefinition, RingsConfig, SliceAction,
-    SliceKind, ToolId,
+    normalize_shortcut, save_rings_config, FolderMode, RingDefinition, RingsConfig, ScreenPosition,
+    SliceAction, SliceKind, ToolId,
 };
 pub use look::{
     parse_hex_rgba, AccentColor, LookConfig, LookError, MaterialTokens, RingMaterial, RingStyle,
@@ -20,7 +20,7 @@ pub use look::{
 pub use router::{classify_path, route_files};
 pub use state::{step_overlay_phase, OverlayEvent, OverlayPhase};
 
-pub const LIQUID_BULGE_PX: f32 = 14.0;
+pub const LIQUID_BULGE_PX: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RingCategory {
@@ -63,9 +63,9 @@ pub struct RadialGeometry {
 impl Default for RadialGeometry {
     fn default() -> Self {
         Self {
-            inner_radius: 54.0,
-            outer_radius: 148.0,
-            hover_margin: 16.0,
+            inner_radius: 44.0,
+            outer_radius: 108.0,
+            hover_margin: 14.0,
         }
     }
 }

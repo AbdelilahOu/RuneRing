@@ -196,7 +196,7 @@ impl MaterialTokens {
 }
 
 fn default_radius() -> f32 {
-    148.0
+    108.0
 }
 
 fn default_follow_cursor() -> bool {
@@ -235,15 +235,15 @@ impl LookConfig {
 
     pub fn geometry(&self) -> RadialGeometry {
         let outer = if self.radius.is_finite() {
-            self.radius.clamp(96.0, 220.0)
+            self.radius.clamp(84.0, 180.0)
         } else {
-            148.0
+            108.0
         };
-        let inner = (outer * (54.0 / 148.0)).clamp(36.0, outer * 0.5);
+        let inner = (outer * (44.0 / 108.0)).clamp(34.0, outer * 0.5);
         RadialGeometry {
             inner_radius: inner,
             outer_radius: outer,
-            hover_margin: 16.0,
+            hover_margin: 14.0,
         }
     }
 }
