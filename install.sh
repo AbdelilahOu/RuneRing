@@ -44,6 +44,20 @@ if [[ "${OS_NAME}" == "Linux" ]]; then
     echo "Installed desktop entry to ${DESKTOP_DST}"
   fi
 
+  ICON_SVG="${SCRIPT_DIR}/assets/icons/runering.svg"
+  ICON_PNG="${SCRIPT_DIR}/assets/icons/runering.png"
+  if [[ -f "${ICON_SVG}" ]]; then
+    mkdir -p "${HOME}/.local/share/icons/hicolor/scalable/apps"
+    install -m 644 "${ICON_SVG}" "${HOME}/.local/share/icons/hicolor/scalable/apps/runering.svg"
+  fi
+  if [[ -f "${ICON_PNG}" ]]; then
+    mkdir -p "${HOME}/.local/share/icons/hicolor/512x512/apps"
+    install -m 644 "${ICON_PNG}" "${HOME}/.local/share/icons/hicolor/512x512/apps/runering.png"
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+  fi
+
   SERVICE_SRC="${SCRIPT_DIR}/packaging/linux/runering.service"
   SERVICE_DST="${HOME}/.config/systemd/user/runering.service"
   if [[ -f "${SERVICE_SRC}" ]]; then

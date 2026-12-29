@@ -53,20 +53,22 @@ jobs:
       - name: Package Linux archive
         if: runner.os == 'Linux'
         run: |
-          mkdir -p dist staging/packaging/linux staging/packaging/arch
+          mkdir -p dist staging/packaging/linux staging/packaging/arch staging/assets/icons
           cp target/release/runering-app staging/runering-app
           chmod +x staging/runering-app
           cp packaging/linux/* staging/packaging/linux/
           cp packaging/arch/PKGBUILD staging/packaging/arch/PKGBUILD
+          cp assets/icons/runering.svg assets/icons/runering.png staging/assets/icons/
           tar -C staging -czf dist/runering-linux-x86_64.tar.gz .
 
       - name: Package macOS RuneRing.app archive
         if: runner.os == 'macOS'
         run: |
-          mkdir -p dist staging/RuneRing.app/Contents/MacOS
+          mkdir -p dist staging/RuneRing.app/Contents/MacOS staging/RuneRing.app/Contents/Resources
           cp target/release/runering-app staging/RuneRing.app/Contents/MacOS/runering-app
           chmod +x staging/RuneRing.app/Contents/MacOS/runering-app
           cp packaging/macos/Info.plist staging/RuneRing.app/Contents/Info.plist
+          cp assets/icons/runering.png staging/RuneRing.app/Contents/Resources/runering.png
           codesign --force --deep --sign - staging/RuneRing.app
           ditto -c -k --sequesterRsrc --keepParent staging/RuneRing.app dist/runering-macos-arm64.zip
 

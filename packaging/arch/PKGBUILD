@@ -29,4 +29,6 @@ package() {
     install -Dm755 target/release/runering-app "$pkgdir/usr/bin/runering-app"
     install -Dm644 packaging/linux/dev.runering.app.desktop "$pkgdir/usr/share/applications/dev.runering.app.desktop"
     install -Dm644 packaging/linux/runering.service "$pkgdir/usr/lib/systemd/user/runering.service"
+    install -Dm644 assets/icons/runering.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/runering.svg"
+    install -Dm644 assets/icons/runering.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/runering.png"
 }
