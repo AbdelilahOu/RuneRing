@@ -1,12 +1,22 @@
-# RuneRing
-
-A fast, native, GPU-rendered desktop radial file & action menu inspired by [Luma Ring](https://lumaring.app/), built in **Rust** with Anomaly's [**Rune**](https://github.com/anomalyco/rune) UI & graphics framework.
-
-Summon a crisp Apple-inspired radial wheel under your cursor, drop files onto it (or pass them via CLI/hotkey), choose options right inside **nested radial sub-rings** with live hover previews, and run offline local tools non-destructively with one-click **Reveal** and SQLite-backed **Undo** — across **Linux (Wayland/Hyprland/Omarchy)**, **macOS**, and **Windows**.
+<div align="center">
+  <img src="assets/icons/runering.png" width="112" height="112" alt="RuneRing App Icon" />
+  <h1>RuneRing</h1>
+  <p><strong>A fast, native, GPU-rendered desktop radial file &amp; action menu</strong></p>
+  <p>
+    Built in <strong>Rust</strong> with Anomaly's <a href="https://github.com/anomalyco/rune"><strong>Rune</strong></a> UI &amp; graphics framework, inspired by <a href="https://lumaring.app/">Luma Ring</a>.<br />
+    Summon a circular wheel under your cursor, drop files onto it, pick options inside nested radial sub-rings, and run offline local tools non-destructively with SQLite-backed <strong>Undo</strong>.
+  </p>
+  <p>
+    <a href="https://github.com/AbdelilahOu/RuneRing/releases/latest"><img src="https://img.shields.io/github/v/release/AbdelilahOu/RuneRing?style=flat-square&amp;color=0A84FF" alt="Latest Release" /></a>
+    <a href="https://github.com/AbdelilahOu/RuneRing/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/AbdelilahOu/RuneRing/ci.yml?style=flat-square&amp;label=CI" alt="CI Status" /></a>
+    <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-2C2C2E?style=flat-square" alt="Platforms" />
+    <img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-30D158?style=flat-square" alt="License" />
+  </p>
+</div>
 
 ---
 
-## Highlights
+## ✨ Highlights
 
 - **3 GPU-Rendered Apple-Inspired Styles:** `Ring`, `Glass`, and `Mono`, paired with `Clear`, `Frosted`, and `Solid` materials, native OS compositor blur (`WindowBackdrop::Blur` on Linux/Wayland, `SystemMaterial::Glass` on macOS, `WindowBackdrop::Acrylic` on Windows), `White` / `Ice` (or custom `#RRGGBBAA`) accents, and analytic spring animations (`rune-motion`).
 - **Nested Radial Sub-Rings (Zero Action Modals):** Clicking any parameterized action (`Compress`, `Convert`, `Resize`, `Trim`, `Speed`, `Extract Audio`, etc.) transitions the ring itself into a sub-ring of options:
@@ -26,7 +36,7 @@ Summon a crisp Apple-inspired radial wheel under your cursor, drop files onto it
 
 ---
 
-## Quick Start
+## 🚀 Quick Start
 
 ### Install from GitHub Releases
 Download the latest release archive for your platform from [GitHub Releases](https://github.com/AbdelilahOu/RuneRing/releases/latest) (`runering-linux-x86_64.tar.gz`, `runering-macos-arm64.zip`, or `runering-windows-x86_64.zip`) and verify with `SHA256SUMS.txt`.
@@ -78,7 +88,7 @@ See [packaging/README.md](packaging/README.md) for Arch/Omarchy `PKGBUILD`, `sys
 
 ---
 
-## Configuration (`rings.toml`)
+## ⚙️ Configuration (`rings.toml`)
 
 RuneRing loads user configuration from:
 - **Linux:** `$XDG_CONFIG_HOME/runering/rings.toml` (default `~/.config/runering/rings.toml`)
@@ -102,7 +112,7 @@ ShellCommand = { cmd = "code", args = ["{path}"] }
 
 ---
 
-## Architecture
+## 🧱 Architecture
 
 ```text
 RuneRing/
@@ -118,7 +128,7 @@ RuneRing/
 
 ---
 
-## Development & Headless Verification
+## 🧪 Development & Headless Verification
 
 ```bash
 # Run the full test suite
@@ -137,6 +147,6 @@ cargo run -p runering-app -- --snap target/slice-editor.png --scene slice-editor
 
 ---
 
-## License
+## 📄 License
 
 Dual-licensed under `MIT OR Apache-2.0`.
