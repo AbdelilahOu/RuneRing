@@ -14,8 +14,9 @@ use dispatch::ToolParams;
 use panels::{
     render_ai_packs_panel, render_clipboard_panel, render_settings_panel,
     render_slice_editor_panel, render_tool_params_panel, ActivePanel, AiPackUiStatus,
-    AiPacksPanelAction, ClipboardPanelAction, SettingsPanelAction, SliceEditorAction,
-    SliceEditorState, ToolParamsAction, ToolParamsState, UpdateUiState, SLICE_ICON_PRESETS,
+    AiPacksPanelAction, ClipboardPanelAction, SettingsPanelAction, ShortcutCaptureState,
+    SliceEditorAction, SliceEditorState, ToolParamsAction, ToolParamsState, UpdateUiState,
+    SLICE_ICON_PRESETS,
 };
 use radial::look_renderer::RadialFxState;
 use radial::{
@@ -31,13 +32,14 @@ use rune::{
 };
 use rune_motion::{Animated, Spring};
 use runering_bridge::{
-    default_bridge, CursorPos, HyprlandCursorProvider, SummonIpc, SummonRequest,
+    apply_system_shortcut, default_bridge, CursorPos, HyprlandCursorProvider, ShortcutApplyResult,
+    ShortcutError, SummonIpc, SummonRequest,
 };
 use runering_core::{
-    hyprland_bind_line, load_rings_config, normalize_shortcut, route_files, save_rings_config,
-    step_overlay_phase, AccentColor, ClipboardHistory, ClipboardKind, LookConfig, OverlayEvent,
-    OverlayPhase, RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction,
-    SliceKind, ToolId,
+    load_rings_config, normalize_shortcut, route_files, save_rings_config, step_overlay_phase,
+    AccentColor, ClipboardHistory, ClipboardKind, LookConfig, OverlayEvent, OverlayPhase,
+    RadialGeometry, RingCategory, RingMaterial, RingStyle, RingsConfig, SliceAction, SliceKind,
+    ToolId,
 };
 use runering_workers::{
     check_for_update, download_and_apply_update_with_progress, AiPackId, AiPackRegistry,
@@ -47,6 +49,7 @@ use runering_workers::{
 use shelf::{render_file_shelf_panel, FileShelfState, ShelfPanelAction};
 
 type EstimateInbox = Arc<Mutex<Vec<(u64, Result<u64, String>)>>>;
+type ShortcutInbox = Arc<Mutex<Vec<(String, Result<ShortcutApplyResult, ShortcutError>)>>>;
 
 /// Maps the active `RingMaterial` to the native cross-platform OS compositor backdrop.
 ///
@@ -120,7 +123,8 @@ struct AppState {
     look: LookConfig,
     category: RingCategory,
     active_panel: ActivePanel,
-    shortcut_edit: TextEdit,
+    shortcut_capture: ShortcutCaptureState,
+    shortcut_inbox: ShortcutInbox,
     slice_editor: SliceEditorState,
     tool_params: Option<ToolParamsState>,
     clipboard: ClipboardHistory,
@@ -276,7 +280,6 @@ impl Default for AppState {
         let (config, config_warning) = load_default_rings_config();
         let look = config.look;
         let slices_len = config.slices_for(RingCategory::Images).len();
-        let shortcut_edit = TextEdit::new(config.summon_shortcut.clone());
         let cursor_ipc_enabled = default_bridge().capabilities().cursor_ipc;
         let ai_pack_registry = AiPackRegistry::default();
         let ai_pack_statuses = initial_ai_pack_statuses(&ai_pack_registry);
@@ -292,7 +295,8 @@ impl Default for AppState {
             look,
             category: RingCategory::Images,
             active_panel: ActivePanel::None,
-            shortcut_edit,
+            shortcut_capture: ShortcutCaptureState::Idle,
+            shortcut_inbox: Arc::new(Mutex::new(Vec::new())),
             slice_editor: SliceEditorState::default(),
             tool_params: None,
             clipboard: load_initial_clipboard_history(persist_enabled),
@@ -1191,7 +1195,7 @@ impl AppState {
         }
     }
 
-    fn handle_settings_action(&mut self, action: SettingsPanelAction, tx: Option<&mut Tx>) {
+    fn handle_settings_action(&mut self, action: SettingsPanelAction, _tx: Option<&mut Tx>) {
         match action {
             SettingsPanelAction::SetStyle(style) => {
                 self.look.style = style;
@@ -1206,30 +1210,20 @@ impl AppState {
                 self.look.accent = accent;
                 self.persist_rings_config_async();
             }
-            SettingsPanelAction::SetShortcutPreset(preset) => {
-                if let Some(normalized) = normalize_shortcut(preset) {
-                    self.config.summon_shortcut = normalized.clone();
-                    self.shortcut_edit = TextEdit::new(normalized.clone());
-                    self.persist_rings_config_async();
-                    self.toast_message = format!("Shortcut set to {normalized}");
-                }
-            }
-            SettingsPanelAction::SaveCustomShortcut => {
-                if let Some(normalized) = normalize_shortcut(&self.shortcut_edit.text) {
-                    self.config.summon_shortcut = normalized.clone();
-                    self.shortcut_edit = TextEdit::new(normalized.clone());
-                    self.persist_rings_config_async();
-                    self.toast_message = format!("Shortcut saved: {normalized}");
+            SettingsPanelAction::ToggleRecordShortcut => {
+                if matches!(self.shortcut_capture, ShortcutCaptureState::Listening { .. }) {
+                    self.shortcut_capture = ShortcutCaptureState::Idle;
                 } else {
-                    self.toast_message = "Invalid shortcut (use e.g. alt+space)".to_owned();
+                    self.shortcut_capture = ShortcutCaptureState::Listening {
+                        held_mods: Vec::new(),
+                        hint: None,
+                    };
+                    if let Ok(guard) = self.handles.lock() {
+                        if let Some(ring) = &guard.ring {
+                            ring.request_keys();
+                        }
+                    }
                 }
-            }
-            SettingsPanelAction::CopyHyprlandBind => {
-                let bind = hyprland_bind_line(&self.config.summon_shortcut, "runering-app");
-                if let Some(tx_ref) = tx {
-                    tx_ref.copy(bind.clone());
-                }
-                self.toast_message = format!("Copied: {bind}");
             }
             SettingsPanelAction::OpenSliceEditor => {
                 self.active_panel = ActivePanel::SliceEditor;
@@ -1258,10 +1252,72 @@ impl AppState {
                 }
             }
             SettingsPanelAction::Close => {
+                self.shortcut_capture = ShortcutCaptureState::Idle;
                 self.active_panel = ActivePanel::None;
                 self.sync_overlay_size();
             }
         }
+    }
+
+    fn start_apply_recorded_shortcut(&mut self, normalized: String) {
+        self.shortcut_capture = ShortcutCaptureState::Applying;
+        let inbox = self.shortcut_inbox.clone();
+        let handles = self.handles.clone();
+
+        self.workers.submit(
+            move || {
+                let res = apply_system_shortcut(&normalized, None);
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push((normalized, res));
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_shortcut_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn drain_shortcut_results(&mut self) -> bool {
+        let results: Vec<(String, Result<ShortcutApplyResult, ShortcutError>)> =
+            match self.shortcut_inbox.lock() {
+                Ok(mut guard) => std::mem::take(&mut *guard),
+                Err(_) => return false,
+            };
+        if results.is_empty() {
+            return false;
+        }
+        for (normalized, res) in results {
+            match res {
+                Ok(ShortcutApplyResult::AppliedLive) => {
+                    self.config.summon_shortcut = normalized;
+                    self.persist_rings_config_async();
+                    self.shortcut_capture = ShortcutCaptureState::Saved {
+                        note: "Applied live".to_owned(),
+                    };
+                }
+                Ok(ShortcutApplyResult::SavedRestartRequired) => {
+                    self.config.summon_shortcut = normalized;
+                    self.persist_rings_config_async();
+                    self.shortcut_capture = ShortcutCaptureState::Saved {
+                        note: "Saved · restart to apply".to_owned(),
+                    };
+                }
+                Err(err) => {
+                    self.shortcut_capture = ShortcutCaptureState::Conflict(err.to_string());
+                }
+            }
+        }
+        true
     }
 
     fn update_auth_token() -> Option<String> {
@@ -1779,10 +1835,154 @@ impl RadialFxState for AppState {
     }
 }
 
+fn held_mod_keycaps(mods: rune::Mods) -> Vec<String> {
+    let mut caps = Vec::new();
+    if mods.ctrl {
+        caps.push(if cfg!(target_os = "macos") {
+            "⌃".to_owned()
+        } else {
+            "Ctrl".to_owned()
+        });
+    }
+    if mods.alt {
+        caps.push(if cfg!(target_os = "macos") {
+            "⌥".to_owned()
+        } else {
+            "Alt".to_owned()
+        });
+    }
+    if mods.shift {
+        caps.push(if cfg!(target_os = "macos") {
+            "⇧".to_owned()
+        } else {
+            "Shift".to_owned()
+        });
+    }
+    let has_super = if cfg!(target_os = "macos") {
+        mods.logo || mods.cmd
+    } else {
+        mods.logo
+    };
+    if has_super {
+        caps.push(if cfg!(target_os = "macos") {
+            "⌘".to_owned()
+        } else {
+            "Super".to_owned()
+        });
+    }
+    caps
+}
+
+fn recorded_shortcut_from_key_event(ev: &KeyEvent) -> Option<Result<String, &'static str>> {
+    if matches!(ev.key, Key::Modifier { .. }) {
+        return None;
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    if ev.mods.ctrl {
+        parts.push("ctrl".to_owned());
+    }
+    if ev.mods.alt {
+        parts.push("alt".to_owned());
+    }
+    if ev.mods.shift {
+        parts.push("shift".to_owned());
+    }
+    let has_super = if cfg!(target_os = "macos") {
+        ev.mods.logo || ev.mods.cmd
+    } else {
+        ev.mods.logo
+    };
+    if has_super {
+        parts.push("super".to_owned());
+    }
+
+    if parts.is_empty() {
+        return Some(Err("Include a modifier (Super, Ctrl, Alt, or Shift)"));
+    }
+
+    let key_token = match &ev.key {
+        Key::Text(s) => {
+            if s == " " {
+                Some("space".to_owned())
+            } else {
+                let mut chars = s.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) if !c.is_control() => Some(c.to_ascii_lowercase().to_string()),
+                    _ => None,
+                }
+            }
+        }
+        Key::Command(c) => {
+            if *c == ' ' {
+                Some("space".to_owned())
+            } else if !c.is_control() {
+                Some(c.to_ascii_lowercase().to_string())
+            } else {
+                None
+            }
+        }
+        Key::Enter => Some("return".to_owned()),
+        Key::Tab => Some("tab".to_owned()),
+        Key::Backspace => Some("backspace".to_owned()),
+        Key::Delete => Some("delete".to_owned()),
+        Key::PrintScreen => Some("print".to_owned()),
+        Key::Up => Some("up".to_owned()),
+        Key::Down => Some("down".to_owned()),
+        Key::Left => Some("left".to_owned()),
+        Key::Right => Some("right".to_owned()),
+        Key::Function(n) => Some(format!("f{n}")),
+        _ => None,
+    };
+
+    let Some(key_token) = key_token else {
+        return Some(Err("Unsupported key for shortcut"));
+    };
+    parts.push(key_token);
+    let raw = parts.join("+");
+    match normalize_shortcut(&raw) {
+        Some(norm) => Some(Ok(norm)),
+        None => Some(Err("Unsupported shortcut combination")),
+    }
+}
+
 fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // Hex-style live shortcut recording intercepts every key while listening in Settings.
+    if s.active_panel == ActivePanel::Settings
+        && matches!(s.shortcut_capture, ShortcutCaptureState::Listening { .. })
+    {
+        if ev.key == Key::Escape {
+            s.shortcut_capture = ShortcutCaptureState::Idle;
+            return true;
+        }
+        if let Key::Modifier { pressed, .. } = ev.key {
+            let held_mods = held_mod_keycaps(ev.mods);
+            let hint = if !pressed && held_mods.is_empty() {
+                Some("Include a key with modifiers".to_owned())
+            } else {
+                None
+            };
+            s.shortcut_capture = ShortcutCaptureState::Listening { held_mods, hint };
+            return true;
+        }
+        if let Some(res) = recorded_shortcut_from_key_event(ev) {
+            match res {
+                Ok(normalized) => s.start_apply_recorded_shortcut(normalized),
+                Err(msg) => {
+                    s.shortcut_capture = ShortcutCaptureState::Listening {
+                        held_mods: held_mod_keycaps(ev.mods),
+                        hint: Some(msg.to_owned()),
+                    };
+                }
+            }
+        }
+        return true;
+    }
+
     match &ev.key {
         Key::Escape => {
             if s.active_panel != ActivePanel::None {
+                s.shortcut_capture = ShortcutCaptureState::Idle;
                 s.active_panel = ActivePanel::None;
                 s.tool_params = None;
                 s.sync_overlay_size();
@@ -1856,6 +2056,9 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if s.drain_ai_pack_results() {
+        changed = true;
+    }
+    if s.drain_shortcut_results() {
         changed = true;
     }
     if s.clipboard_watch_enabled && !s.headless && now >= s.next_clipboard_poll {
@@ -1932,10 +2135,6 @@ fn get_rename_edit_mut(state: &mut AppState) -> &mut TextEdit {
         .expect("rename_edit requested while ToolParams inactive")
 }
 
-fn get_shortcut_edit_mut(state: &mut AppState) -> &mut TextEdit {
-    &mut state.shortcut_edit
-}
-
 fn get_slice_label_edit_mut(state: &mut AppState) -> &mut TextEdit {
     &mut state.slice_editor.label_edit
 }
@@ -1968,10 +2167,9 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                 s.look,
                 env!("CARGO_PKG_VERSION"),
                 &s.config.summon_shortcut,
-                &s.shortcut_edit,
+                &s.shortcut_capture,
                 s.config.auto_check_updates,
                 &s.update_state,
-                get_shortcut_edit_mut,
                 |state: &mut AppState, act, tx| {
                     state.handle_settings_action(act, Some(tx));
                 },
@@ -2607,6 +2805,7 @@ fn main() {
                 ..Default::default()
             })
             .window_backdrop(initial_backdrop)
+            .modifier_keys()
             .on_key(on_key)
             .poll(poll)
             .compositor(RadialCompositor::default()),
@@ -3406,36 +3605,75 @@ mod tests {
     }
 
     #[test]
-    fn settings_shortcut_update_normalizes_and_persists() {
+    fn settings_shortcut_recorder_handles_keys_escape_and_conflicts() {
         let mut state = AppState {
             active_panel: ActivePanel::Settings,
             ..Default::default()
         };
         assert_eq!(state.config.summon_shortcut, "alt+space");
 
-        // Preset selection normalizes and syncs shortcut_edit.
-        state.handle_settings_action(SettingsPanelAction::SetShortcutPreset("super+r"), None);
-        assert_eq!(state.config.summon_shortcut, "super+r");
-        assert_eq!(state.shortcut_edit.text, "super+r");
+        // Clicking recorder enters Listening state.
+        state.handle_settings_action(SettingsPanelAction::ToggleRecordShortcut, None);
+        assert!(matches!(
+            state.shortcut_capture,
+            ShortcutCaptureState::Listening { .. }
+        ));
 
-        // Custom shortcut input normalizes and saves.
-        state.shortcut_edit = TextEdit::new("  Control+Shift+Space ");
-        state.handle_settings_action(SettingsPanelAction::SaveCustomShortcut, None);
-        assert_eq!(state.config.summon_shortcut, "ctrl+shift+space");
-        assert_eq!(state.shortcut_edit.text, "ctrl+shift+space");
-
-        // Invalid shortcut leaves config unchanged and reports an error toast.
-        state.shortcut_edit = TextEdit::new("not-a-shortcut");
-        state.handle_settings_action(SettingsPanelAction::SaveCustomShortcut, None);
-        assert_eq!(state.config.summon_shortcut, "ctrl+shift+space");
-        assert!(state.toast_message.contains("Invalid shortcut"));
-
-        // CopyHyprlandBind formats the exact Hyprland bind line for the active shortcut.
+        // Escape cancels recording without closing Settings.
         let mut tx = Tx::default();
-        state.handle_settings_action(SettingsPanelAction::CopyHyprlandBind, Some(&mut tx));
+        assert!(on_key(
+            &mut state,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::NONE,
+            },
+            &mut tx,
+        ));
+        assert_eq!(state.shortcut_capture, ShortcutCaptureState::Idle);
+        assert_eq!(state.active_panel, ActivePanel::Settings);
+
+        // Start listening again; bare key without modifiers shows inline hint.
+        state.handle_settings_action(SettingsPanelAction::ToggleRecordShortcut, None);
+        assert!(on_key(
+            &mut state,
+            &KeyEvent {
+                key: Key::Text("r".to_owned()),
+                mods: Mods::NONE,
+            },
+            &mut tx,
+        ));
+        assert!(matches!(
+            state.shortcut_capture,
+            ShortcutCaptureState::Listening { hint: Some(_), .. }
+        ));
+
+        // Conflict result keeps previous shortcut and exposes red conflict error.
+        state.shortcut_inbox.lock().unwrap().push((
+            "alt+space".to_owned(),
+            Err(ShortcutError::Conflict {
+                owner: "Toggle dictation".to_owned(),
+            }),
+        ));
+        assert!(state.drain_shortcut_results());
+        assert_eq!(state.config.summon_shortcut, "alt+space");
         assert_eq!(
-            state.toast_message,
-            "Copied: bind = CTRL SHIFT, SPACE, exec, runering-app --summon"
+            state.shortcut_capture,
+            ShortcutCaptureState::Conflict("Already used by \"Toggle dictation\"".to_owned())
+        );
+
+        // Successful live apply updates config and shows Applied live.
+        state
+            .shortcut_inbox
+            .lock()
+            .unwrap()
+            .push(("super+r".to_owned(), Ok(ShortcutApplyResult::AppliedLive)));
+        assert!(state.drain_shortcut_results());
+        assert_eq!(state.config.summon_shortcut, "super+r");
+        assert_eq!(
+            state.shortcut_capture,
+            ShortcutCaptureState::Saved {
+                note: "Applied live".to_owned()
+            }
         );
     }
 

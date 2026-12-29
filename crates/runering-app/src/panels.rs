@@ -133,12 +133,68 @@ fn render_progress_bar(key: &str, fraction: f32, accent: Color) -> El {
     track
 }
 
-/// Curated global summon shortcut presets in Ring Settings.
-pub const SHORTCUT_PRESETS: [(&str, &str); 3] = [
-    ("alt+space", "Alt+Space"),
-    ("super+r", "Super+R"),
-    ("ctrl+shift+space", "Ctrl+Shift+Space"),
-];
+/// Live state for the Hex-style keycap shortcut recorder in Ring Settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ShortcutCaptureState {
+    #[default]
+    Idle,
+    Listening {
+        held_mods: Vec<String>,
+        hint: Option<String>,
+    },
+    Applying,
+    Saved {
+        note: String,
+    },
+    Conflict(String),
+}
+
+/// Formats a normalized shortcut (e.g. `"super+r"`, `"ctrl+shift+space"`) into
+/// display keycap labels (`["Super", "R"]`, `["Ctrl", "Shift", "Space"]`).
+pub fn shortcut_keycaps(normalized: &str) -> Vec<String> {
+    normalized
+        .split('+')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "super" | "cmd" | "command" | "meta" | "win" => {
+                if cfg!(target_os = "macos") {
+                    "⌘".to_owned()
+                } else {
+                    "Super".to_owned()
+                }
+            }
+            "ctrl" | "control" => {
+                if cfg!(target_os = "macos") {
+                    "⌃".to_owned()
+                } else {
+                    "Ctrl".to_owned()
+                }
+            }
+            "alt" | "option" | "opt" => {
+                if cfg!(target_os = "macos") {
+                    "⌥".to_owned()
+                } else {
+                    "Alt".to_owned()
+                }
+            }
+            "shift" => {
+                if cfg!(target_os = "macos") {
+                    "⇧".to_owned()
+                } else {
+                    "Shift".to_owned()
+                }
+            }
+            "space" => "Space".to_owned(),
+            "enter" | "return" => "Return".to_owned(),
+            "tab" => "Tab".to_owned(),
+            "backspace" => "Backspace".to_owned(),
+            "delete" => "Delete".to_owned(),
+            "print" | "printscreen" => "Print".to_owned(),
+            other => other.to_ascii_uppercase(),
+        })
+        .collect()
+}
 
 /// Interactive actions emitted by the Ring Settings panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,9 +202,7 @@ pub enum SettingsPanelAction {
     SetStyle(RingStyle),
     SetMaterial(RingMaterial),
     SetAccent(AccentColor),
-    SetShortcutPreset(&'static str),
-    SaveCustomShortcut,
-    CopyHyprlandBind,
+    ToggleRecordShortcut,
     OpenSliceEditor,
     OpenAiPacks,
     ToggleAutoCheckUpdates,
@@ -530,10 +584,9 @@ pub fn render_settings_panel<S: 'static>(
     look: LookConfig,
     current_version: &str,
     current_shortcut: &str,
-    shortcut_edit: &TextEdit,
+    shortcut_capture: &ShortcutCaptureState,
     auto_check_updates: bool,
     update_state: &UpdateUiState,
-    get_shortcut_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, SettingsPanelAction, &mut Tx) + Copy + 'static,
 ) -> El {
     let accent = accent_to_color(look.accent);
@@ -765,104 +818,160 @@ pub fn render_settings_panel<S: 'static>(
         accent_track = accent_track.child(seg);
     }
 
-    // macOS Recessed Segmented Control + Inline Custom Input for SHORTCUT
-    let mut shortcut_track = row()
-        .key("settings-shortcut-presets")
-        .w_full()
-        .px(3.0)
-        .py(3.0)
-        .gap(2.0)
-        .radius(RADIUS_TRACK)
-        .fill(SEGMENT_TRACK_BG)
-        .border(1.0, HAIRLINE);
-    for (value, label) in SHORTCUT_PRESETS {
-        let active = current_shortcut.eq_ignore_ascii_case(value);
-        let mut seg = row()
-            .key(format!("shortcut-opt-{}", value.replace('+', "-")))
-            .role("button")
-            .label(label)
-            .grow(1.0)
-            .h(26.0)
-            .px(4.0)
-            .center()
-            .radius(RADIUS_SEGMENT_THUMB)
-            .on_press(move |s: &mut S, tx: &mut Tx| {
-                on_action(s, SettingsPanelAction::SetShortcutPreset(value), tx)
-            })
-            .child(
-                text(label)
-                    .font(if active { badge() } else { caption() })
-                    .color(if active {
-                        LABEL_PRIMARY
-                    } else {
-                        LABEL_SECONDARY
-                    }),
-            );
-        if active {
-            seg = seg
-                .fill(active_segment_fill(accent))
-                .border(1.0, SPECULAR_RIM);
+    // Hex-style Keycap Shortcut Recorder card
+    let listening = matches!(shortcut_capture, ShortcutCaptureState::Listening { .. });
+    let (shortcut_sub, shortcut_sub_color) = match shortcut_capture {
+        ShortcutCaptureState::Idle => ("Click to record shortcut".to_owned(), LABEL_SECONDARY),
+        ShortcutCaptureState::Listening { .. } => {
+            ("Press shortcut · Esc to cancel".to_owned(), accent)
         }
-        shortcut_track = shortcut_track.child(seg);
+        ShortcutCaptureState::Applying => ("Applying shortcut…".to_owned(), accent),
+        ShortcutCaptureState::Saved { note } => (note.clone(), SYSTEM_GREEN),
+        ShortcutCaptureState::Conflict(_) => ("Previous shortcut kept".to_owned(), LABEL_SECONDARY),
+    };
+
+    let mut recorder_btn = row()
+        .key("settings-shortcut-recorder-btn")
+        .role("button")
+        .label(if listening {
+            "Recording shortcut"
+        } else {
+            "Record shortcut"
+        })
+        .h(30.0)
+        .px(8.0)
+        .gap(4.0)
+        .center()
+        .radius(RADIUS_CONTROL)
+        .fill(if listening {
+            accent.alpha(0.14)
+        } else {
+            SEGMENT_TRACK_BG
+        })
+        .border(
+            1.0,
+            if listening {
+                accent.alpha(0.85)
+            } else {
+                SPECULAR_RIM
+            },
+        )
+        .on_press(move |s: &mut S, tx: &mut Tx| {
+            on_action(s, SettingsPanelAction::ToggleRecordShortcut, tx)
+        });
+
+    match shortcut_capture {
+        ShortcutCaptureState::Listening { held_mods, .. } => {
+            if held_mods.is_empty() {
+                recorder_btn = recorder_btn.child(
+                    text("Press keys…")
+                        .font(badge())
+                        .color(accent),
+                );
+            } else {
+                for cap in held_mods {
+                    recorder_btn = recorder_btn.child(
+                        row()
+                            .h(20.0)
+                            .px(6.0)
+                            .center()
+                            .radius(4.0)
+                            .fill(accent.alpha(0.22))
+                            .border(1.0, accent.alpha(0.55))
+                            .child(text(cap.as_str()).font(badge()).color(LABEL_PRIMARY)),
+                    );
+                }
+                recorder_btn = recorder_btn.child(text("…").font(badge()).color(accent));
+            }
+        }
+        ShortcutCaptureState::Applying => {
+            recorder_btn = recorder_btn.child(text("Checking…").font(badge()).color(accent));
+        }
+        _ => {
+            for cap in shortcut_keycaps(current_shortcut) {
+                recorder_btn = recorder_btn.child(
+                    row()
+                        .h(20.0)
+                        .px(6.0)
+                        .center()
+                        .radius(4.0)
+                        .fill(CONTROL_BG)
+                        .border(1.0, HAIRLINE)
+                        .child(text(cap).font(badge()).color(LABEL_PRIMARY)),
+                );
+            }
+        }
     }
 
-    let shortcut_custom_row = row()
-        .key("settings-shortcut-custom-row")
+    let mut shortcut_card = col()
+        .key("settings-shortcut-card")
         .w_full()
-        .center_y()
+        .px(12.0)
+        .py(9.0)
         .gap(6.0)
+        .radius(RADIUS_CARD)
+        .fill(CARD_BG)
+        .border(
+            1.0,
+            if matches!(shortcut_capture, ShortcutCaptureState::Conflict(_)) {
+                SYSTEM_RED.alpha(0.45)
+            } else if listening {
+                accent.alpha(0.45)
+            } else {
+                HAIRLINE
+            },
+        )
         .child(
-            el().key("settings-shortcut-input-box")
-                .grow(1.0)
-                .h(28.0)
-                .px(9.0)
+            row()
+                .w_full()
                 .center_y()
-                .radius(RADIUS_CONTROL)
-                .fill(SEGMENT_TRACK_BG)
-                .border(1.0, HAIRLINE)
+                .gap(8.0)
                 .child(
-                    text_input(shortcut_edit, caption())
-                        .key("settings-shortcut-input")
-                        .label("Custom shortcut")
-                        .w_full()
-                        .color(LABEL_PRIMARY)
-                        .on_edit(get_shortcut_edit)
-                        .on_submit(move |s: &mut S, tx: &mut Tx| {
-                            on_action(s, SettingsPanelAction::SaveCustomShortcut, tx)
-                        }),
-                ),
-        )
-        .child(
-            row()
-                .key("settings-shortcut-save-btn")
-                .role("button")
-                .label("Save")
-                .h(28.0)
-                .px(11.0)
-                .center()
-                .radius(RADIUS_CONTROL)
-                .fill(accent)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, SettingsPanelAction::SaveCustomShortcut, tx)
-                })
-                .child(text("Save").font(badge()).color(on_accent_label(accent))),
-        )
-        .child(
-            row()
-                .key("settings-shortcut-copy-bind-btn")
-                .role("button")
-                .label("Copy Bind")
-                .h(28.0)
-                .px(10.0)
-                .center()
-                .radius(RADIUS_CONTROL)
-                .fill(CONTROL_BG)
-                .border(1.0, SPECULAR_RIM)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, SettingsPanelAction::CopyHyprlandBind, tx)
-                })
-                .child(text("Copy Bind").font(badge()).color(LABEL_PRIMARY)),
+                    col()
+                        .grow(1.0)
+                        .gap(1.5)
+                        .child(text("Summon Ring").font(body_semibold()).color(LABEL_PRIMARY))
+                        .child(
+                            text(shortcut_sub)
+                                .key("settings-shortcut-status")
+                                .font(caption())
+                                .color(shortcut_sub_color),
+                        ),
+                )
+                .child(recorder_btn),
         );
+
+    match shortcut_capture {
+        ShortcutCaptureState::Conflict(err) => {
+            shortcut_card = shortcut_card.child(
+                row()
+                    .key("settings-shortcut-conflict")
+                    .w_full()
+                    .px(8.0)
+                    .py(5.0)
+                    .radius(5.0)
+                    .fill(SYSTEM_RED.alpha(0.14))
+                    .border(1.0, SYSTEM_RED.alpha(0.36))
+                    .child(text(err.as_str()).font(caption()).color(SYSTEM_RED)),
+            );
+        }
+        ShortcutCaptureState::Listening {
+            hint: Some(hint), ..
+        } => {
+            shortcut_card = shortcut_card.child(
+                row()
+                    .key("settings-shortcut-hint")
+                    .w_full()
+                    .px(8.0)
+                    .py(5.0)
+                    .radius(5.0)
+                    .fill(SYSTEM_ORANGE.alpha(0.12))
+                    .border(1.0, SYSTEM_ORANGE.alpha(0.32))
+                    .child(text(hint.as_str()).font(caption()).color(SYSTEM_ORANGE)),
+            );
+        }
+        _ => {}
+    }
 
     // Grouped UPDATES card
     let (status_text, status_color, update_progress) = match update_state {
@@ -1109,8 +1218,7 @@ pub fn render_settings_panel<S: 'static>(
                                 .font(section_label())
                                 .color(LABEL_SECONDARY),
                         )
-                        .child(shortcut_track)
-                        .child(shortcut_custom_row),
+                        .child(shortcut_card),
                 )
                 .child(
                     col()
@@ -1119,7 +1227,6 @@ pub fn render_settings_panel<S: 'static>(
                         .child(text("UPDATES").font(section_label()).color(LABEL_SECONDARY))
                         .child(updates_card),
                 )
-                .child(el().grow(1.0))
                 .child(footer),
             look.material,
         ))

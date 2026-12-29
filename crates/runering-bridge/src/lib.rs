@@ -2,6 +2,7 @@ pub mod drag_peek;
 pub mod ipc;
 pub mod macos;
 pub mod platform_tools;
+pub mod shortcuts;
 pub mod wayland;
 pub mod windows;
 
@@ -19,6 +20,11 @@ pub use macos::{MacOsBridge, MacOsDragPeekMonitor};
 pub use platform_tools::{
     color_picker_command_candidates, config_dir, data_dir, screenshot_command_candidates,
     CommandSpec,
+};
+pub use shortcuts::{
+    apply_system_shortcut, format_omarchy_lua_shortcut, parse_hyprland_binds_conflict,
+    shortcut_to_hyprland_modmask_key, update_omarchy_bindings_lua, ShortcutApplyResult,
+    ShortcutError,
 };
 pub use wayland::{
     default_runtime_socket_path, parse_hyprctl_cursorpos, HyprlandCursorProvider, WaylandBridge,
