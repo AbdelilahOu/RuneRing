@@ -1,4 +1,13 @@
-import { createSignal } from "solid-js";
+import { For, createSignal, onCleanup, onMount } from "solid-js";
+
+const DOC_SECTIONS = [
+  { id: "install", label: "Installation" },
+  { id: "navigation", label: "Radial Navigation" },
+  { id: "hyprland", label: "Hyprland & Omarchy" },
+  { id: "config", label: "rings.toml Reference" },
+  { id: "cli", label: "CLI & Launch Modes" },
+  { id: "ai-updates", label: "Local AI & Auto-Updater" },
+] as const;
 
 function CodeBlock(props: { code: string; label?: string }) {
   const [copied, setCopied] = createSignal(false);
@@ -25,17 +34,67 @@ function CodeBlock(props: { code: string; label?: string }) {
 }
 
 export default function DocsPage(props: { onNavigateHome: () => void }) {
+  const [activeId, setActiveId] = createSignal<string>("install");
+
+  const jumpToDocSection = (id: string) => (e: MouseEvent) => {
+    e.preventDefault();
+    setActiveId(id);
+    window.history.replaceState({}, "", `/docs#${id}`);
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  onMount(() => {
+    if (window.location.hash) {
+      const initial = window.location.hash.replace(/^#/, "");
+      const el = document.getElementById(initial);
+      if (el) {
+        setActiveId(initial);
+        requestAnimationFrame(() =>
+          el.scrollIntoView({ behavior: "smooth", block: "start" }),
+        );
+      }
+    }
+
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.target.id) {
+            setActiveId(entry.target.id);
+          }
+        }
+      },
+      { rootMargin: "-15% 0px -65% 0px", threshold: 0.01 },
+    );
+
+    DOC_SECTIONS.forEach(({ id }) => {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    });
+
+    onCleanup(() => observer.disconnect());
+  });
+
   return (
     <div class="docs-shell">
       <aside class="docs-sidebar" aria-label="Documentation navigation">
         <div class="docs-sidebar-title">Documentation</div>
         <nav class="docs-nav">
-          <a href="#install">Installation</a>
-          <a href="#navigation">Radial Navigation</a>
-          <a href="#hyprland">Hyprland &amp; Omarchy</a>
-          <a href="#config">rings.toml Reference</a>
-          <a href="#cli">CLI &amp; Launch Modes</a>
-          <a href="#ai-updates">Local AI &amp; Auto-Updater</a>
+          <For each={DOC_SECTIONS}>
+            {(sec) => (
+              <a
+                href={`#${sec.id}`}
+                id={`docs-nav-${sec.id}`}
+                class={activeId() === sec.id ? "active" : ""}
+                onClick={jumpToDocSection(sec.id)}
+              >
+                {sec.label}
+              </a>
+            )}
+          </For>
         </nav>
         <button
           type="button"

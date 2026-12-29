@@ -201,33 +201,80 @@ function LandingPage(props: { onOpenDocs: () => void }) {
   );
 }
 
+function scrollToTarget(hash: string) {
+  const id = hash.replace(/^#/, "");
+  const target = document.getElementById(id);
+  if (!target) return;
+
+  // Reveal all elements inside and above the destination immediately so no blank frames appear
+  const targetTop = target.getBoundingClientRect().top + window.scrollY;
+  document.querySelectorAll<HTMLElement>("[data-reveal]").forEach((el) => {
+    const elTop = el.getBoundingClientRect().top + window.scrollY;
+    if (elTop <= targetTop + window.innerHeight) {
+      el.classList.add("is-visible");
+    }
+  });
+
+  target.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 export default function App() {
   const [route, setRoute] = createSignal<"home" | "docs">(
     window.location.pathname.startsWith("/docs") ? "docs" : "home",
   );
+  let lastPathname = window.location.pathname;
 
   const navigate = (next: "home" | "docs", hash?: string) => {
-    const path = next === "docs" ? "/docs" : `/${hash ?? ""}`;
-    if (window.location.pathname + window.location.hash !== path) {
-      window.history.pushState({}, "", path);
+    const targetPath = next === "docs" ? "/docs" : "/";
+    const fullUrl = next === "docs" ? "/docs" : `/${hash ?? ""}`;
+    const routeChanged = route() !== next;
+
+    if (window.location.pathname + window.location.hash !== fullUrl) {
+      window.history.pushState({}, "", fullUrl);
     }
-    setRoute(next);
-    requestAnimationFrame(() => {
-      if (hash) {
-        const target = document.querySelector(hash);
-        if (target) {
-          target.scrollIntoView({ behavior: "smooth" });
-          return;
-        }
+    lastPathname = targetPath;
+
+    if (routeChanged) {
+      setRoute(next);
+    }
+
+    if (hash) {
+      // Wait one frame if switching views so the landing DOM is mounted
+      const runScroll = () => scrollToTarget(hash);
+      if (routeChanged) {
+        requestAnimationFrame(() => requestAnimationFrame(runScroll));
+      } else {
+        runScroll();
       }
+      return;
+    }
+
+    requestAnimationFrame(() => {
       window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
     });
   };
 
   onMount(() => {
+    // Handle initial load with a hash (e.g., /#rings)
+    if (route() === "home" && window.location.hash) {
+      requestAnimationFrame(() => scrollToTarget(window.location.hash));
+    }
+
     const onPop = () => {
-      setRoute(window.location.pathname.startsWith("/docs") ? "docs" : "home");
-      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+      const nextPath = window.location.pathname;
+      const nextRoute: "home" | "docs" = nextPath.startsWith("/docs")
+        ? "docs"
+        : "home";
+      const pathChanged = nextPath !== lastPathname;
+      lastPathname = nextPath;
+
+      setRoute(nextRoute);
+
+      if (window.location.hash) {
+        requestAnimationFrame(() => scrollToTarget(window.location.hash));
+      } else if (pathChanged) {
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+      }
     };
     window.addEventListener("popstate", onPop);
     onCleanup(() => window.removeEventListener("popstate", onPop));

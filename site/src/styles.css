@@ -71,7 +71,7 @@ body {
   color: var(--ink);
   font-size: 16px;
   line-height: 1.6;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 ::selection {
@@ -202,7 +202,7 @@ kbd.kbd-dark {
 }
 
 .nav-wrap.scrolled .navbar {
-  max-width: 860px;
+  max-width: 920px;
   height: 54px;
   padding: 0 10px 0 16px;
   background: rgba(14, 15, 18, 0.92);
@@ -277,7 +277,7 @@ kbd.kbd-dark {
 }
 
 .nav-links a {
-  padding: 6px 10px;
+  padding: 6px 11px;
   border-radius: var(--r-pill);
   white-space: nowrap;
   transition: color 0.18s ease, background 0.18s ease;
@@ -297,6 +297,63 @@ kbd.kbd-dark {
 .nav-wrap.scrolled .nav-links a.active {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.12);
+}
+
+.nav-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.nav-github-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: var(--ink);
+  background: #ffffff;
+  border: 1px solid var(--line-2);
+  box-shadow: 0 1px 2px rgba(19, 19, 22, 0.04);
+  transition:
+    transform 0.2s var(--ease-spring),
+    background 0.22s ease,
+    border-color 0.22s ease,
+    color 0.22s ease;
+}
+
+.nav-github-btn:hover {
+  transform: translateY(-1px);
+  background: var(--card);
+  border-color: rgba(19, 19, 22, 0.22);
+}
+
+.nav-star-icon {
+  color: #f59e0b;
+  transition: transform 0.25s var(--ease-spring);
+}
+
+.nav-github-btn:hover .nav-star-icon {
+  transform: rotate(18deg) scale(1.15);
+}
+
+.nav-wrap.scrolled .nav-github-btn {
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+}
+
+.nav-wrap.scrolled .nav-github-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.26);
 }
 
 .nav-cta-btn {
@@ -1093,6 +1150,7 @@ kbd.kbd-dark {
    ========================================================================== */
 .section {
   padding: 84px 0;
+  scroll-margin-top: 84px;
 }
 
 .section-head {
@@ -2000,6 +2058,7 @@ kbd.kbd-dark {
    ========================================================================== */
 .playground-section {
   padding: 36px 0 84px;
+  scroll-margin-top: 84px;
 }
 
 .playground-strip {
@@ -2532,9 +2591,11 @@ kbd.kbd-dark {
   transition: background 0.16s ease, color 0.16s ease;
 }
 
-.docs-nav a:hover {
+.docs-nav a:hover,
+.docs-nav a.active {
   background: #ffffff;
   color: var(--ink);
+  box-shadow: 0 1px 3px rgba(19, 19, 22, 0.06);
 }
 
 .docs-back-btn {
@@ -2818,6 +2879,14 @@ kbd.kbd-dark {
 
 @media (max-width: 680px) {
   .nav-links {
+    display: none;
+  }
+
+  .nav-github-btn {
+    padding: 0 10px;
+  }
+
+  .nav-github-btn span {
     display: none;
   }
 
