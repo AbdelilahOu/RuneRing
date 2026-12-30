@@ -15,9 +15,9 @@ use dispatch::ToolParams;
 use panels::{
     render_ai_packs_panel, render_clipboard_panel, render_settings_panel,
     render_slice_editor_panel, render_tool_params_panel, ActivePanel, AiPackUiStatus,
-    AiPacksPanelAction, ClipboardPanelAction, SettingsPanelAction, ShortcutCaptureState,
-    SliceEditorAction, SliceEditorState, ToolParamsAction, ToolParamsState, UpdateUiState,
-    SLICE_ICON_PRESETS,
+    AiPacksPanelAction, ClipboardPanelAction, SettingsPanelAction, SettingsTab,
+    ShortcutCaptureState, SliceEditorAction, SliceEditorState, ToolParamsAction, ToolParamsState,
+    UpdateUiState, SLICE_ICON_PRESETS,
 };
 use radial::look_renderer::RadialFxState;
 use radial::{
@@ -532,6 +532,8 @@ struct AppState {
     display_logical_height: Option<f32>,
     category: RingCategory,
     active_panel: ActivePanel,
+    settings_tab: SettingsTab,
+    pending_reshow_at: Option<f64>,
     active_sub_ring: Option<ActiveSubRing>,
     shortcut_capture: ShortcutCaptureState,
     shortcut_inbox: ShortcutInbox,
@@ -708,6 +710,8 @@ impl Default for AppState {
             display_logical_height: None,
             category: RingCategory::Images,
             active_panel: ActivePanel::None,
+            settings_tab: SettingsTab::General,
+            pending_reshow_at: None,
             active_sub_ring: None,
             shortcut_capture: ShortcutCaptureState::Idle,
             shortcut_inbox: Arc::new(Mutex::new(Vec::new())),
@@ -847,7 +851,7 @@ impl AppState {
                     (CANVAS_SIZE, CANVAS_SIZE)
                 }
             }
-            ActivePanel::Settings => (456.0, 684.0),
+            ActivePanel::Settings => (640.0, 448.0),
             ActivePanel::Clipboard => {
                 let h = (180.0 + self.clipboard.entries().len().min(6) as f32 * 52.0)
                     .clamp(260.0, 480.0);
@@ -875,8 +879,15 @@ impl AppState {
     }
 
     pub fn desired_overlay_placement(&self) -> OverlayPlacement {
+        // Settings and other modal sheets ALWAYS open dead-center on screen across all
+        // platforms, independent of the radial ring's configured corner anchor.
+        let effective_position = if self.active_panel != ActivePanel::None {
+            ScreenPosition::Center
+        } else {
+            self.config.position
+        };
         overlay_placement_for(
-            self.config.position,
+            effective_position,
             self.desired_overlay_size(),
             self.display_logical_height,
         )
@@ -921,15 +932,46 @@ impl AppState {
         }
     }
 
+    fn set_active_panel(&mut self, next: ActivePanel, tx: Option<&mut Tx>) {
+        let prev = self.active_panel;
+        if prev == next {
+            return;
+        }
+        self.active_panel = next;
+        let crossing_surface = (prev == ActivePanel::None) != (next == ActivePanel::None);
+        if crossing_surface && !self.headless {
+            if let Ok(guard) = self.handles.lock() {
+                if let Some(ring) = &guard.ring {
+                    // Hide before resizing/repositioning so the compositor never flashes
+                    // the previous surface buffer cropped or displaced at the new anchor.
+                    ring.hide();
+                    ring.resize(self.desired_overlay_size());
+                    ring.set_placement(Some(self.desired_overlay_placement()));
+                }
+            }
+            if next == ActivePanel::None {
+                // Smooth, subtle spring settle-in when returning to the ring.
+                self.bloom.set(0.84);
+                self.bloom.animate_to(1.0, Spring::new(0.20, 0.08), self.now);
+            }
+            let show_at = self.now + 0.028;
+            self.pending_reshow_at = Some(show_at);
+            if let Some(tx_ref) = tx {
+                tx_ref.wake_at(show_at);
+            }
+        } else {
+            self.sync_overlay_size();
+        }
+    }
+
     /// Stepped back navigation shared by Escape and clicking the center hub:
     /// Toast-only -> Dismiss | Panel -> Parent ring -> File context ring -> Starter ring -> Dismiss overlay.
     fn navigate_back_or_dismiss(&mut self, tx: Option<&mut Tx>) {
         if self.active_panel != ActivePanel::None {
             self.shortcut_capture = ShortcutCaptureState::Idle;
             self.hovered_position = None;
-            self.active_panel = ActivePanel::None;
             self.tool_params = None;
-            self.sync_overlay_size();
+            self.set_active_panel(ActivePanel::None, tx);
         } else if self.active_sub_ring.is_some() {
             self.exit_sub_ring();
         } else if self.toast_only_mode {
@@ -1115,6 +1157,7 @@ impl AppState {
                     if let Ok(guard) = self.handles.lock() {
                         if let Some(ring) = &guard.ring {
                             ring.resize(self.desired_overlay_size());
+                            ring.set_placement(Some(self.desired_overlay_placement()));
                             ring.show();
                             ring.request_keys();
                         }
@@ -1184,6 +1227,7 @@ impl AppState {
     fn dismiss(&mut self, tx: Option<&mut Tx>) {
         self.toast_only_mode = false;
         self.hovered_position = None;
+        self.pending_reshow_at = None;
         self.active_panel = ActivePanel::None;
         self.active_sub_ring = None;
         self.tool_params = None;
@@ -1496,31 +1540,31 @@ impl AppState {
         };
         match slice.kind {
             SliceKind::BuiltIn(ToolId::StarterClipboard) => {
+                let mut tx = tx;
                 let opening = self.active_panel != ActivePanel::Clipboard;
-                self.active_panel = if opening {
+                let next = if opening {
                     ActivePanel::Clipboard
                 } else {
                     ActivePanel::None
                 };
-                self.sync_overlay_size();
+                self.set_active_panel(next, tx.as_deref_mut());
                 if opening {
                     Self::request_os_clipboard_capture(tx);
                 }
                 return;
             }
             SliceKind::BuiltIn(ToolId::StarterSettings) => {
-                self.active_panel = if self.active_panel == ActivePanel::Settings {
+                let next = if self.active_panel == ActivePanel::Settings {
                     ActivePanel::None
                 } else {
                     ActivePanel::Settings
                 };
-                self.sync_overlay_size();
+                self.set_active_panel(next, tx);
                 return;
             }
             SliceKind::BuiltIn(ToolId::FilePinToShelf) => {
                 self.shelf.pin_files(&self.files);
-                self.active_panel = ActivePanel::Shelf;
-                self.sync_overlay_size();
+                self.set_active_panel(ActivePanel::Shelf, tx);
                 return;
             }
             SliceKind::BuiltIn(tool @ (ToolId::FileMove | ToolId::FileCopy)) => {
@@ -1820,8 +1864,16 @@ impl AppState {
         }
     }
 
-    fn handle_settings_action(&mut self, action: SettingsPanelAction, _tx: Option<&mut Tx>) {
+    fn handle_settings_action(&mut self, action: SettingsPanelAction, tx: Option<&mut Tx>) {
         match action {
+            SettingsPanelAction::SelectTab(tab) => {
+                self.shortcut_capture = ShortcutCaptureState::Idle;
+                self.hovered_position = None;
+                self.settings_tab = tab;
+                if tab == SettingsTab::AiPacks {
+                    self.refresh_ai_pack_statuses();
+                }
+            }
             SettingsPanelAction::SetStyle(style) => {
                 self.look.style = style;
                 self.persist_rings_config_async();
@@ -1887,8 +1939,7 @@ impl AppState {
             SettingsPanelAction::Close => {
                 self.shortcut_capture = ShortcutCaptureState::Idle;
                 self.hovered_position = None;
-                self.active_panel = ActivePanel::None;
-                self.sync_overlay_size();
+                self.set_active_panel(ActivePanel::None, tx);
             }
         }
     }
@@ -2680,6 +2731,22 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     s.now = now;
     let mut changed = !s.bloom.is_settled(now) || !s.bulge.is_settled(now);
+    if let Some(show_at) = s.pending_reshow_at {
+        if now >= show_at {
+            s.pending_reshow_at = None;
+            if s.phase != OverlayPhase::Hidden {
+                if let Ok(guard) = s.handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.show();
+                        ring.request_keys();
+                    }
+                }
+            }
+            changed = true;
+        } else {
+            tx.wake_at(show_at);
+        }
+    }
     if s.drain_job_completions(Some(tx)) {
         changed = true;
     }
@@ -2782,7 +2849,9 @@ fn on_displays(s: &mut AppState, _ev: &DisplayEvent, displays: &[Display], _tx: 
         .or_else(|| displays.first());
     if let Some(d) = target {
         let scale = (d.scale as f32).max(1.0);
-        let logical_h = d.size.1 as f32 / scale;
+        let (_, (_, work_h_px)) = d.work_area();
+        let raw_h = if work_h_px > 0 { work_h_px } else { d.size.1 };
+        let logical_h = raw_h as f32 / scale;
         if logical_h.is_finite() && logical_h > 0.0 {
             s.display_logical_height = Some(logical_h);
             s.sync_overlay_size();
@@ -2867,6 +2936,7 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         }
         ActivePanel::Settings => {
             let panel = render_settings_panel(
+                s.settings_tab,
                 s.look,
                 s.config.position,
                 s.hovered_position,
@@ -2875,8 +2945,19 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                 &s.shortcut_capture,
                 s.config.auto_check_updates,
                 &s.update_state,
+                &s.config,
+                &s.slice_editor,
+                &s.ai_pack_statuses,
+                get_slice_label_edit_mut,
+                get_slice_cmd_edit_mut,
                 |state: &mut AppState, act, tx| {
                     state.handle_settings_action(act, Some(tx));
+                },
+                |state: &mut AppState, act| {
+                    state.handle_slice_editor_action(act);
+                },
+                |state: &mut AppState, act| {
+                    state.handle_ai_packs_action(act);
                 },
             );
             return el()
@@ -4284,9 +4365,20 @@ mod tests {
         assert_eq!(state.desired_overlay_size(), (340.0, 48.0));
         state.toast_only_mode = false;
 
-        // ActivePanel::Settings -> 456x684 (Style, Material, Accent, Position, Shortcut, Updates).
+        // ActivePanel::Settings -> 640x448 Cap-style sidebar window, always centered.
+        state.config.position = ScreenPosition::TopRight;
+        state.display_logical_height = Some(900.0);
         state.active_panel = ActivePanel::Settings;
-        assert_eq!(state.desired_overlay_size(), (456.0, 684.0));
+        assert_eq!(state.desired_overlay_size(), (640.0, 448.0));
+        assert_eq!(
+            state.desired_overlay_placement(),
+            OverlayPlacement::Edge {
+                edge: ScreenEdge::Top,
+                margin: 226.0,
+                align: Align::Center,
+                inset: 0.0,
+            }
+        );
 
         // ActivePanel::ToolParams -> 436x410.
         state.active_panel = ActivePanel::ToolParams;

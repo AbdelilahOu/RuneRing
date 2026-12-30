@@ -72,6 +72,7 @@ pub struct RadialRenderParams<'a> {
     pub bloom: f32,
     #[allow(dead_code)]
     pub bulge: f32,
+    #[allow(dead_code)]
     pub bulge_angle: Option<f32>,
     pub toast: Option<ToastViewData<'a>>,
     pub busy_label: Option<&'a str>,
@@ -604,14 +605,130 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
 /// like part of the same optical glass lens rather than an opaque black plug.
 fn hub_alpha(material: RingMaterial, bloom_alpha: f32) -> f32 {
     let base = match material {
-        RingMaterial::Clear => 0.42,
-        RingMaterial::Frosted => 0.74,
+        RingMaterial::Clear => 0.44,
+        RingMaterial::Frosted => 0.78,
         RingMaterial::Solid => 0.95,
     };
     base * bloom_alpha
 }
 
-/// Builds the GPU vector `Shape` for the ring body, dividers, active wedge, and rim highlights.
+fn push_fillet_arc(
+    pts: &mut Vec<[f32; 2]>,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    segs: usize,
+) {
+    let steps = segs.max(2);
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let a = a0 + (a1 - a0) * t;
+        let (s, c) = a.sin_cos();
+        pts.push([cx + r * c, cy + r * s]);
+    }
+}
+
+/// Builds a C1-continuous rounded annular sector ("floating petal") with exact
+/// parallel straight radial edges inset by `gap_px * 0.5` from `a0` and `a1`,
+/// and circular corner fillets of radius `corner_r` at all 4 vertices.
+#[allow(clippy::too_many_arguments)]
+fn rounded_sector_polygon(
+    center: [f32; 2],
+    a0: f32,
+    a1: f32,
+    r_in: f32,
+    r_out: f32,
+    gap_px: f32,
+    corner_r: f32,
+    arc_steps: usize,
+) -> Vec<[f32; 2]> {
+    let span = (a1 - a0).max(0.05);
+    let thickness = (r_out - r_in).max(2.0);
+    let half_gap = (gap_px * 0.5).max(0.0);
+
+    // Clamp corner radius so fillets never overlap along thickness or inner chord.
+    let mut cr = corner_r.clamp(1.0, thickness * 0.42);
+    let max_inner_d = (r_in + cr) * (span * 0.46).sin();
+    if half_gap + cr > max_inner_d {
+        cr = (max_inner_d - half_gap).clamp(1.0, cr);
+    }
+
+    let d = half_gap + cr;
+    let r_out_c = (r_out - cr).max(r_in + 0.5);
+    let r_in_c = (r_in + cr).min(r_out - 0.5);
+
+    let out_inset = (d / r_out_c).clamp(0.0, 0.92).asin();
+    let in_inset = (d / r_in_c).clamp(0.0, 0.92).asin();
+
+    let mut a_out_l = a0 + out_inset;
+    let mut a_out_r = a1 - out_inset;
+    if a_out_l > a_out_r {
+        let mid = (a0 + a1) * 0.5;
+        a_out_l = mid;
+        a_out_r = mid;
+    }
+
+    let mut a_in_l = a0 + in_inset;
+    let mut a_in_r = a1 - in_inset;
+    if a_in_l > a_in_r {
+        let mid = (a0 + a1) * 0.5;
+        a_in_l = mid;
+        a_in_r = mid;
+    }
+
+    let c_out_l = [
+        center[0] + r_out_c * a_out_l.cos(),
+        center[1] + r_out_c * a_out_l.sin(),
+    ];
+    let c_out_r = [
+        center[0] + r_out_c * a_out_r.cos(),
+        center[1] + r_out_c * a_out_r.sin(),
+    ];
+    let c_in_r = [
+        center[0] + r_in_c * a_in_r.cos(),
+        center[1] + r_in_c * a_in_r.sin(),
+    ];
+    let c_in_l = [
+        center[0] + r_in_c * a_in_l.cos(),
+        center[1] + r_in_c * a_in_l.sin(),
+    ];
+
+    let mut pts = Vec::with_capacity(arc_steps * 2 + 28);
+    // 1. Outer-left corner fillet: left radial edge normal -> outer arc
+    push_fillet_arc(&mut pts, c_out_l[0], c_out_l[1], cr, a0 - FRAC_PI_2, a_out_l, 6);
+    // 2. Outer circular arc
+    push_fillet_arc(&mut pts, center[0], center[1], r_out, a_out_l, a_out_r, arc_steps);
+    // 3. Outer-right corner fillet: outer arc -> right radial edge normal
+    push_fillet_arc(&mut pts, c_out_r[0], c_out_r[1], cr, a_out_r, a1 + FRAC_PI_2, 6);
+    // 4. Inner-right corner fillet: right radial edge normal -> inner arc
+    push_fillet_arc(
+        &mut pts,
+        c_in_r[0],
+        c_in_r[1],
+        cr,
+        a1 + FRAC_PI_2,
+        a_in_r + std::f32::consts::PI,
+        6,
+    );
+    // 5. Inner circular arc (reversed)
+    push_fillet_arc(&mut pts, center[0], center[1], r_in, a_in_r, a_in_l, (arc_steps / 2).max(6));
+    // 6. Inner-left corner fillet: inner arc -> left radial edge normal
+    push_fillet_arc(
+        &mut pts,
+        c_in_l[0],
+        c_in_l[1],
+        cr,
+        a_in_l + std::f32::consts::PI,
+        a0 + 3.0 * FRAC_PI_2,
+        6,
+    );
+
+    pts
+}
+
+/// Builds the GPU vector `Shape` for the segmented floating-petal ring and detached center hub.
 pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
     let geo = p.geometry.scaled(p.bloom);
     let center = p.center;
@@ -625,81 +742,64 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
     let n = p.slices.len();
     let drop_active = matches!(p.phase, OverlayPhase::DropTargetActive);
 
+    // Detached center circle + floating rounded-corner sector petals with real gaps.
+    let hub_r = (geo.inner_radius - 3.2 * p.bloom).max(4.0);
+    let petal_in = geo.inner_radius + 3.0 * p.bloom;
+    let petal_out = geo.outer_radius;
+    let gap_px = if n >= 7 {
+        5.0 * p.bloom
+    } else {
+        6.5 * p.bloom
+    };
+    let corner_r = if n >= 7 {
+        7.0 * p.bloom
+    } else {
+        9.5 * p.bloom
+    };
+
     let mut shape = Shape::new();
 
     match p.look.style {
         RingStyle::Ring => {
-            // Neutral iOS frosted smoky charcoal wheel body (~75% opacity in Frosted, zero blue cast).
-            let outer = geo.circle_polygon(center, geo.outer_radius, 88);
-            let inner = geo.circle_polygon(center, geo.inner_radius, 60);
-            let body_path = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
-            let inner_t = (geo.inner_radius / geo.outer_radius.max(1.0)).clamp(0.1, 0.85);
-            let body_grad = ShapeGradient::radial(
-                center,
-                geo.outer_radius.max(4.0),
-                [
-                    (inner_t, Color::srgb(0x1C1C1F).alpha(mat_alpha)),
-                    (
-                        inner_t + (1.0 - inner_t) * 0.55,
-                        Color::srgb(0x252528).alpha(mat_alpha),
-                    ),
-                    (
-                        1.0,
-                        Color::srgb(0x1A1A1D).alpha((mat_alpha + 0.03).min(0.96)),
-                    ),
-                ],
-            );
-            shape = shape.fill_path_gradient_with(&body_path, FillRule::EvenOdd, body_grad);
-
-            // Crisp 0.75px hairline sector dividers.
+            // Detached frosted obsidian rounded petals with crisp specular borders.
             for i in 0..n {
-                let Some((a0, _)) = RadialGeometry::sector_angles(i, n) else {
+                let Some((a0, a1)) = RadialGeometry::sector_angles(i, n) else {
                     continue;
                 };
-                let (s, c) = a0.sin_cos();
-                let p0 = [
-                    center[0] + (geo.inner_radius + 1.5) * c,
-                    center[1] + (geo.inner_radius + 1.5) * s,
-                ];
-                let p1 = [
-                    center[0] + (geo.outer_radius - 1.2) * c,
-                    center[1] + (geo.outer_radius - 1.2) * s,
-                ];
-                shape = shape.segment(
-                    p0,
-                    p1,
-                    0.75,
-                    LineCap::Butt,
-                    Color::WHITE.alpha(0.10 * alpha),
+                let is_hovered = p.hovered == Some(i);
+                let petal = rounded_sector_polygon(
+                    center, a0, a1, petal_in, petal_out, gap_px, corner_r, 18,
                 );
-            }
+                let petal_path = push_closed_contour(Path::new(), &petal);
 
-            // Luminous hovered wedge strictly clipped inside the wheel contour.
-            if let Some(idx) = p.hovered {
-                if let Some((a0, a1)) = RadialGeometry::sector_angles(idx, n) {
-                    let gap_rad = 0.008_f32;
-                    let mid_a = (a0 + a1) * 0.5;
-                    let (ms, mc) = mid_a.sin_cos();
-                    let wedge = geo.sector_wedge_polygon(
-                        center,
-                        a0 + gap_rad,
-                        a1 - gap_rad,
-                        geo.inner_radius + 1.5,
-                        geo.outer_radius - 1.0,
-                        20,
-                    );
-                    let wedge_path = push_closed_contour(Path::new(), &wedge);
-                    let focus_r = geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.72;
+                let mid_a = (a0 + a1) * 0.5;
+                let (ms, mc) = mid_a.sin_cos();
+                let p_out = [center[0] + petal_out * mc, center[1] + petal_out * ms];
+                let p_in = [center[0] + petal_in * mc, center[1] + petal_in * ms];
+
+                // Base dark obsidian frosted petal fill.
+                let base_grad = ShapeGradient::linear(
+                    p_out,
+                    p_in,
+                    [
+                        (0.0, Color::srgb(0x262629).alpha(mat_alpha)),
+                        (1.0, Color::srgb(0x19191C).alpha((mat_alpha + 0.03).min(0.96))),
+                    ],
+                );
+                shape = shape.fill_path_gradient_with(&petal_path, FillRule::EvenOdd, base_grad);
+
+                // Luminous hovered petal tint strictly inside the rounded petal silhouette.
+                if is_hovered {
+                    let focus_r = petal_in + (petal_out - petal_in) * 0.68;
                     let focus = [center[0] + focus_r * mc, center[1] + focus_r * ms];
                     let (w0, w1, w2) = if neutral_white_accent {
-                        // Velvety frosted-white elevation lift (no harsh blowout, zero blue).
-                        (0.22 * alpha, 0.13 * alpha, 0.06 * alpha)
+                        (0.24 * alpha, 0.14 * alpha, 0.07 * alpha)
                     } else {
-                        (0.44 * alpha, 0.22 * alpha, 0.10 * alpha)
+                        (0.46 * alpha, 0.24 * alpha, 0.12 * alpha)
                     };
-                    let wedge_grad = ShapeGradient::radial(
+                    let hover_grad = ShapeGradient::radial(
                         focus,
-                        (geo.outer_radius - geo.inner_radius).max(8.0) * 1.15,
+                        (petal_out - petal_in).max(8.0) * 1.2,
                         [
                             (0.0, accent.alpha(w0)),
                             (0.55, accent.alpha(w1)),
@@ -707,111 +807,37 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                         ],
                     );
                     shape =
-                        shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, wedge_grad);
-
-                    // Crisp inner specular highlight arc across the outer band of the active wedge.
-                    let sheen_wedge = geo.sector_wedge_polygon(
-                        center,
-                        a0 + gap_rad * 1.8,
-                        a1 - gap_rad * 1.8,
-                        geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.62,
-                        geo.outer_radius - 2.6,
-                        16,
-                    );
-                    shape = shape.fill(sheen_wedge, Color::WHITE.alpha(0.08 * alpha));
-
-                    // Luminous outer and inner accent rim arcs strictly inside the wedge.
-                    let outer_arc = geo.arc_polyline(
-                        center,
-                        a0 + gap_rad * 1.4,
-                        a1 - gap_rad * 1.4,
-                        geo.outer_radius - 1.6,
-                        20,
-                    );
-                    shape = shape.stroke_with(
-                        outer_arc,
-                        false,
-                        if neutral_white_accent { 2.0 } else { 2.5 },
-                        LineCap::Round,
-                        accent.alpha(if neutral_white_accent {
-                            0.78 * alpha
-                        } else {
-                            0.96 * alpha
-                        }),
-                    );
-
-                    let inner_arc = geo.arc_polyline(
-                        center,
-                        a0 + gap_rad * 2.0,
-                        a1 - gap_rad * 2.0,
-                        geo.inner_radius + 2.4,
-                        14,
-                    );
-                    shape = shape.stroke_with(
-                        inner_arc,
-                        false,
-                        1.4,
-                        LineCap::Round,
-                        accent.alpha(if neutral_white_accent {
-                            0.48 * alpha
-                        } else {
-                            0.72 * alpha
-                        }),
-                    );
+                        shape.fill_path_gradient_with(&petal_path, FillRule::EvenOdd, hover_grad);
                 }
+
+                // Crisp petal border (accent highlight on hover or drop target).
+                let border_color = if drop_active {
+                    accent.alpha(0.92 * alpha)
+                } else if is_hovered {
+                    accent.alpha(if neutral_white_accent {
+                        0.72 * alpha
+                    } else {
+                        0.92 * alpha
+                    })
+                } else {
+                    Color::WHITE.alpha((rim_alpha + 0.02).min(0.26))
+                };
+                let border_w = if drop_active {
+                    1.9
+                } else if is_hovered {
+                    1.6
+                } else {
+                    1.0
+                };
+                shape = shape.stroke_with(petal, true, border_w, LineCap::Round, border_color);
             }
 
-            // Crisp iOS frosted-capsule silver-white outer rim + top/bottom specular catch-lights.
-            let rim_color = if drop_active {
-                accent.alpha(0.92 * alpha)
-            } else {
-                Color::WHITE.alpha(0.19 * alpha)
-            };
-            shape = shape.stroke_with(
-                outer,
-                true,
-                if drop_active { 2.2 } else { 1.05 },
-                LineCap::Round,
-                rim_color,
-            );
-            let bevel_arc = geo.arc_polyline(
-                center,
-                -FRAC_PI_2 - 1.15,
-                -FRAC_PI_2 + 0.85,
-                geo.outer_radius - 0.6,
-                28,
-            );
-            shape = shape.stroke_with(
-                bevel_arc,
-                false,
-                1.35,
-                LineCap::Round,
-                Color::WHITE.alpha(0.32 * alpha),
-            );
-            let bottom_bevel = geo.arc_polyline(
-                center,
-                FRAC_PI_2 - 0.95,
-                FRAC_PI_2 + 0.95,
-                geo.outer_radius - 0.6,
-                20,
-            );
-            shape = shape.stroke_with(
-                bottom_bevel,
-                false,
-                1.05,
-                LineCap::Round,
-                Color::WHITE.alpha(0.14 * alpha),
-            );
-
-            // Neutral smoky frosted inner hub with crisp 1px silver-white specular rim.
-            let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
+            // Detached frosted inner center circle with crisp 1px specular rim.
+            let hub = geo.circle_polygon(center, hub_r, 60);
             let hub_path = push_closed_contour(Path::new(), &hub);
             let hub_grad = ShapeGradient::radial(
-                [
-                    center[0] - geo.inner_radius * 0.22,
-                    center[1] - geo.inner_radius * 0.22,
-                ],
-                (geo.inner_radius * 1.35).max(4.0),
+                [center[0] - hub_r * 0.22, center[1] - hub_r * 0.22],
+                (hub_r * 1.35).max(4.0),
                 [
                     (0.0, OBSIDIAN_MID.alpha(center_hub_alpha)),
                     (1.0, OBSIDIAN_DEEP.alpha(center_hub_alpha)),
@@ -821,314 +847,168 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
             shape = shape.stroke_with(
                 hub,
                 true,
-                1.0,
+                1.05,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha + 0.04).min(0.28)),
+                if drop_active {
+                    accent.alpha(0.88 * alpha)
+                } else {
+                    Color::WHITE.alpha((rim_alpha + 0.05).min(0.30))
+                },
             );
             let hub_spec = geo.arc_polyline(
                 center,
                 -FRAC_PI_2 - 0.95,
                 -FRAC_PI_2 + 0.65,
-                geo.inner_radius - 0.8,
+                hub_r - 0.4,
                 18,
             );
             shape = shape.stroke_with(
                 hub_spec,
                 false,
-                1.15,
+                1.1,
                 LineCap::Round,
-                Color::WHITE.alpha(0.30 * alpha),
+                Color::WHITE.alpha(0.28 * alpha),
             );
         }
 
         RingStyle::Glass => {
-            // Optical Liquid Glass wheel: 3-stop radial Fresnel glass depth + dual specular caustics
-            // strictly inside the rim (zero outer shadows, zero center glow).
-            let outer = geo.circle_polygon(center, geo.outer_radius, 88);
-            let inner = geo.circle_polygon(center, geo.inner_radius, 60);
-            let body = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
-            let inner_t = (geo.inner_radius / geo.outer_radius.max(1.0)).clamp(0.1, 0.85);
-            let glass_alpha = mat_alpha;
-            // Subtle luminous inner Fresnel highlight: Color::WHITE.alpha(0.08) blended over dark obsidian.
+            // Optical Liquid Glass floating rounded petals with Fresnel sheen and crisp specular rim.
             let inner_fresnel = Color {
-                r: OBSIDIAN_MID.r * 0.92 + 0.08,
-                g: OBSIDIAN_MID.g * 0.92 + 0.08,
-                b: OBSIDIAN_MID.b * 0.92 + 0.08,
-                a: glass_alpha,
+                r: OBSIDIAN_MID.r * 0.90 + 0.10,
+                g: OBSIDIAN_MID.g * 0.90 + 0.10,
+                b: OBSIDIAN_MID.b * 0.90 + 0.10,
+                a: mat_alpha,
             };
-            let body_grad = ShapeGradient::radial(
-                center,
-                geo.outer_radius.max(4.0),
-                [
-                    (inner_t, inner_fresnel),
-                    (
-                        inner_t + (1.0 - inner_t) * 0.50,
-                        OBSIDIAN_MID.alpha((glass_alpha * 0.88).min(0.95)),
-                    ),
-                    (1.0, OBSIDIAN_ELEVATED.alpha((glass_alpha * 1.05).min(0.96))),
-                ],
-            );
-            shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
 
-            // Subtle 0.75px glass radial dividers.
             for i in 0..n {
-                let Some((a0, _)) = RadialGeometry::sector_angles(i, n) else {
+                let Some((a0, a1)) = RadialGeometry::sector_angles(i, n) else {
                     continue;
                 };
-                let (s, c) = a0.sin_cos();
-                let p0 = [
-                    center[0] + (geo.inner_radius + 3.5) * c,
-                    center[1] + (geo.inner_radius + 3.5) * s,
-                ];
-                let p1 = [
-                    center[0] + (geo.outer_radius - 1.5) * c,
-                    center[1] + (geo.outer_radius - 1.5) * s,
-                ];
-                shape = shape.segment(
-                    p0,
-                    p1,
-                    0.75,
-                    LineCap::Butt,
-                    Color::WHITE.alpha(0.11 * alpha),
+                let is_hovered = p.hovered == Some(i);
+                let petal = rounded_sector_polygon(
+                    center, a0, a1, petal_in, petal_out, gap_px, corner_r, 18,
                 );
-            }
+                let petal_path = push_closed_contour(Path::new(), &petal);
 
-            // Glossy accent active sector with directional glass sheen highlight.
-            if let Some(idx) = p.hovered {
-                if let Some((a0, a1)) = RadialGeometry::sector_angles(idx, n) {
-                    let wedge = geo.sector_wedge_polygon(
-                        center,
-                        a0 + 0.010,
-                        a1 - 0.010,
-                        geo.inner_radius + 3.0,
-                        geo.outer_radius - 1.5,
-                        20,
-                    );
-                    let wedge_path = push_closed_contour(Path::new(), &wedge);
-                    let mid_a = (a0 + a1) * 0.5;
-                    let (ms, mc) = mid_a.sin_cos();
-                    let p_out = [
-                        center[0] + geo.outer_radius * mc,
-                        center[1] + geo.outer_radius * ms,
-                    ];
-                    let p_in = [
-                        center[0] + geo.inner_radius * mc,
-                        center[1] + geo.inner_radius * ms,
-                    ];
+                let mid_a = (a0 + a1) * 0.5;
+                let (ms, mc) = mid_a.sin_cos();
+                let p_out = [center[0] + petal_out * mc, center[1] + petal_out * ms];
+                let p_in = [center[0] + petal_in * mc, center[1] + petal_in * ms];
+
+                let glass_grad = ShapeGradient::linear(
+                    p_out,
+                    p_in,
+                    [
+                        (0.0, OBSIDIAN_ELEVATED.alpha((mat_alpha * 1.04).min(0.95))),
+                        (0.5, OBSIDIAN_MID.alpha((mat_alpha * 0.86).min(0.92))),
+                        (1.0, inner_fresnel),
+                    ],
+                );
+                shape = shape.fill_path_gradient_with(&petal_path, FillRule::EvenOdd, glass_grad);
+
+                if is_hovered {
                     let active_grad = ShapeGradient::linear(
                         p_out,
                         p_in,
                         [
-                            (0.0, accent.alpha(0.50 * alpha)),
+                            (0.0, accent.alpha(0.52 * alpha)),
                             (0.55, accent.alpha(0.32 * alpha)),
-                            (1.0, accent.alpha(0.18 * alpha)),
+                            (1.0, accent.alpha(0.16 * alpha)),
                         ],
                     );
                     shape =
-                        shape.fill_path_gradient_with(&wedge_path, FillRule::EvenOdd, active_grad);
-
-                    // Directional glass sheen highlight across the upper arc of the active sector.
-                    let sheen = geo.sector_wedge_polygon(
-                        center,
-                        a0 + 0.020,
-                        a1 - 0.020,
-                        geo.inner_radius + (geo.outer_radius - geo.inner_radius) * 0.54,
-                        geo.outer_radius - 2.6,
-                        18,
-                    );
-                    let sheen_path = push_closed_contour(Path::new(), &sheen);
-                    let sheen_grad = ShapeGradient::linear(
-                        p_out,
-                        p_in,
-                        [
-                            (0.0, Color::WHITE.alpha(0.22 * alpha)),
-                            (0.55, Color::WHITE.alpha(0.06 * alpha)),
-                            (1.0, Color::TRANSPARENT),
-                        ],
-                    );
-                    shape =
-                        shape.fill_path_gradient_with(&sheen_path, FillRule::EvenOdd, sheen_grad);
-
-                    let hi_arc = geo.arc_polyline(
-                        center,
-                        a0 + 0.014,
-                        a1 - 0.014,
-                        geo.outer_radius - 1.4,
-                        20,
-                    );
-                    shape = shape.stroke_with(
-                        hi_arc,
-                        false,
-                        2.5,
-                        LineCap::Round,
-                        accent.alpha(0.96 * alpha),
-                    );
+                        shape.fill_path_gradient_with(&petal_path, FillRule::EvenOdd, active_grad);
                 }
+
+                // Glass rim around each petal.
+                let rim_color = if drop_active {
+                    accent.alpha(0.92 * alpha)
+                } else if is_hovered {
+                    accent.alpha(0.94 * alpha)
+                } else {
+                    Color::WHITE.alpha((rim_alpha + 0.06).min(0.34))
+                };
+                shape = shape.stroke_with(
+                    petal,
+                    true,
+                    if is_hovered || drop_active { 1.75 } else { 1.05 },
+                    LineCap::Round,
+                    rim_color,
+                );
             }
 
-            // Crisp outer glass rim + dual specular glass caustics strictly inside the rim.
-            shape = shape.stroke_with(
-                outer,
-                true,
-                if drop_active { 2.2 } else { 1.0 },
-                LineCap::Round,
-                if drop_active {
-                    accent.alpha(0.92 * alpha)
-                } else {
-                    Color::WHITE.alpha(rim_alpha)
-                },
-            );
-            // Top-left bright specular bevel arc (-150° .. -35°).
-            let top_spec = geo.arc_polyline(
-                center,
-                (-150.0_f32).to_radians(),
-                (-35.0_f32).to_radians(),
-                geo.outer_radius - 0.7,
-                28,
-            );
-            shape = shape.stroke_with(
-                top_spec,
-                false,
-                1.0,
-                LineCap::Round,
-                Color::WHITE.alpha(0.48 * alpha),
-            );
-            // Subtle bottom-right counter-reflection caustic (+35° .. +125°).
-            let bottom_spec = geo.arc_polyline(
-                center,
-                35.0_f32.to_radians(),
-                125.0_f32.to_radians(),
-                geo.outer_radius - 0.7,
-                22,
-            );
-            shape = shape.stroke_with(
-                bottom_spec,
-                false,
-                1.0,
-                LineCap::Round,
-                Color::WHITE.alpha(0.18 * alpha),
-            );
-
-            // Translucent center hub scaling with material + razor-clean 1.0px hairline border (NO center glow).
-            let hub_fill = geo.circle_polygon(center, geo.inner_radius, 64);
-            let hub_path = push_closed_contour(Path::new(), &hub_fill);
+            // Detached translucent glass center circle.
+            let hub = geo.circle_polygon(center, hub_r, 64);
+            let hub_path = push_closed_contour(Path::new(), &hub);
             let hub_grad = ShapeGradient::radial(
+                [center[0] - hub_r * 0.2, center[1] - hub_r * 0.2],
+                (hub_r * 1.3).max(4.0),
                 [
-                    center[0] - geo.inner_radius * 0.2,
-                    center[1] - geo.inner_radius * 0.2,
-                ],
-                (geo.inner_radius * 1.3).max(4.0),
-                [
-                    (0.0, Color::srgb(0x242426).alpha(center_hub_alpha)),
+                    (0.0, Color::srgb(0x28282B).alpha(center_hub_alpha)),
                     (1.0, OBSIDIAN_DEEP.alpha(center_hub_alpha)),
                 ],
             );
             shape = shape.fill_path_gradient_with(&hub_path, FillRule::EvenOdd, hub_grad);
             shape = shape.stroke_with(
-                inner,
+                hub,
                 true,
-                1.0,
+                1.05,
                 LineCap::Round,
-                Color::WHITE.alpha((rim_alpha * 0.65).min(0.28)),
+                Color::WHITE.alpha((rim_alpha * 0.78).min(0.32)),
             );
         }
 
         RingStyle::Mono => {
-            // Ultra-clean matte neutral graphite divider-free wheel (ZERO outer shadow).
-            let outer = geo.circle_polygon(center, geo.outer_radius, 88);
-            let inner = geo.circle_polygon(center, geo.inner_radius, 60);
-            let body = push_closed_contour(push_closed_contour(Path::new(), &outer), &inner);
-            let inner_t = (geo.inner_radius / geo.outer_radius.max(1.0)).clamp(0.1, 0.85);
-            let body_grad = ShapeGradient::radial(
-                center,
-                geo.outer_radius.max(4.0),
-                [
-                    (inner_t, OBSIDIAN_MID.alpha((mat_alpha + 0.06).min(0.95))),
-                    (1.0, OBSIDIAN_DEEP.alpha((mat_alpha + 0.08).min(0.96))),
-                ],
-            );
-            shape = shape.fill_path_gradient_with(&body, FillRule::EvenOdd, body_grad);
+            // Minimalist matte graphite floating rounded petals with titanium hairline rims.
+            for i in 0..n {
+                let Some((a0, a1)) = RadialGeometry::sector_angles(i, n) else {
+                    continue;
+                };
+                let is_hovered = p.hovered == Some(i);
+                let petal = rounded_sector_polygon(
+                    center, a0, a1, petal_in, petal_out, gap_px, corner_r, 18,
+                );
+                let petal_path = push_closed_contour(Path::new(), &petal);
 
-            // Subtle tonal highlight wedge on hovered sector (divider-free).
-            if let Some(idx) = p.hovered {
-                if let Some((a0, a1)) = RadialGeometry::sector_angles(idx, n) {
-                    let wedge = geo.sector_wedge_polygon(
-                        center,
-                        a0,
-                        a1,
-                        geo.inner_radius + 1.0,
-                        geo.outer_radius - 1.0,
-                        18,
-                    );
-                    shape = shape.fill(wedge, Color::WHITE.alpha(0.06 * alpha));
-                }
-            }
-
-            // Razor-sharp 1px neutral titanium silver outer rim.
-            shape = shape.stroke_with(
-                outer,
-                true,
-                if drop_active { 2.0 } else { 1.0 },
-                LineCap::Round,
-                if drop_active {
-                    accent.alpha(0.92 * alpha)
+                let fill_color = if is_hovered {
+                    Color::srgb(0x2C2C30).alpha((mat_alpha + 0.10).min(0.97))
                 } else {
-                    Color::srgb(0xE5E5EA).alpha(0.24 * alpha)
-                },
-            );
+                    OBSIDIAN_DEEP.alpha((mat_alpha + 0.06).min(0.95))
+                };
+                shape = shape.fill_path_with(&petal_path, FillRule::EvenOdd, fill_color);
 
-            // Crisp precision radial tick indicator on the outer rim tracking the hovered angle.
-            let tick_angle = p
-                .hovered
-                .and_then(|idx| RadialGeometry::sector_mid_angle(idx, n))
-                .or(p.bulge_angle);
-            if let Some(angle) = tick_angle {
-                let (sin, cos) = angle.sin_cos();
-                let r0 = geo.outer_radius - 11.0 * p.bloom;
-                let r1 = geo.outer_radius - 0.5 * p.bloom;
-                let p0 = [center[0] + r0 * cos, center[1] + r0 * sin];
-                let p1 = [center[0] + r1 * cos, center[1] + r1 * sin];
-                shape = shape.segment(
-                    p0,
-                    p1,
-                    2.2,
-                    LineCap::Round,
-                    LABEL_PRIMARY.alpha(0.96 * alpha),
-                );
-
-                // Precision rim arc framing the tick.
-                let rim_arc = geo.arc_polyline(
-                    center,
-                    angle - 0.14,
-                    angle + 0.14,
-                    geo.outer_radius - 0.4,
-                    14,
-                );
+                let border_color = if drop_active {
+                    accent.alpha(0.92 * alpha)
+                } else if is_hovered {
+                    LABEL_PRIMARY.alpha(0.86 * alpha)
+                } else {
+                    Color::srgb(0xE5E5EA).alpha(0.22 * alpha)
+                };
                 shape = shape.stroke_with(
-                    rim_arc,
-                    false,
-                    1.6,
+                    petal,
+                    true,
+                    if is_hovered || drop_active { 1.5 } else { 1.0 },
                     LineCap::Round,
-                    LABEL_PRIMARY.alpha(0.84 * alpha),
+                    border_color,
                 );
             }
 
-            // Matte obsidian center hub with razor-sharp 1px neutral silver rim.
-            let hub = geo.circle_polygon(center, geo.inner_radius - 0.8, 60);
+            // Detached matte obsidian center circle.
+            let hub = geo.circle_polygon(center, hub_r, 60);
             shape = shape.fill(hub.clone(), OBSIDIAN_DEEP.alpha(center_hub_alpha));
             shape = shape.stroke_with(
                 hub,
                 true,
                 1.0,
                 LineCap::Round,
-                Color::srgb(0xE5E5EA).alpha(0.18 * alpha),
+                Color::srgb(0xE5E5EA).alpha(0.22 * alpha),
             );
         }
     }
 
-    // Smooth rotating inner-ring loading indicator along the center hub rim while background jobs run.
+    // Smooth rotating loading indicator along the detached center hub rim while background jobs run.
     if let Some(spin_angle) = p.loading_angle {
-        let spinner_r = geo.inner_radius - 0.8;
+        let spinner_r = hub_r;
         if spinner_r > 4.0 && alpha > 0.05 {
             let spinner_color = if p.look.style == RingStyle::Mono {
                 LABEL_PRIMARY

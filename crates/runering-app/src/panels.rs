@@ -199,16 +199,70 @@ pub fn shortcut_keycaps(normalized: &str) -> Vec<String> {
         .collect()
 }
 
+/// Sidebar tabs inside the Cap-style Ring Settings window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Appearance,
+    Slices,
+    AiPacks,
+    Updates,
+}
+
+impl SettingsTab {
+    pub const ALL: [Self; 5] = [
+        Self::General,
+        Self::Appearance,
+        Self::Slices,
+        Self::AiPacks,
+        Self::Updates,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Slices => "Slices",
+            Self::AiPacks => "Local AI",
+            Self::Updates => "Updates",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::General => "Ring anchor & global shortcut",
+            Self::Appearance => "Style, material & accent color",
+            Self::Slices => "Manage slices in rings.toml",
+            Self::AiPacks => "Optional on-device ONNX models",
+            Self::Updates => "Version & automatic updates",
+        }
+    }
+
+    pub fn icon_name(self) -> &'static str {
+        match self {
+            Self::General => "settings",
+            Self::Appearance => "star",
+            Self::Slices => "organize",
+            Self::AiPacks => "cutout",
+            Self::Updates => "convert",
+        }
+    }
+}
+
 /// Interactive actions emitted by the Ring Settings panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPanelAction {
+    SelectTab(SettingsTab),
     SetStyle(RingStyle),
     SetMaterial(RingMaterial),
     SetAccent(AccentColor),
     SetPosition(ScreenPosition),
     HoverPosition(Option<ScreenPosition>),
     ToggleRecordShortcut,
+    #[allow(dead_code)]
     OpenSliceEditor,
+    #[allow(dead_code)]
     OpenAiPacks,
     ToggleAutoCheckUpdates,
     CheckForUpdates,
@@ -844,8 +898,61 @@ fn build_position_selector<S: 'static>(
         ))
 }
 
+/// Builds the crisp GPU vector RuneRing app icon (white-bordered squircle with
+/// 4-quadrant ring, vibrant blue top-left Settings quadrant, and bordered hub).
+pub fn runering_app_icon_shape(size: f32) -> Shape {
+    let cx = size * 0.5;
+    let cy = size * 0.5;
+    let pad = size * 0.04;
+    let box_w = size - pad * 2.0;
+    let cr = size * 0.23;
+
+    let mut shape = Shape::new();
+    // White squircle tile with crisp 1px cool border
+    shape = shape
+        .rounded_rect([pad, pad, box_w, box_w], cr, Color::srgb(0xCBD5E1))
+        .rounded_rect(
+            [pad + 1.0, pad + 1.0, box_w - 2.0, box_w - 2.0],
+            (cr - 1.0).max(1.0),
+            Color::srgb(0xF8FAFC),
+        );
+
+    let r_out = size * 0.34;
+    let r_in = size * 0.14;
+    let gap = 0.075_f32;
+    let quadrants = [
+        // Top-left (highlighted Apple/Cap blue)
+        (std::f32::consts::PI, std::f32::consts::PI + FRAC_PI_2, Color::srgb(0x0A84FF)),
+        // Top-right (cool light grey)
+        (-FRAC_PI_2, 0.0, Color::srgb(0xD5DCE6)),
+        // Bottom-right (cool light grey)
+        (0.0, FRAC_PI_2, Color::srgb(0xD5DCE6)),
+        // Bottom-left (cool light grey)
+        (FRAC_PI_2, std::f32::consts::PI, Color::srgb(0xD5DCE6)),
+    ];
+
+    for (a0, a1, color) in quadrants {
+        let mut pts = Vec::with_capacity(28);
+        push_arc(&mut pts, cx, cy, r_out, a0 + gap, a1 - gap, 10);
+        push_arc(&mut pts, cx, cy, r_in, a1 - gap, a0 + gap, 8);
+        let path = push_closed_poly(Path::new(), &pts);
+        shape = shape.fill_path_with(&path, FillRule::NonZero, color);
+    }
+
+    // Center white circle with subtle grey border
+    let mut hub_pts = Vec::with_capacity(25);
+    push_arc(&mut hub_pts, cx, cy, size * 0.115, 0.0, std::f32::consts::TAU, 24);
+    let hub_path = push_closed_poly(Path::new(), &hub_pts);
+    shape = shape
+        .fill_path_with(&hub_path, FillRule::NonZero, Color::WHITE)
+        .stroke_with(hub_pts, true, 0.9, LineCap::Round, Color::srgb(0xCBD5E1));
+
+    shape
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_settings_panel<S: 'static>(
+    active_tab: SettingsTab,
     look: LookConfig,
     position: ScreenPosition,
     hovered_position: Option<ScreenPosition>,
@@ -854,179 +961,75 @@ pub fn render_settings_panel<S: 'static>(
     shortcut_capture: &ShortcutCaptureState,
     auto_check_updates: bool,
     update_state: &UpdateUiState,
+    config: &RingsConfig,
+    slice_editor: &SliceEditorState,
+    ai_pack_statuses: &HashMap<AiPackId, AiPackUiStatus>,
+    get_label_edit: fn(&mut S) -> &mut TextEdit,
+    get_cmd_edit: fn(&mut S) -> &mut TextEdit,
     on_action: impl Fn(&mut S, SettingsPanelAction, &mut Tx) + Copy + 'static,
+    on_slice_action: impl Fn(&mut S, SliceEditorAction) + Copy + 'static,
+    on_ai_action: impl Fn(&mut S, AiPacksPanelAction) + Copy + 'static,
 ) -> El {
     let accent = accent_to_color(look.accent);
 
-    let header = row()
-        .key("settings-header")
+    // --- Left Sidebar (Cap-style app icon header + vertical nav + close footer) ---
+    let brand_header = row()
+        .key("settings-brand-header")
         .w_full()
         .center_y()
-        .gap(6.0)
+        .gap(9.0)
+        .px(4.0)
+        .child(
+            canvas(runering_app_icon_shape(32.0))
+                .key("settings-app-icon")
+                .size(32.0, 32.0),
+        )
         .child(
             col()
                 .grow(1.0)
-                .gap(1.5)
+                .gap(1.0)
                 .child(
-                    text("Ring Settings")
+                    text("RuneRing")
                         .key("settings-title")
-                        .font(title())
+                        .font(body_semibold())
                         .color(LABEL_PRIMARY),
                 )
                 .child(
-                    text("Appearance, Shortcut & Updates")
-                        .key("settings-subtitle")
-                        .font(subtitle())
-                        .color(LABEL_SECONDARY),
+                    text(format!("v{current_version}"))
+                        .key("settings-version-sub")
+                        .font(caption())
+                        .color(LABEL_TERTIARY),
                 ),
-        )
-        .child(
-            row()
-                .key("settings-ai-packs-btn")
-                .role("button")
-                .label("AI Packs")
-                .h(26.0)
-                .px(9.0)
-                .center()
-                .radius(RADIUS_PILL)
-                .fill(CONTROL_BG)
-                .border(1.0, HAIRLINE)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, SettingsPanelAction::OpenAiPacks, tx)
-                })
-                .child(text("AI Packs").font(caption()).color(LABEL_PRIMARY)),
-        )
-        .child(
-            row()
-                .key("settings-edit-slices-btn")
-                .role("button")
-                .label("Edit Slices")
-                .h(26.0)
-                .px(9.0)
-                .center()
-                .radius(RADIUS_PILL)
-                .fill(CONTROL_BG)
-                .border(1.0, HAIRLINE)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, SettingsPanelAction::OpenSliceEditor, tx)
-                })
-                .child(text("Edit Slices").font(caption()).color(LABEL_PRIMARY)),
-        )
-        .child(
-            row()
-                .key("settings-close-btn")
-                .role("button")
-                .label("Close")
-                .h(26.0)
-                .px(9.0)
-                .center()
-                .radius(RADIUS_PILL)
-                .fill(CONTROL_BG)
-                .border(1.0, SPECULAR_RIM)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, SettingsPanelAction::Close, tx)
-                })
-                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
-    let preview_banner = row()
-        .key("settings-live-preview")
-        .w_full()
-        .h(32.0)
-        .px(12.0)
-        .gap(9.0)
-        .center_y()
-        .radius(RADIUS_CARD)
-        .fill(CARD_BG)
-        .border(1.0, HAIRLINE)
-        .child(
-            el().key("settings-preview-dot")
-                .size(9.0, 9.0)
-                .radius(RADIUS_PILL)
-                .fill(accent),
-        )
-        .child(
-            text(format!(
-                "{} · {} · {}",
-                look.style.name(),
-                look.material.name(),
-                look.accent.name()
-            ))
-            .key("settings-preview-label")
-            .font(body_semibold())
-            .color(LABEL_PRIMARY),
-        );
-
-    // macOS Recessed Segmented Control for STYLE
-    let mut style_track = row()
-        .key("settings-style-row")
-        .w_full()
-        .px(3.0)
-        .py(3.0)
-        .gap(2.0)
-        .radius(RADIUS_TRACK)
-        .fill(SEGMENT_TRACK_BG)
-        .border(1.0, HAIRLINE);
-    for style in RingStyle::ALL {
-        let active = look.style == style;
-        let mut seg = row()
-            .key(format!("style-opt-{}", style.name().to_ascii_lowercase()))
-            .role("button")
-            .label(style.name())
-            .grow(1.0)
-            .h(28.0)
-            .px(4.0)
-            .center()
-            .radius(RADIUS_SEGMENT_THUMB)
-            .on_press(move |s: &mut S, tx: &mut Tx| {
-                on_action(s, SettingsPanelAction::SetStyle(style), tx)
-            })
-            .child(
-                text(style.name())
-                    .font(if active { badge() } else { caption() })
-                    .color(if active {
-                        LABEL_PRIMARY
-                    } else {
-                        LABEL_SECONDARY
-                    }),
-            );
-        if active {
-            seg = seg
-                .fill(active_segment_fill(accent))
-                .border(1.0, SPECULAR_RIM);
-        }
-        style_track = style_track.child(seg);
-    }
-
-    // macOS Recessed Segmented Control for MATERIAL
-    let mut material_track = row()
-        .key("settings-material-row")
-        .w_full()
-        .px(3.0)
-        .py(3.0)
-        .gap(2.0)
-        .radius(RADIUS_TRACK)
-        .fill(SEGMENT_TRACK_BG)
-        .border(1.0, HAIRLINE);
-    for material in RingMaterial::ALL {
-        let active = look.material == material;
-        let mut seg = row()
+    let mut nav_col = col().key("settings-sidebar-nav").w_full().gap(3.0);
+    for tab in SettingsTab::ALL {
+        let active = active_tab == tab;
+        let icon_color = if active {
+            accent
+        } else {
+            LABEL_SECONDARY
+        };
+        let mut nav_item = row()
             .key(format!(
-                "material-opt-{}",
-                material.name().to_ascii_lowercase()
+                "settings-tab-{}",
+                tab.label().to_ascii_lowercase().replace(' ', "-")
             ))
             .role("button")
-            .label(material.name())
-            .grow(1.0)
-            .h(28.0)
-            .center()
-            .radius(RADIUS_SEGMENT_THUMB)
+            .label(tab.label())
+            .w_full()
+            .h(32.0)
+            .px(9.0)
+            .gap(8.0)
+            .center_y()
+            .radius(RADIUS_CONTROL)
             .on_press(move |s: &mut S, tx: &mut Tx| {
-                on_action(s, SettingsPanelAction::SetMaterial(material), tx)
+                on_action(s, SettingsPanelAction::SelectTab(tab), tx)
             })
+            .child(slice_icon_el(tab.icon_name(), 15.0, icon_color))
             .child(
-                text(material.name())
-                    .font(if active { badge() } else { caption() })
+                text(tab.label())
+                    .font(if active { body_semibold() } else { body() })
                     .color(if active {
                         LABEL_PRIMARY
                     } else {
@@ -1034,422 +1037,477 @@ pub fn render_settings_panel<S: 'static>(
                     }),
             );
         if active {
-            seg = seg
+            nav_item = nav_item
                 .fill(active_segment_fill(accent))
                 .border(1.0, SPECULAR_RIM);
         }
-        material_track = material_track.child(seg);
+        nav_col = nav_col.child(nav_item);
     }
 
-    // Capsule Segmented Control for ACCENT
-    let mut accent_track = row()
-        .key("settings-accent-row")
-        .w_full()
-        .px(3.0)
-        .py(3.0)
-        .gap(2.0)
-        .radius(RADIUS_TRACK)
-        .fill(SEGMENT_TRACK_BG)
-        .border(1.0, HAIRLINE);
-    for preset in AccentColor::PRESETS {
-        let active = look.accent == preset;
-        let swatch = accent_to_color(preset);
-        let mut seg = row()
-            .key(format!("accent-opt-{}", preset.name().to_ascii_lowercase()))
-            .role("button")
-            .label(preset.name())
-            .grow(1.0)
-            .h(28.0)
-            .px(6.0)
-            .gap(5.0)
-            .center()
-            .radius(RADIUS_SEGMENT_THUMB)
-            .on_press(move |s: &mut S, tx: &mut Tx| {
-                on_action(s, SettingsPanelAction::SetAccent(preset), tx)
-            })
-            .child(el().size(7.0, 7.0).radius(RADIUS_PILL).fill(swatch))
-            .child(
-                text(preset.name())
-                    .font(if active { badge() } else { caption() })
-                    .color(if active {
-                        LABEL_PRIMARY
-                    } else {
-                        LABEL_SECONDARY
-                    }),
-            );
-        if active {
-            seg = seg
-                .fill(active_segment_fill(accent))
-                .border(1.0, SPECULAR_RIM);
-        }
-        accent_track = accent_track.child(seg);
-    }
-
-    // Hex-style Keycap Shortcut Recorder card
-    let listening = matches!(shortcut_capture, ShortcutCaptureState::Listening { .. });
-    let (shortcut_sub, shortcut_sub_color) = match shortcut_capture {
-        ShortcutCaptureState::Idle => ("Click to record shortcut".to_owned(), LABEL_SECONDARY),
-        ShortcutCaptureState::Listening { .. } => {
-            ("Press shortcut · Esc to cancel".to_owned(), accent)
-        }
-        ShortcutCaptureState::Applying => ("Applying shortcut…".to_owned(), accent),
-        ShortcutCaptureState::Saved { note } => (note.clone(), SYSTEM_GREEN),
-        ShortcutCaptureState::Conflict(_) => ("Previous shortcut kept".to_owned(), LABEL_SECONDARY),
-    };
-
-    let mut recorder_btn = row()
-        .key("settings-shortcut-recorder-btn")
-        .role("button")
-        .label(if listening {
-            "Recording shortcut"
-        } else {
-            "Record shortcut"
-        })
-        .h(30.0)
-        .px(8.0)
-        .gap(4.0)
-        .center()
-        .radius(RADIUS_CONTROL)
-        .fill(if listening {
-            accent.alpha(0.14)
-        } else {
-            SEGMENT_TRACK_BG
-        })
-        .border(
-            1.0,
-            if listening {
-                accent.alpha(0.85)
-            } else {
-                SPECULAR_RIM
-            },
-        )
-        .on_press(move |s: &mut S, tx: &mut Tx| {
-            on_action(s, SettingsPanelAction::ToggleRecordShortcut, tx)
-        });
-
-    match shortcut_capture {
-        ShortcutCaptureState::Listening { held_mods, .. } => {
-            if held_mods.is_empty() {
-                recorder_btn = recorder_btn.child(
-                    text("Press keys…")
-                        .font(badge())
-                        .color(accent),
-                );
-            } else {
-                for cap in held_mods {
-                    recorder_btn = recorder_btn.child(
-                        row()
-                            .h(20.0)
-                            .px(6.0)
-                            .center()
-                            .radius(4.0)
-                            .fill(accent.alpha(0.22))
-                            .border(1.0, accent.alpha(0.55))
-                            .child(text(cap.as_str()).font(badge()).color(LABEL_PRIMARY)),
-                    );
-                }
-                recorder_btn = recorder_btn.child(text("…").font(badge()).color(accent));
-            }
-        }
-        ShortcutCaptureState::Applying => {
-            recorder_btn = recorder_btn.child(text("Checking…").font(badge()).color(accent));
-        }
-        _ => {
-            for cap in shortcut_keycaps(current_shortcut) {
-                recorder_btn = recorder_btn.child(
-                    row()
-                        .h(20.0)
-                        .px(6.0)
-                        .center()
-                        .radius(4.0)
-                        .fill(CONTROL_BG)
-                        .border(1.0, HAIRLINE)
-                        .child(text(cap).font(badge()).color(LABEL_PRIMARY)),
-                );
-            }
-        }
-    }
-
-    let mut shortcut_card = col()
-        .key("settings-shortcut-card")
-        .w_full()
+    let sidebar = col()
+        .key("settings-sidebar")
+        .w(176.0)
+        .h_full()
         .px(12.0)
-        .py(9.0)
-        .gap(6.0)
-        .radius(RADIUS_CARD)
-        .fill(CARD_BG)
-        .border(
-            1.0,
-            if matches!(shortcut_capture, ShortcutCaptureState::Conflict(_)) {
-                SYSTEM_RED.alpha(0.45)
-            } else if listening {
-                accent.alpha(0.45)
-            } else {
-                HAIRLINE
-            },
-        )
+        .py(14.0)
+        .gap(10.0)
+        .fill(Color::srgb(0x121215).alpha(0.45))
+        .child(brand_header)
+        .child(el().w_full().h(1.0).fill(HAIRLINE))
+        .child(nav_col)
+        .child(el().grow(1.0))
         .child(
             row()
+                .key("settings-sidebar-footer")
                 .w_full()
                 .center_y()
-                .gap(8.0)
+                .gap(6.0)
                 .child(
-                    col()
+                    row()
+                        .key("settings-close-btn")
+                        .role("button")
+                        .label("Close")
                         .grow(1.0)
-                        .gap(1.5)
-                        .child(text("Summon Ring").font(body_semibold()).color(LABEL_PRIMARY))
-                        .child(
-                            text(shortcut_sub)
-                                .key("settings-shortcut-status")
-                                .font(caption())
-                                .color(shortcut_sub_color),
-                        ),
+                        .h(28.0)
+                        .px(10.0)
+                        .center()
+                        .radius(RADIUS_CONTROL)
+                        .fill(CONTROL_BG)
+                        .border(1.0, SPECULAR_RIM)
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
+                            on_action(s, SettingsPanelAction::Close, tx)
+                        })
+                        .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
                 )
-                .child(recorder_btn),
+                .child(
+                    row()
+                        .h(28.0)
+                        .px(7.0)
+                        .center()
+                        .radius(RADIUS_CONTROL)
+                        .fill(SEGMENT_TRACK_BG)
+                        .border(1.0, HAIRLINE)
+                        .child(text("Esc").font(caption()).color(LABEL_TERTIARY)),
+                ),
         );
 
-    match shortcut_capture {
-        ShortcutCaptureState::Conflict(err) => {
-            shortcut_card = shortcut_card.child(
-                row()
-                    .key("settings-shortcut-conflict")
-                    .w_full()
-                    .px(8.0)
-                    .py(5.0)
-                    .radius(5.0)
-                    .fill(SYSTEM_RED.alpha(0.14))
-                    .border(1.0, SYSTEM_RED.alpha(0.36))
-                    .child(text(err.as_str()).font(caption()).color(SYSTEM_RED)),
-            );
-        }
-        ShortcutCaptureState::Listening {
-            hint: Some(hint), ..
-        } => {
-            shortcut_card = shortcut_card.child(
-                row()
-                    .key("settings-shortcut-hint")
-                    .w_full()
-                    .px(8.0)
-                    .py(5.0)
-                    .radius(5.0)
-                    .fill(SYSTEM_ORANGE.alpha(0.12))
-                    .border(1.0, SYSTEM_ORANGE.alpha(0.32))
-                    .child(text(hint.as_str()).font(caption()).color(SYSTEM_ORANGE)),
-            );
-        }
-        _ => {}
-    }
-
-    // Grouped UPDATES card
-    let (status_text, status_color, update_progress) = match update_state {
-        UpdateUiState::Idle => ("Ready to check".to_owned(), LABEL_SECONDARY, None),
-        UpdateUiState::Checking => ("Checking for updates…".to_owned(), accent, None),
-        UpdateUiState::UpToDate => ("Up to date".to_owned(), SYSTEM_GREEN, None),
-        UpdateUiState::Available(rel) => {
-            (format!("Update v{} available", rel.version), accent, None)
-        }
-        UpdateUiState::Installing { downloaded, total } => {
-            let (label, frac) = format_download_progress(*downloaded, *total);
-            (format!("Downloading · {label}"), accent, Some(frac))
-        }
-        UpdateUiState::Installed { version } => (
-            format!("Updated to v{version} · restart to apply"),
-            SYSTEM_GREEN,
-            None,
-        ),
-        UpdateUiState::PackageManaged { version, .. } => (
-            format!("v{version} available (package-managed)"),
-            SYSTEM_ORANGE,
-            None,
-        ),
-        UpdateUiState::Error(msg) => (truncate_preview(msg, 32), SYSTEM_RED, None),
-    };
-
-    let auto_color = if auto_check_updates {
-        SYSTEM_GREEN
-    } else {
-        LABEL_SECONDARY
-    };
-
-    let mut update_actions = row()
-        .key("settings-updates-actions")
+    // --- Right Content Pane Header ---
+    let pane_header = col()
+        .key("settings-pane-header")
         .w_full()
-        .center_y()
-        .gap(8.0)
+        .gap(2.0)
         .child(
-            row()
-                .key("settings-auto-update-btn")
+            text(active_tab.label())
+                .key("settings-pane-title")
+                .font(title())
+                .color(LABEL_PRIMARY),
+        )
+        .child(
+            text(active_tab.subtitle())
+                .key("settings-pane-subtitle")
+                .font(subtitle())
+                .color(LABEL_SECONDARY),
+        );
+
+    // --- Active Tab Body ---
+    let tab_body = match active_tab {
+        SettingsTab::General => {
+            // Hex-style Keycap Shortcut Recorder card
+            let listening = matches!(shortcut_capture, ShortcutCaptureState::Listening { .. });
+            let (shortcut_sub, shortcut_sub_color) = match shortcut_capture {
+                ShortcutCaptureState::Idle => ("Click to record".to_owned(), LABEL_SECONDARY),
+                ShortcutCaptureState::Listening { .. } => {
+                    ("Press keys · Esc cancel".to_owned(), accent)
+                }
+                ShortcutCaptureState::Applying => ("Applying…".to_owned(), accent),
+                ShortcutCaptureState::Saved { note } => {
+                    (truncate_preview(note, 24), SYSTEM_GREEN)
+                }
+                ShortcutCaptureState::Conflict(_) => {
+                    ("Previous shortcut kept".to_owned(), LABEL_SECONDARY)
+                }
+            };
+
+            let mut recorder_btn = row()
+                .key("settings-shortcut-recorder-btn")
                 .role("button")
-                .label(if auto_check_updates {
-                    "Auto: On"
+                .label(if listening {
+                    "Recording shortcut"
                 } else {
-                    "Auto: Off"
+                    "Record shortcut"
                 })
-                .h(28.0)
-                .px(10.0)
-                .gap(6.0)
+                .h(30.0)
+                .px(8.0)
+                .gap(4.0)
                 .center()
                 .radius(RADIUS_CONTROL)
-                .fill(if auto_check_updates {
-                    SYSTEM_GREEN.alpha(0.14)
+                .fill(if listening {
+                    accent.alpha(0.14)
                 } else {
-                    CONTROL_BG
+                    SEGMENT_TRACK_BG
                 })
                 .border(
                     1.0,
-                    if auto_check_updates {
-                        SYSTEM_GREEN.alpha(0.45)
+                    if listening {
+                        accent.alpha(0.85)
+                    } else {
+                        SPECULAR_RIM
+                    },
+                )
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::ToggleRecordShortcut, tx)
+                });
+
+            match shortcut_capture {
+                ShortcutCaptureState::Listening { held_mods, .. } => {
+                    if held_mods.is_empty() {
+                        recorder_btn =
+                            recorder_btn.child(text("Press keys…").font(badge()).color(accent));
+                    } else {
+                        for cap in held_mods {
+                            recorder_btn = recorder_btn.child(
+                                row()
+                                    .h(20.0)
+                                    .px(6.0)
+                                    .center()
+                                    .radius(4.0)
+                                    .fill(accent.alpha(0.22))
+                                    .border(1.0, accent.alpha(0.55))
+                                    .child(text(cap.as_str()).font(badge()).color(LABEL_PRIMARY)),
+                            );
+                        }
+                        recorder_btn =
+                            recorder_btn.child(text("…").font(badge()).color(accent));
+                    }
+                }
+                ShortcutCaptureState::Applying => {
+                    recorder_btn =
+                        recorder_btn.child(text("Checking…").font(badge()).color(accent));
+                }
+                _ => {
+                    for cap in shortcut_keycaps(current_shortcut) {
+                        recorder_btn = recorder_btn.child(
+                            row()
+                                .h(20.0)
+                                .px(6.0)
+                                .center()
+                                .radius(4.0)
+                                .fill(CONTROL_BG)
+                                .border(1.0, HAIRLINE)
+                                .child(text(cap).font(badge()).color(LABEL_PRIMARY)),
+                        );
+                    }
+                }
+            }
+
+            let mut shortcut_card = col()
+                .key("settings-shortcut-card")
+                .w_full()
+                .px(12.0)
+                .py(10.0)
+                .gap(6.0)
+                .radius(RADIUS_CARD)
+                .fill(CARD_BG)
+                .border(
+                    1.0,
+                    if matches!(shortcut_capture, ShortcutCaptureState::Conflict(_)) {
+                        SYSTEM_RED.alpha(0.45)
+                    } else if listening {
+                        accent.alpha(0.45)
                     } else {
                         HAIRLINE
                     },
                 )
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, SettingsPanelAction::ToggleAutoCheckUpdates, tx)
-                })
-                .child(el().size(6.0, 6.0).radius(RADIUS_PILL).fill(auto_color))
-                .child(
-                    text(if auto_check_updates {
-                        "Auto: On"
-                    } else {
-                        "Auto: Off"
-                    })
-                    .font(badge())
-                    .color(if auto_check_updates {
-                        SYSTEM_GREEN
-                    } else {
-                        LABEL_SECONDARY
-                    }),
-                ),
-        )
-        .child(
-            row()
-                .key("settings-check-updates-btn")
-                .role("button")
-                .label("Check")
-                .h(28.0)
-                .px(12.0)
-                .center()
-                .radius(RADIUS_CONTROL)
-                .fill(CONTROL_BG)
-                .border(1.0, SPECULAR_RIM)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_action(s, SettingsPanelAction::CheckForUpdates, tx)
-                })
-                .child(text("Check").font(badge()).color(LABEL_PRIMARY)),
-        );
-
-    match update_state {
-        UpdateUiState::Available(rel) => {
-            update_actions = update_actions.child(
-                row()
-                    .key("settings-install-update-btn")
-                    .role("button")
-                    .label(format!("Install v{}", rel.version))
-                    .grow(1.0)
-                    .h(28.0)
-                    .px(12.0)
-                    .center()
-                    .radius(RADIUS_CONTROL)
-                    .fill(accent)
-                    .on_press(move |s: &mut S, tx: &mut Tx| {
-                        on_action(s, SettingsPanelAction::InstallUpdate, tx)
-                    })
-                    .child(
-                        text(format!("Install v{}", rel.version))
-                            .font(badge())
-                            .color(on_accent_label(accent)),
-                    ),
-            );
-        }
-        UpdateUiState::PackageManaged { .. } => {
-            update_actions = update_actions.child(
-                row()
-                    .key("settings-open-release-btn")
-                    .role("button")
-                    .label("Open Release")
-                    .grow(1.0)
-                    .h(28.0)
-                    .px(12.0)
-                    .center()
-                    .radius(RADIUS_CONTROL)
-                    .fill(accent)
-                    .on_press(move |s: &mut S, tx: &mut Tx| {
-                        on_action(s, SettingsPanelAction::OpenReleaseUrl, tx)
-                    })
-                    .child(
-                        text("Open Release")
-                            .font(badge())
-                            .color(on_accent_label(accent)),
-                    ),
-            );
-        }
-        _ => {}
-    }
-
-    let mut updates_card = col()
-        .key("settings-updates-card")
-        .w_full()
-        .px(12.0)
-        .py(10.0)
-        .gap(8.0)
-        .radius(RADIUS_CARD)
-        .fill(CARD_BG)
-        .border(1.0, HAIRLINE)
-        .child(
-            row()
-                .key("settings-updates-status-row")
-                .w_full()
-                .center_y()
-                .gap(8.0)
                 .child(
                     row()
-                        .key("settings-version-pill")
-                        .h(20.0)
-                        .px(7.0)
-                        .center()
-                        .radius(4.0)
-                        .fill(CONTROL_BG)
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
                         .child(
-                            text(format!("v{current_version}"))
-                                .font(badge())
-                                .color(LABEL_PRIMARY),
+                            col()
+                                .grow(1.0)
+                                .gap(1.5)
+                                .child(
+                                    text("Summon Ring")
+                                        .font(body_semibold())
+                                        .color(LABEL_PRIMARY),
+                                )
+                                .child(
+                                    text(shortcut_sub)
+                                        .key("settings-shortcut-status")
+                                        .font(caption())
+                                        .color(shortcut_sub_color),
+                                ),
+                        )
+                        .child(recorder_btn),
+                );
+
+            match shortcut_capture {
+                ShortcutCaptureState::Conflict(err) => {
+                    shortcut_card = shortcut_card.child(
+                        row()
+                            .key("settings-shortcut-conflict")
+                            .w_full()
+                            .px(8.0)
+                            .py(5.0)
+                            .radius(5.0)
+                            .fill(SYSTEM_RED.alpha(0.14))
+                            .border(1.0, SYSTEM_RED.alpha(0.36))
+                            .child(text(err.as_str()).font(caption()).color(SYSTEM_RED)),
+                    );
+                }
+                ShortcutCaptureState::Listening {
+                    hint: Some(hint), ..
+                } => {
+                    shortcut_card = shortcut_card.child(
+                        row()
+                            .key("settings-shortcut-hint")
+                            .w_full()
+                            .px(8.0)
+                            .py(5.0)
+                            .radius(5.0)
+                            .fill(SYSTEM_ORANGE.alpha(0.12))
+                            .border(1.0, SYSTEM_ORANGE.alpha(0.32))
+                            .child(text(hint.as_str()).font(caption()).color(SYSTEM_ORANGE)),
+                    );
+                }
+                _ => {}
+            }
+
+            col()
+                .w_full()
+                .gap(14.0)
+                .child(
+                    col()
+                        .key("settings-position-section")
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .child(
+                                    col().grow(1.0).child(
+                                        text("RING POSITION")
+                                            .font(section_label())
+                                            .color(LABEL_SECONDARY),
+                                    ),
+                                )
+                                .child(
+                                    text(hovered_position.unwrap_or(position).name())
+                                        .key("settings-position-active-label")
+                                        .font(caption())
+                                        .color(accent),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .px(14.0)
+                                .py(12.0)
+                                .gap(16.0)
+                                .center_y()
+                                .radius(RADIUS_CARD)
+                                .fill(CARD_BG)
+                                .border(1.0, HAIRLINE)
+                                .child(build_position_selector(
+                                    position,
+                                    hovered_position,
+                                    accent,
+                                    on_action,
+                                ))
+                                .child(
+                                    col()
+                                        .grow(1.0)
+                                        .gap(3.0)
+                                        .child(
+                                            text("Default Anchor")
+                                                .font(body_semibold())
+                                                .color(LABEL_PRIMARY),
+                                        )
+                                        .child(
+                                            text("Where the ring opens.")
+                                                .font(caption())
+                                                .color(LABEL_SECONDARY),
+                                        )
+                                        .child(
+                                            text("Settings stay centered.")
+                                                .font(caption())
+                                                .color(LABEL_TERTIARY),
+                                        ),
+                                ),
                         ),
                 )
                 .child(
-                    text(status_text)
-                        .key("settings-updates-status-text")
-                        .font(caption())
-                        .color(status_color),
-                ),
-        );
-    if let Some(frac) = update_progress {
-        updates_card =
-            updates_card.child(render_progress_bar("settings-update-progress", frac, accent));
-    }
-    updates_card = updates_card.child(update_actions);
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            text("GLOBAL SHORTCUT")
+                                .font(section_label())
+                                .color(LABEL_SECONDARY),
+                        )
+                        .child(shortcut_card),
+                )
+        }
 
-    let footer = text("Saved to rings.toml · Esc close")
-        .key("settings-footer")
-        .font(caption())
-        .color(LABEL_TERTIARY);
-
-    col()
-        .key("settings-panel-frame")
-        .w_full()
-        .h_full()
-        .px(8.0)
-        .py(8.0)
-        .child(with_sheet_material(
-            col()
-                .key("settings-panel")
+        SettingsTab::Appearance => {
+            let preview_banner = row()
+                .key("settings-live-preview")
                 .w_full()
-                .px(18.0)
-                .py(14.0)
-                .gap(10.0)
-                .radius(RADIUS_SHEET)
-                .fill(sheet_bg(look.material))
-                .border(1.0, SPECULAR_RIM)
-                .child(header)
+                .h(34.0)
+                .px(12.0)
+                .gap(9.0)
+                .center_y()
+                .radius(RADIUS_CARD)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
+                .child(
+                    el().key("settings-preview-dot")
+                        .size(9.0, 9.0)
+                        .radius(RADIUS_PILL)
+                        .fill(accent),
+                )
+                .child(
+                    text(format!(
+                        "{} · {} · {}",
+                        look.style.name(),
+                        look.material.name(),
+                        look.accent.name()
+                    ))
+                    .key("settings-preview-label")
+                    .font(body_semibold())
+                    .color(LABEL_PRIMARY),
+                );
+
+            let mut style_track = row()
+                .key("settings-style-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
+            for style in RingStyle::ALL {
+                let active = look.style == style;
+                let mut seg = row()
+                    .key(format!("style-opt-{}", style.name().to_ascii_lowercase()))
+                    .role("button")
+                    .label(style.name())
+                    .grow(1.0)
+                    .h(30.0)
+                    .px(4.0)
+                    .center()
+                    .radius(RADIUS_SEGMENT_THUMB)
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_action(s, SettingsPanelAction::SetStyle(style), tx)
+                    })
+                    .child(
+                        text(style.name())
+                            .font(if active { badge() } else { caption() })
+                            .color(if active {
+                                LABEL_PRIMARY
+                            } else {
+                                LABEL_SECONDARY
+                            }),
+                    );
+                if active {
+                    seg = seg
+                        .fill(active_segment_fill(accent))
+                        .border(1.0, SPECULAR_RIM);
+                }
+                style_track = style_track.child(seg);
+            }
+
+            let mut material_track = row()
+                .key("settings-material-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
+            for material in RingMaterial::ALL {
+                let active = look.material == material;
+                let mut seg = row()
+                    .key(format!(
+                        "material-opt-{}",
+                        material.name().to_ascii_lowercase()
+                    ))
+                    .role("button")
+                    .label(material.name())
+                    .grow(1.0)
+                    .h(30.0)
+                    .center()
+                    .radius(RADIUS_SEGMENT_THUMB)
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_action(s, SettingsPanelAction::SetMaterial(material), tx)
+                    })
+                    .child(
+                        text(material.name())
+                            .font(if active { badge() } else { caption() })
+                            .color(if active {
+                                LABEL_PRIMARY
+                            } else {
+                                LABEL_SECONDARY
+                            }),
+                    );
+                if active {
+                    seg = seg
+                        .fill(active_segment_fill(accent))
+                        .border(1.0, SPECULAR_RIM);
+                }
+                material_track = material_track.child(seg);
+            }
+
+            let mut accent_track = row()
+                .key("settings-accent-row")
+                .w_full()
+                .px(3.0)
+                .py(3.0)
+                .gap(2.0)
+                .radius(RADIUS_TRACK)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE);
+            for preset in AccentColor::PRESETS {
+                let active = look.accent == preset;
+                let swatch = accent_to_color(preset);
+                let mut seg = row()
+                    .key(format!("accent-opt-{}", preset.name().to_ascii_lowercase()))
+                    .role("button")
+                    .label(preset.name())
+                    .grow(1.0)
+                    .h(30.0)
+                    .px(6.0)
+                    .gap(5.0)
+                    .center()
+                    .radius(RADIUS_SEGMENT_THUMB)
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_action(s, SettingsPanelAction::SetAccent(preset), tx)
+                    })
+                    .child(el().size(7.0, 7.0).radius(RADIUS_PILL).fill(swatch))
+                    .child(
+                        text(preset.name())
+                            .font(if active { badge() } else { caption() })
+                            .color(if active {
+                                LABEL_PRIMARY
+                            } else {
+                                LABEL_SECONDARY
+                            }),
+                    );
+                if active {
+                    seg = seg
+                        .fill(active_segment_fill(accent))
+                        .border(1.0, SPECULAR_RIM);
+                }
+                accent_track = accent_track.child(seg);
+            }
+
+            col()
+                .w_full()
+                .gap(12.0)
                 .child(preview_banner)
                 .child(
                     col()
@@ -1476,64 +1534,255 @@ pub fn render_settings_panel<S: 'static>(
                         .child(text("ACCENT").font(section_label()).color(LABEL_SECONDARY))
                         .child(accent_track),
                 )
+        }
+
+        SettingsTab::Slices => render_slice_editor_body(
+            config,
+            slice_editor,
+            accent,
+            get_label_edit,
+            get_cmd_edit,
+            on_slice_action,
+            5,
+        ),
+
+        SettingsTab::AiPacks => render_ai_packs_list(ai_pack_statuses, accent, on_ai_action),
+
+        SettingsTab::Updates => {
+            let (status_text, status_color, update_progress) = match update_state {
+                UpdateUiState::Idle => ("Ready to check".to_owned(), LABEL_SECONDARY, None),
+                UpdateUiState::Checking => ("Checking for updates…".to_owned(), accent, None),
+                UpdateUiState::UpToDate => ("Up to date".to_owned(), SYSTEM_GREEN, None),
+                UpdateUiState::Available(rel) => {
+                    (format!("Update v{} available", rel.version), accent, None)
+                }
+                UpdateUiState::Installing { downloaded, total } => {
+                    let (label, frac) = format_download_progress(*downloaded, *total);
+                    (format!("Downloading · {label}"), accent, Some(frac))
+                }
+                UpdateUiState::Installed { version } => (
+                    format!("Updated to v{version} · restart to apply"),
+                    SYSTEM_GREEN,
+                    None,
+                ),
+                UpdateUiState::PackageManaged { version, .. } => (
+                    format!("v{version} available (package-managed)"),
+                    SYSTEM_ORANGE,
+                    None,
+                ),
+                UpdateUiState::Error(msg) => (truncate_preview(msg, 34), SYSTEM_RED, None),
+            };
+
+            let auto_color = if auto_check_updates {
+                SYSTEM_GREEN
+            } else {
+                LABEL_SECONDARY
+            };
+
+            let mut update_actions = row()
+                .key("settings-updates-actions")
+                .w_full()
+                .center_y()
+                .gap(8.0)
                 .child(
-                    col()
-                        .key("settings-position-section")
-                        .w_full()
-                        .gap(5.0)
-                        .child(
-                            row()
-                                .w_full()
-                                .center_y()
-                                .child(
-                                    col().grow(1.0).child(
-                                        text("POSITION")
-                                            .font(section_label())
-                                            .color(LABEL_SECONDARY),
-                                    ),
-                                )
-                                .child(
-                                    text(hovered_position.unwrap_or(position).name())
-                                        .key("settings-position-active-label")
-                                        .font(caption())
-                                        .color(accent),
-                                ),
+                    row()
+                        .key("settings-auto-update-btn")
+                        .role("button")
+                        .label(if auto_check_updates {
+                            "Auto: On"
+                        } else {
+                            "Auto: Off"
+                        })
+                        .h(30.0)
+                        .px(11.0)
+                        .gap(6.0)
+                        .center()
+                        .radius(RADIUS_CONTROL)
+                        .fill(if auto_check_updates {
+                            SYSTEM_GREEN.alpha(0.14)
+                        } else {
+                            CONTROL_BG
+                        })
+                        .border(
+                            1.0,
+                            if auto_check_updates {
+                                SYSTEM_GREEN.alpha(0.45)
+                            } else {
+                                HAIRLINE
+                            },
                         )
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
+                            on_action(s, SettingsPanelAction::ToggleAutoCheckUpdates, tx)
+                        })
+                        .child(el().size(6.0, 6.0).radius(RADIUS_PILL).fill(auto_color))
                         .child(
-                            row()
-                                .w_full()
-                                .py(8.0)
-                                .center()
-                                .radius(RADIUS_CARD)
-                                .fill(CARD_BG)
-                                .border(1.0, HAIRLINE)
-                                .child(build_position_selector(
-                                    position,
-                                    hovered_position,
-                                    accent,
-                                    on_action,
-                                )),
+                            text(if auto_check_updates {
+                                "Auto: On"
+                            } else {
+                                "Auto: Off"
+                            })
+                            .font(badge())
+                            .color(if auto_check_updates {
+                                SYSTEM_GREEN
+                            } else {
+                                LABEL_SECONDARY
+                            }),
                         ),
                 )
                 .child(
-                    col()
-                        .w_full()
-                        .gap(5.0)
-                        .child(
-                            text("SHORTCUT")
-                                .font(section_label())
-                                .color(LABEL_SECONDARY),
-                        )
-                        .child(shortcut_card),
-                )
+                    row()
+                        .key("settings-check-updates-btn")
+                        .role("button")
+                        .label("Check for Updates")
+                        .h(30.0)
+                        .px(12.0)
+                        .center()
+                        .radius(RADIUS_CONTROL)
+                        .fill(CONTROL_BG)
+                        .border(1.0, SPECULAR_RIM)
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
+                            on_action(s, SettingsPanelAction::CheckForUpdates, tx)
+                        })
+                        .child(text("Check for Updates").font(badge()).color(LABEL_PRIMARY)),
+                );
+
+            match update_state {
+                UpdateUiState::Available(rel) => {
+                    update_actions = update_actions.child(
+                        row()
+                            .key("settings-install-update-btn")
+                            .role("button")
+                            .label(format!("Install v{}", rel.version))
+                            .grow(1.0)
+                            .h(30.0)
+                            .px(12.0)
+                            .center()
+                            .radius(RADIUS_CONTROL)
+                            .fill(accent)
+                            .on_press(move |s: &mut S, tx: &mut Tx| {
+                                on_action(s, SettingsPanelAction::InstallUpdate, tx)
+                            })
+                            .child(
+                                text(format!("Install v{}", rel.version))
+                                    .font(badge())
+                                    .color(on_accent_label(accent)),
+                            ),
+                    );
+                }
+                UpdateUiState::PackageManaged { .. } => {
+                    update_actions = update_actions.child(
+                        row()
+                            .key("settings-open-release-btn")
+                            .role("button")
+                            .label("Open Release")
+                            .grow(1.0)
+                            .h(30.0)
+                            .px(12.0)
+                            .center()
+                            .radius(RADIUS_CONTROL)
+                            .fill(accent)
+                            .on_press(move |s: &mut S, tx: &mut Tx| {
+                                on_action(s, SettingsPanelAction::OpenReleaseUrl, tx)
+                            })
+                            .child(
+                                text("Open Release")
+                                    .font(badge())
+                                    .color(on_accent_label(accent)),
+                            ),
+                    );
+                }
+                _ => {}
+            }
+
+            let mut updates_card = col()
+                .key("settings-updates-card")
+                .w_full()
+                .px(14.0)
+                .py(12.0)
+                .gap(10.0)
+                .radius(RADIUS_CARD)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
                 .child(
-                    col()
+                    row()
+                        .key("settings-updates-status-row")
                         .w_full()
-                        .gap(5.0)
-                        .child(text("UPDATES").font(section_label()).color(LABEL_SECONDARY))
-                        .child(updates_card),
-                )
-                .child(footer),
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            row()
+                                .key("settings-version-pill")
+                                .h(22.0)
+                                .px(8.0)
+                                .center()
+                                .radius(5.0)
+                                .fill(CONTROL_BG)
+                                .child(
+                                    text(format!("v{current_version}"))
+                                        .font(badge())
+                                        .color(LABEL_PRIMARY),
+                                ),
+                        )
+                        .child(
+                            text(status_text)
+                                .key("settings-updates-status-text")
+                                .font(body())
+                                .color(status_color),
+                        ),
+                );
+            if let Some(frac) = update_progress {
+                updates_card = updates_card.child(render_progress_bar(
+                    "settings-update-progress",
+                    frac,
+                    accent,
+                ));
+            }
+            updates_card = updates_card.child(update_actions);
+
+            col().w_full().gap(12.0).child(updates_card).child(
+                text("Verified via SHA-256 before updating.")
+                    .font(caption())
+                    .color(LABEL_TERTIARY),
+            )
+        }
+    };
+
+    let content_pane = col()
+        .key("settings-content-pane")
+        .grow(1.0)
+        .h_full()
+        .px(18.0)
+        .py(16.0)
+        .gap(12.0)
+        .clip_x()
+        .child(pane_header)
+        .child(tab_body)
+        .child(el().grow(1.0))
+        .child(
+            text("Saved automatically to rings.toml")
+                .key("settings-footer")
+                .font(caption())
+                .color(LABEL_TERTIARY),
+        );
+
+    col()
+        .key("settings-panel-frame")
+        .w_full()
+        .h_full()
+        .px(8.0)
+        .py(8.0)
+        .child(with_sheet_material(
+            row()
+                .key("settings-panel")
+                .w_full()
+                .h_full()
+                .clip_x()
+                .radius(RADIUS_SHEET)
+                .fill(sheet_bg(look.material))
+                .border(1.0, SPECULAR_RIM)
+                .child(sidebar)
+                .child(el().w(1.0).h_full().fill(HAIRLINE))
+                .child(content_pane),
             look.material,
         ))
 }
@@ -2063,7 +2312,309 @@ const EDITOR_CATEGORIES: [RingCategory; 6] = [
     RingCategory::Starter,
 ];
 
-/// Renders the visual `rings.toml` Slice Editor & Icon Picker macOS sheet (`ActivePanel::SliceEditor`).
+/// Shared body of the visual Slice Editor (used inside `SettingsTab::Slices` and
+/// the standalone `ActivePanel::SliceEditor` sheet).
+#[allow(clippy::too_many_arguments)]
+fn render_slice_editor_body<S: 'static>(
+    config: &RingsConfig,
+    editor: &SliceEditorState,
+    accent: Color,
+    get_label_edit: fn(&mut S) -> &mut TextEdit,
+    get_cmd_edit: fn(&mut S) -> &mut TextEdit,
+    on_action: impl Fn(&mut S, SliceEditorAction) + Copy + 'static,
+    max_visible: usize,
+) -> El {
+    let slices = config.slices_for(editor.category);
+
+    // macOS Recessed Segmented Control for ring categories
+    let mut tabs_row = row()
+        .key("slice-editor-tabs")
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(2.0)
+        .radius(RADIUS_TRACK)
+        .fill(SEGMENT_TRACK_BG)
+        .border(1.0, HAIRLINE);
+    for cat in EDITOR_CATEGORIES {
+        let active = editor.category == cat;
+        let mut seg = row()
+            .key(format!("se-tab-{}", cat.name().to_ascii_lowercase()))
+            .role("button")
+            .label(cat.name())
+            .grow(1.0)
+            .h(24.0)
+            .px(4.0)
+            .center()
+            .radius(RADIUS_SEGMENT_THUMB)
+            .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectCategory(cat)))
+            .child(
+                text(cat.name())
+                    .font(if active { badge() } else { caption() })
+                    .color(if active {
+                        LABEL_PRIMARY
+                    } else {
+                        LABEL_SECONDARY
+                    }),
+            );
+        if active {
+            seg = seg
+                .fill(active_segment_fill(accent))
+                .border(1.0, SPECULAR_RIM);
+        }
+        tabs_row = tabs_row.child(seg);
+    }
+
+    let mut list_col = col().key("slice-editor-list").w_full().gap(4.0);
+    if slices.is_empty() {
+        list_col = list_col.child(
+            el().key("slice-editor-empty")
+                .w_full()
+                .h(48.0)
+                .center()
+                .radius(RADIUS_CARD)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
+                .child(
+                    text("No slices in this ring yet")
+                        .font(body())
+                        .color(LABEL_SECONDARY),
+                ),
+        );
+    } else {
+        let count = slices.len();
+        for (idx, slice) in slices.iter().take(max_visible).enumerate() {
+            let label_preview = truncate_preview(&slice.label, 24);
+            let can_up = idx > 0;
+            let can_down = idx + 1 < count;
+
+            let item_row = row()
+                .key(format!("se-slice-row-{idx}"))
+                .w_full()
+                .h(25.0)
+                .px(9.0)
+                .gap(7.0)
+                .center_y()
+                .radius(RADIUS_CONTROL)
+                .fill(CARD_BG)
+                .border(1.0, HAIRLINE)
+                .child(
+                    slice_icon_el(&slice.icon, 14.0, accent.alpha(0.92))
+                        .key(format!("se-slice-icon-{idx}")),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .child(text(label_preview).font(caption()).color(LABEL_PRIMARY)),
+                )
+                .child(
+                    row()
+                        .key(format!("se-up-{idx}"))
+                        .role("button")
+                        .label("Move up")
+                        .size(20.0, 18.0)
+                        .center()
+                        .radius(5.0)
+                        .fill(if can_up {
+                            CONTROL_BG
+                        } else {
+                            Color::WHITE.alpha(0.03)
+                        })
+                        .border(
+                            1.0,
+                            if can_up {
+                                HAIRLINE
+                            } else {
+                                Color::WHITE.alpha(0.04)
+                            },
+                        )
+                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveUp(idx)))
+                        .child(text("↑").font(badge()).color(if can_up {
+                            LABEL_PRIMARY
+                        } else {
+                            LABEL_TERTIARY
+                        })),
+                )
+                .child(
+                    row()
+                        .key(format!("se-down-{idx}"))
+                        .role("button")
+                        .label("Move down")
+                        .size(20.0, 18.0)
+                        .center()
+                        .radius(5.0)
+                        .fill(if can_down {
+                            CONTROL_BG
+                        } else {
+                            Color::WHITE.alpha(0.03)
+                        })
+                        .border(
+                            1.0,
+                            if can_down {
+                                HAIRLINE
+                            } else {
+                                Color::WHITE.alpha(0.04)
+                            },
+                        )
+                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveDown(idx)))
+                        .child(text("↓").font(badge()).color(if can_down {
+                            LABEL_PRIMARY
+                        } else {
+                            LABEL_TERTIARY
+                        })),
+                )
+                .child(
+                    row()
+                        .key(format!("se-rm-{idx}"))
+                        .role("button")
+                        .label("Remove")
+                        .size(20.0, 18.0)
+                        .center()
+                        .radius(5.0)
+                        .fill(SYSTEM_RED.alpha(0.14))
+                        .border(1.0, SYSTEM_RED.alpha(0.36))
+                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::Remove(idx)))
+                        .child(text("×").font(badge()).color(SYSTEM_RED)),
+                );
+
+            list_col = list_col.child(item_row);
+        }
+    }
+
+    let label_box = col()
+        .grow(0.42)
+        .gap(3.0)
+        .child(text("LABEL").font(section_label()).color(LABEL_SECONDARY))
+        .child(
+            el().key("se-label-box")
+                .w_full()
+                .h(28.0)
+                .px(8.0)
+                .center_y()
+                .radius(RADIUS_CONTROL)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE)
+                .child(
+                    text_input(&editor.label_edit, body())
+                        .key("se-label-input")
+                        .label("Slice label")
+                        .w_full()
+                        .color(LABEL_PRIMARY)
+                        .on_edit(get_label_edit)
+                        .on_submit(move |s: &mut S, _tx: &mut Tx| {
+                            on_action(s, SliceEditorAction::AddAndSave)
+                        }),
+                ),
+        );
+
+    let cmd_box = col()
+        .grow(0.58)
+        .gap(3.0)
+        .child(
+            text("COMMAND (E.G. code {path})")
+                .font(section_label())
+                .color(LABEL_SECONDARY),
+        )
+        .child(
+            el().key("se-cmd-box")
+                .w_full()
+                .h(28.0)
+                .px(8.0)
+                .center_y()
+                .radius(RADIUS_CONTROL)
+                .fill(SEGMENT_TRACK_BG)
+                .border(1.0, HAIRLINE)
+                .child(
+                    text_input(&editor.cmd_edit, body())
+                        .key("se-cmd-input")
+                        .label("Shell command")
+                        .w_full()
+                        .color(LABEL_PRIMARY)
+                        .on_edit(get_cmd_edit)
+                        .on_submit(move |s: &mut S, _tx: &mut Tx| {
+                            on_action(s, SliceEditorAction::AddAndSave)
+                        }),
+                ),
+        );
+
+    let mut icon_row = row()
+        .key("se-icon-picker-row")
+        .w_full()
+        .px(3.0)
+        .py(3.0)
+        .gap(3.0)
+        .radius(RADIUS_TRACK)
+        .fill(SEGMENT_TRACK_BG)
+        .border(1.0, HAIRLINE);
+    for (idx, preset) in SLICE_ICON_PRESETS.iter().enumerate() {
+        let active = editor.selected_icon == idx;
+        let icon_color = if active {
+            LABEL_PRIMARY
+        } else {
+            LABEL_SECONDARY
+        };
+        let mut cell = row()
+            .key(format!("se-icon-preset-{preset}"))
+            .role("button")
+            .label(*preset)
+            .grow(1.0)
+            .h(24.0)
+            .center()
+            .radius(RADIUS_SEGMENT_THUMB)
+            .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectIcon(idx)))
+            .child(slice_icon_el(preset, 15.0, icon_color));
+        if active {
+            cell = cell
+                .fill(active_segment_fill(accent))
+                .border(1.0, SPECULAR_RIM);
+        }
+        icon_row = icon_row.child(cell);
+    }
+
+    let add_form = col()
+        .key("slice-editor-add-form")
+        .w_full()
+        .px(10.0)
+        .py(8.0)
+        .gap(6.0)
+        .radius(RADIUS_CARD)
+        .fill(CARD_BG)
+        .border(1.0, HAIRLINE)
+        .child(row().w_full().gap(8.0).child(label_box).child(cmd_box))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(el().grow(1.0).child(icon_row))
+                .child(
+                    row()
+                        .key("se-add-save-btn")
+                        .role("button")
+                        .label("Add & Save")
+                        .h(28.0)
+                        .px(12.0)
+                        .center()
+                        .radius(RADIUS_CONTROL)
+                        .fill(accent)
+                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::AddAndSave))
+                        .child(
+                            text("Add & Save")
+                                .font(badge())
+                                .color(on_accent_label(accent)),
+                        ),
+                ),
+        );
+
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(tabs_row)
+        .child(list_col)
+        .child(add_form)
+}
+
+/// Renders the visual `rings.toml` Slice Editor macOS sheet (`ActivePanel::SliceEditor`).
 pub fn render_slice_editor_panel<S: 'static>(
     config: &RingsConfig,
     editor: &SliceEditorState,
@@ -2130,303 +2681,15 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
-    // macOS Recessed Segmented Control for ring categories
-    let mut tabs_row = row()
-        .key("slice-editor-tabs")
-        .w_full()
-        .px(3.0)
-        .py(3.0)
-        .gap(2.0)
-        .radius(RADIUS_TRACK)
-        .fill(SEGMENT_TRACK_BG)
-        .border(1.0, HAIRLINE);
-    for cat in EDITOR_CATEGORIES {
-        let active = editor.category == cat;
-        let mut seg = row()
-            .key(format!("se-tab-{}", cat.name().to_ascii_lowercase()))
-            .role("button")
-            .label(cat.name())
-            .grow(1.0)
-            .h(26.0)
-            .px(4.0)
-            .center()
-            .radius(RADIUS_SEGMENT_THUMB)
-            .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectCategory(cat)))
-            .child(
-                text(cat.name())
-                    .font(if active { badge() } else { caption() })
-                    .color(if active {
-                        LABEL_PRIMARY
-                    } else {
-                        LABEL_SECONDARY
-                    }),
-            );
-        if active {
-            seg = seg
-                .fill(active_segment_fill(accent))
-                .border(1.0, SPECULAR_RIM);
-        }
-        tabs_row = tabs_row.child(seg);
-    }
-
-    let mut list_col = col().key("slice-editor-list").w_full().gap(4.0);
-    if slices.is_empty() {
-        list_col = list_col.child(
-            el().key("slice-editor-empty")
-                .w_full()
-                .grow(1.0)
-                .center()
-                .radius(RADIUS_CARD)
-                .fill(CARD_BG)
-                .border(1.0, HAIRLINE)
-                .child(
-                    text("No slices in this ring yet")
-                        .font(body())
-                        .color(LABEL_SECONDARY),
-                ),
-        );
-    } else {
-        let count = slices.len();
-        for (idx, slice) in slices.iter().take(8).enumerate() {
-            let label_preview = truncate_preview(&slice.label, 28);
-            let can_up = idx > 0;
-            let can_down = idx + 1 < count;
-
-            let item_row = row()
-                .key(format!("se-slice-row-{idx}"))
-                .w_full()
-                .h(26.0)
-                .px(10.0)
-                .gap(8.0)
-                .center_y()
-                .radius(RADIUS_CONTROL)
-                .fill(CARD_BG)
-                .border(1.0, HAIRLINE)
-                .child(
-                    slice_icon_el(&slice.icon, 16.0, accent.alpha(0.92))
-                        .key(format!("se-slice-icon-{idx}")),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .child(text(label_preview).font(body()).color(LABEL_PRIMARY)),
-                )
-                .child(
-                    row()
-                        .key(format!("se-up-{idx}"))
-                        .role("button")
-                        .label("Move up")
-                        .size(22.0, 20.0)
-                        .center()
-                        .radius(6.0)
-                        .fill(if can_up {
-                            CONTROL_BG
-                        } else {
-                            Color::WHITE.alpha(0.03)
-                        })
-                        .border(
-                            1.0,
-                            if can_up {
-                                HAIRLINE
-                            } else {
-                                Color::WHITE.alpha(0.04)
-                            },
-                        )
-                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveUp(idx)))
-                        .child(text("↑").font(badge()).color(if can_up {
-                            LABEL_PRIMARY
-                        } else {
-                            LABEL_TERTIARY
-                        })),
-                )
-                .child(
-                    row()
-                        .key(format!("se-down-{idx}"))
-                        .role("button")
-                        .label("Move down")
-                        .size(22.0, 20.0)
-                        .center()
-                        .radius(6.0)
-                        .fill(if can_down {
-                            CONTROL_BG
-                        } else {
-                            Color::WHITE.alpha(0.03)
-                        })
-                        .border(
-                            1.0,
-                            if can_down {
-                                HAIRLINE
-                            } else {
-                                Color::WHITE.alpha(0.04)
-                            },
-                        )
-                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::MoveDown(idx)))
-                        .child(text("↓").font(badge()).color(if can_down {
-                            LABEL_PRIMARY
-                        } else {
-                            LABEL_TERTIARY
-                        })),
-                )
-                .child(
-                    row()
-                        .key(format!("se-rm-{idx}"))
-                        .role("button")
-                        .label("Remove")
-                        .size(22.0, 20.0)
-                        .center()
-                        .radius(6.0)
-                        .fill(SYSTEM_RED.alpha(0.14))
-                        .border(1.0, SYSTEM_RED.alpha(0.36))
-                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::Remove(idx)))
-                        .child(text("×").font(badge()).color(SYSTEM_RED)),
-                );
-
-            list_col = list_col.child(item_row);
-        }
-    }
-
-    let label_box = col()
-        .grow(0.42)
-        .gap(4.0)
-        .child(text("LABEL").font(section_label()).color(LABEL_SECONDARY))
-        .child(
-            el().key("se-label-box")
-                .w_full()
-                .h(30.0)
-                .px(9.0)
-                .center_y()
-                .radius(RADIUS_CONTROL)
-                .fill(SEGMENT_TRACK_BG)
-                .border(1.0, HAIRLINE)
-                .child(
-                    text_input(&editor.label_edit, body())
-                        .key("se-label-input")
-                        .label("Slice label")
-                        .w_full()
-                        .color(LABEL_PRIMARY)
-                        .on_edit(get_label_edit)
-                        .on_submit(move |s: &mut S, _tx: &mut Tx| {
-                            on_action(s, SliceEditorAction::AddAndSave)
-                        }),
-                ),
-        );
-
-    let cmd_box = col()
-        .grow(0.58)
-        .gap(4.0)
-        .child(
-            text("COMMAND (E.G. code {path})")
-                .font(section_label())
-                .color(LABEL_SECONDARY),
-        )
-        .child(
-            el().key("se-cmd-box")
-                .w_full()
-                .h(30.0)
-                .px(9.0)
-                .center_y()
-                .radius(RADIUS_CONTROL)
-                .fill(SEGMENT_TRACK_BG)
-                .border(1.0, HAIRLINE)
-                .child(
-                    text_input(&editor.cmd_edit, body())
-                        .key("se-cmd-input")
-                        .label("Shell command")
-                        .w_full()
-                        .color(LABEL_PRIMARY)
-                        .on_edit(get_cmd_edit)
-                        .on_submit(move |s: &mut S, _tx: &mut Tx| {
-                            on_action(s, SliceEditorAction::AddAndSave)
-                        }),
-                ),
-        );
-
-    let mut icon_row = row()
-        .key("se-icon-picker-row")
-        .w_full()
-        .px(3.0)
-        .py(3.0)
-        .gap(3.0)
-        .radius(RADIUS_TRACK)
-        .fill(SEGMENT_TRACK_BG)
-        .border(1.0, HAIRLINE);
-    for (idx, preset) in SLICE_ICON_PRESETS.iter().enumerate() {
-        let active = editor.selected_icon == idx;
-        let icon_color = if active {
-            LABEL_PRIMARY
-        } else {
-            LABEL_SECONDARY
-        };
-        let mut cell = row()
-            .key(format!("se-icon-preset-{preset}"))
-            .role("button")
-            .label(*preset)
-            .grow(1.0)
-            .h(26.0)
-            .center()
-            .radius(RADIUS_SEGMENT_THUMB)
-            .on_press(move |s: &mut S| on_action(s, SliceEditorAction::SelectIcon(idx)))
-            .child(slice_icon_el(preset, 16.0, icon_color));
-        if active {
-            cell = cell
-                .fill(active_segment_fill(accent))
-                .border(1.0, SPECULAR_RIM);
-        }
-        icon_row = icon_row.child(cell);
-    }
-
-    let add_form = col()
-        .key("slice-editor-add-form")
-        .w_full()
-        .px(12.0)
-        .py(8.0)
-        .gap(5.0)
-        .radius(RADIUS_CARD)
-        .fill(CARD_BG)
-        .border(1.0, HAIRLINE)
-        .child(
-            text("ADD CUSTOM SHELL SLICE")
-                .font(section_label())
-                .color(accent),
-        )
-        .child(row().w_full().gap(8.0).child(label_box).child(cmd_box))
-        .child(
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(text("ICON").font(section_label()).color(LABEL_SECONDARY))
-                .child(icon_row),
-        )
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(
-                    col().grow(1.0).child(
-                        text("Placeholders: {path} {dir} {stem} {ext}")
-                            .font(caption())
-                            .color(LABEL_TERTIARY),
-                    ),
-                )
-                .child(
-                    row()
-                        .key("se-add-save-btn")
-                        .role("button")
-                        .label("Add & Save")
-                        .h(28.0)
-                        .px(14.0)
-                        .center()
-                        .radius(RADIUS_CONTROL)
-                        .fill(accent)
-                        .on_press(move |s: &mut S| on_action(s, SliceEditorAction::AddAndSave))
-                        .child(
-                            text("Add & Save")
-                                .font(badge())
-                                .color(on_accent_label(accent)),
-                        ),
-                ),
-        );
+    let body = render_slice_editor_body(
+        config,
+        editor,
+        accent,
+        get_label_edit,
+        get_cmd_edit,
+        on_action,
+        8,
+    );
 
     let footer = text("Changes persist to rings.toml off the UI thread · Esc to close")
         .key("slice-editor-footer")
@@ -2450,9 +2713,7 @@ pub fn render_slice_editor_panel<S: 'static>(
                 .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(header)
-                .child(tabs_row)
-                .child(list_col)
-                .child(add_form)
+                .child(body)
                 .child(footer),
             look.material,
         ))
@@ -2476,10 +2737,202 @@ fn ai_pack_slug(id: AiPackId) -> &'static str {
 
 fn ai_pack_description(id: AiPackId) -> &'static str {
     match id {
-        AiPackId::BackgroundRemoval => "Cutout subjects to transparent PNG locally",
-        AiPackId::PdfOcr => "Extract searchable text from scanned PDFs & images",
-        AiPackId::ShareSafelyPii => "Auto-blur faces, emails, cards & secret tokens",
+        AiPackId::BackgroundRemoval => "Cutout subjects to transparent PNG",
+        AiPackId::PdfOcr => "Extract text from PDFs & images",
+        AiPackId::ShareSafelyPii => "Auto-blur faces, emails & secrets",
     }
+}
+
+/// Shared list of Local AI Pack cards (used inside `SettingsTab::AiPacks` and
+/// the standalone `ActivePanel::AiPacks` sheet).
+fn render_ai_packs_list<S: 'static>(
+    statuses: &HashMap<AiPackId, AiPackUiStatus>,
+    accent: Color,
+    on_action: impl Fn(&mut S, AiPacksPanelAction) + Copy + 'static,
+) -> El {
+    let mut list = col().key("ai-packs-list").w_full().gap(8.0);
+
+    for spec in AiPackRegistry::catalog() {
+        let id = spec.id;
+        let slug = ai_pack_slug(id);
+        let status = statuses.get(&id).cloned().unwrap_or_default();
+        let is_installed = matches!(status, AiPackUiStatus::Installed(_));
+        let is_downloading = matches!(status, AiPackUiStatus::Downloading { .. });
+
+        let (status_label, status_color, status_fill, status_border, progress_frac) = match &status
+        {
+            AiPackUiStatus::Idle => (
+                "Built-in Offline + Pack".to_owned(),
+                LABEL_SECONDARY,
+                CONTROL_BG,
+                HAIRLINE,
+                None,
+            ),
+            AiPackUiStatus::Downloading { downloaded, total } => {
+                let (label, frac) = format_download_progress(*downloaded, *total);
+                (label, accent, accent.alpha(0.14), accent.alpha(0.45), Some(frac))
+            }
+            AiPackUiStatus::Installed(bytes) => (
+                format!("Installed · {}", format_byte_size(*bytes)),
+                SYSTEM_GREEN,
+                SYSTEM_GREEN.alpha(0.14),
+                SYSTEM_GREEN.alpha(0.40),
+                None,
+            ),
+            AiPackUiStatus::Error(msg) => (
+                truncate_preview(msg, 28),
+                SYSTEM_RED,
+                SYSTEM_RED.alpha(0.14),
+                SYSTEM_RED.alpha(0.40),
+                None,
+            ),
+        };
+
+        let action_btn = if is_installed {
+            row()
+                .key(format!("ai-pack-remove-{slug}"))
+                .role("button")
+                .label("Remove")
+                .h(26.0)
+                .px(10.0)
+                .center()
+                .radius(RADIUS_CONTROL)
+                .fill(SYSTEM_RED.alpha(0.14))
+                .border(1.0, SYSTEM_RED.alpha(0.38))
+                .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Remove(id)))
+                .child(text("Remove").font(badge()).color(SYSTEM_RED))
+        } else if is_downloading {
+            row()
+                .key(format!("ai-pack-downloading-{slug}"))
+                .h(26.0)
+                .px(10.0)
+                .center()
+                .radius(RADIUS_CONTROL)
+                .fill(accent.alpha(0.14))
+                .border(1.0, accent.alpha(0.36))
+                .child(text("Downloading…").font(badge()).color(accent))
+        } else {
+            row()
+                .key(format!("ai-pack-download-{slug}"))
+                .role("button")
+                .label("Download")
+                .h(26.0)
+                .px(11.0)
+                .center()
+                .radius(RADIUS_CONTROL)
+                .fill(accent)
+                .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Download(id)))
+                .child(
+                    text("Download")
+                        .font(badge())
+                        .color(on_accent_label(accent)),
+                )
+        };
+
+        let icon_color = if is_installed { SYSTEM_GREEN } else { accent };
+
+        let mut card = col()
+            .key(format!("ai-pack-card-{slug}"))
+            .w_full()
+            .px(12.0)
+            .py(9.0)
+            .gap(6.0)
+            .radius(RADIUS_CARD)
+            .fill(if is_installed {
+                SYSTEM_GREEN.alpha(0.055)
+            } else {
+                CARD_BG
+            })
+            .border(
+                1.0,
+                if is_installed {
+                    SYSTEM_GREEN.alpha(0.26)
+                } else {
+                    HAIRLINE
+                },
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(10.0)
+                    .child(
+                        el().size(30.0, 30.0)
+                            .center()
+                            .radius(RADIUS_CONTROL)
+                            .fill(icon_color.alpha(0.14))
+                            .border(1.0, icon_color.alpha(0.30))
+                            .child(slice_icon_el(ai_pack_icon(id), 15.0, icon_color)),
+                    )
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .gap(1.5)
+                            .child(
+                                row()
+                                    .w_full()
+                                    .center_y()
+                                    .gap(6.0)
+                                    .child(
+                                        text(spec.name).font(body_semibold()).color(LABEL_PRIMARY),
+                                    )
+                                    .child(
+                                        row()
+                                            .h(18.0)
+                                            .px(6.0)
+                                            .center()
+                                            .radius(6.0)
+                                            .fill(CONTROL_BG)
+                                            .child(
+                                                text(format!("~{} MB", spec.approx_mb))
+                                                    .font(badge())
+                                                    .color(LABEL_SECONDARY),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                text(ai_pack_description(id))
+                                    .font(caption())
+                                    .color(LABEL_SECONDARY),
+                            ),
+                    )
+                    .child(action_btn),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .child(
+                        row()
+                            .key(format!("ai-pack-status-{slug}"))
+                            .h(19.0)
+                            .px(7.0)
+                            .center()
+                            .radius(RADIUS_PILL)
+                            .fill(status_fill)
+                            .border(1.0, status_border)
+                            .child(text(status_label).font(badge()).color(status_color)),
+                    )
+                    .child(
+                        text(spec.model_filename)
+                            .font(caption())
+                            .color(LABEL_TERTIARY),
+                    ),
+            );
+
+        if let Some(frac) = progress_frac {
+            card = card.child(render_progress_bar(
+                &format!("ai-pack-progress-{slug}"),
+                frac,
+                accent,
+            ));
+        }
+
+        list = list.child(card);
+    }
+
+    list
 }
 
 /// Renders the Local AI Packs Manager macOS sheet (`ActivePanel::AiPacks`).
@@ -2548,187 +3001,7 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
         );
 
-    let mut list = col().key("ai-packs-list").w_full().gap(9.0);
-
-    for spec in AiPackRegistry::catalog() {
-        let id = spec.id;
-        let slug = ai_pack_slug(id);
-        let status = statuses.get(&id).cloned().unwrap_or_default();
-        let is_installed = matches!(status, AiPackUiStatus::Installed(_));
-        let is_downloading = matches!(status, AiPackUiStatus::Downloading { .. });
-
-        let (status_label, status_color, status_fill, status_border, progress_frac) = match &status
-        {
-            AiPackUiStatus::Idle => (
-                "Built-in Offline + Pack".to_owned(),
-                LABEL_SECONDARY,
-                CONTROL_BG,
-                HAIRLINE,
-                None,
-            ),
-            AiPackUiStatus::Downloading { downloaded, total } => {
-                let (label, frac) = format_download_progress(*downloaded, *total);
-                (label, accent, accent.alpha(0.14), accent.alpha(0.45), Some(frac))
-            }
-            AiPackUiStatus::Installed(bytes) => (
-                format!("Installed · {}", format_byte_size(*bytes)),
-                SYSTEM_GREEN,
-                SYSTEM_GREEN.alpha(0.14),
-                SYSTEM_GREEN.alpha(0.40),
-                None,
-            ),
-            AiPackUiStatus::Error(msg) => (
-                truncate_preview(msg, 28),
-                SYSTEM_RED,
-                SYSTEM_RED.alpha(0.14),
-                SYSTEM_RED.alpha(0.40),
-                None,
-            ),
-        };
-
-        let action_btn = if is_installed {
-            row()
-                .key(format!("ai-pack-remove-{slug}"))
-                .role("button")
-                .label("Remove")
-                .h(28.0)
-                .px(11.0)
-                .center()
-                .radius(RADIUS_CONTROL)
-                .fill(SYSTEM_RED.alpha(0.14))
-                .border(1.0, SYSTEM_RED.alpha(0.38))
-                .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Remove(id)))
-                .child(text("Remove").font(badge()).color(SYSTEM_RED))
-        } else if is_downloading {
-            row()
-                .key(format!("ai-pack-downloading-{slug}"))
-                .h(28.0)
-                .px(10.0)
-                .center()
-                .radius(RADIUS_CONTROL)
-                .fill(accent.alpha(0.14))
-                .border(1.0, accent.alpha(0.36))
-                .child(text("Downloading…").font(badge()).color(accent))
-        } else {
-            row()
-                .key(format!("ai-pack-download-{slug}"))
-                .role("button")
-                .label("Download")
-                .h(28.0)
-                .px(12.0)
-                .center()
-                .radius(RADIUS_CONTROL)
-                .fill(accent)
-                .on_press(move |s: &mut S| on_action(s, AiPacksPanelAction::Download(id)))
-                .child(
-                    text("Download")
-                        .font(badge())
-                        .color(on_accent_label(accent)),
-                )
-        };
-
-        let icon_color = if is_installed { SYSTEM_GREEN } else { accent };
-
-        let mut card = col()
-            .key(format!("ai-pack-card-{slug}"))
-            .w_full()
-            .px(12.0)
-            .py(10.0)
-            .gap(7.0)
-            .radius(RADIUS_CARD)
-            .fill(if is_installed {
-                SYSTEM_GREEN.alpha(0.055)
-            } else {
-                CARD_BG
-            })
-            .border(
-                1.0,
-                if is_installed {
-                    SYSTEM_GREEN.alpha(0.26)
-                } else {
-                    HAIRLINE
-                },
-            )
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(10.0)
-                    .child(
-                        el().size(32.0, 32.0)
-                            .center()
-                            .radius(RADIUS_CONTROL)
-                            .fill(icon_color.alpha(0.14))
-                            .border(1.0, icon_color.alpha(0.30))
-                            .child(slice_icon_el(ai_pack_icon(id), 16.0, icon_color)),
-                    )
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .gap(2.0)
-                            .child(
-                                row()
-                                    .w_full()
-                                    .center_y()
-                                    .gap(6.0)
-                                    .child(
-                                        text(spec.name).font(body_semibold()).color(LABEL_PRIMARY),
-                                    )
-                                    .child(
-                                        row()
-                                            .h(18.0)
-                                            .px(6.0)
-                                            .center()
-                                            .radius(6.0)
-                                            .fill(CONTROL_BG)
-                                            .child(
-                                                text(format!("~{} MB", spec.approx_mb))
-                                                    .font(badge())
-                                                    .color(LABEL_SECONDARY),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                text(ai_pack_description(id))
-                                    .font(caption())
-                                    .color(LABEL_SECONDARY),
-                            ),
-                    )
-                    .child(action_btn),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(8.0)
-                    .child(
-                        row()
-                            .key(format!("ai-pack-status-{slug}"))
-                            .h(20.0)
-                            .px(8.0)
-                            .center()
-                            .radius(RADIUS_PILL)
-                            .fill(status_fill)
-                            .border(1.0, status_border)
-                            .child(text(status_label).font(badge()).color(status_color)),
-                    )
-                    .child(
-                        text(spec.model_filename)
-                            .font(caption())
-                            .color(LABEL_TERTIARY),
-                    ),
-            );
-
-        if let Some(frac) = progress_frac {
-            card = card.child(render_progress_bar(
-                &format!("ai-pack-progress-{slug}"),
-                frac,
-                accent,
-            ));
-        }
-
-        list = list.child(card);
-    }
+    let list = render_ai_packs_list(statuses, accent, on_action);
 
     let footer =
         text("Built-in offline pipelines run immediately · Optional packs enhance accuracy")
