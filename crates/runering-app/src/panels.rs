@@ -1044,50 +1044,60 @@ pub fn render_settings_panel<S: 'static>(
         nav_col = nav_col.child(nav_item);
     }
 
-    let sidebar = col()
-        .key("settings-sidebar")
-        .w(176.0)
+    let sidebar = el()
+        .key("settings-sidebar-wrap")
+        .w(182.0)
         .h_full()
-        .px(12.0)
-        .py(14.0)
-        .gap(10.0)
-        .fill(Color::srgb(0x121215).alpha(0.45))
-        .child(brand_header)
-        .child(el().w_full().h(1.0).fill(HAIRLINE))
-        .child(nav_col)
-        .child(el().grow(1.0))
+        .pl(6.0)
+        .py(6.0)
         .child(
-            row()
-                .key("settings-sidebar-footer")
+            col()
+                .key("settings-sidebar")
                 .w_full()
-                .center_y()
-                .gap(6.0)
+                .h_full()
+                .px(11.0)
+                .py(12.0)
+                .gap(10.0)
+                .radius(RADIUS_CARD)
+                .fill(Color::srgb(0x101013).alpha(0.42))
+                .border(1.0, HAIRLINE)
+                .child(brand_header)
+                .child(el().w_full().h(1.0).fill(HAIRLINE))
+                .child(nav_col)
+                .child(el().grow(1.0))
                 .child(
                     row()
-                        .key("settings-close-btn")
-                        .role("button")
-                        .label("Close")
-                        .grow(1.0)
-                        .h(28.0)
-                        .px(10.0)
-                        .center()
-                        .radius(RADIUS_CONTROL)
-                        .fill(CONTROL_BG)
-                        .border(1.0, SPECULAR_RIM)
-                        .on_press(move |s: &mut S, tx: &mut Tx| {
-                            on_action(s, SettingsPanelAction::Close, tx)
-                        })
-                        .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
-                )
-                .child(
-                    row()
-                        .h(28.0)
-                        .px(7.0)
-                        .center()
-                        .radius(RADIUS_CONTROL)
-                        .fill(SEGMENT_TRACK_BG)
-                        .border(1.0, HAIRLINE)
-                        .child(text("Esc").font(caption()).color(LABEL_TERTIARY)),
+                        .key("settings-sidebar-footer")
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            row()
+                                .key("settings-close-btn")
+                                .role("button")
+                                .label("Close")
+                                .grow(1.0)
+                                .h(28.0)
+                                .px(10.0)
+                                .center()
+                                .radius(RADIUS_CONTROL)
+                                .fill(CONTROL_BG)
+                                .border(1.0, SPECULAR_RIM)
+                                .on_press(move |s: &mut S, tx: &mut Tx| {
+                                    on_action(s, SettingsPanelAction::Close, tx)
+                                })
+                                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
+                        )
+                        .child(
+                            row()
+                                .h(28.0)
+                                .px(7.0)
+                                .center()
+                                .radius(RADIUS_CONTROL)
+                                .fill(SEGMENT_TRACK_BG)
+                                .border(1.0, HAIRLINE)
+                                .child(text("Esc").font(caption()).color(LABEL_TERTIARY)),
+                        ),
                 ),
         );
 
@@ -1781,7 +1791,6 @@ pub fn render_settings_panel<S: 'static>(
                 .fill(sheet_bg(look.material))
                 .border(1.0, SPECULAR_RIM)
                 .child(sidebar)
-                .child(el().w(1.0).h_full().fill(HAIRLINE))
                 .child(content_pane),
             look.material,
         ))

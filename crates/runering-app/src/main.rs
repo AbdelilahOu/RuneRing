@@ -958,6 +958,10 @@ impl AppState {
             self.pending_reshow_at = Some(show_at);
             if let Some(tx_ref) = tx {
                 tx_ref.wake_at(show_at);
+            } else if let Ok(guard) = self.handles.lock() {
+                if let Some(ring) = &guard.ring {
+                    ring.update(move |_, tx| tx.wake_at(show_at));
+                }
             }
         } else {
             self.sync_overlay_size();
@@ -1619,8 +1623,7 @@ impl AppState {
                 if let Some(default_params) = dispatch::default_params_for_tool(tool, &self.files) {
                     let tp = ToolParamsState::new(idx, tool, slice.label.clone(), default_params);
                     self.tool_params = Some(tp);
-                    self.active_panel = ActivePanel::ToolParams;
-                    self.sync_overlay_size();
+                    self.set_active_panel(ActivePanel::ToolParams, tx);
                     return;
                 }
             }
@@ -1858,8 +1861,7 @@ impl AppState {
                 Self::request_os_clipboard_capture(tx);
             }
             ClipboardPanelAction::Close => {
-                self.active_panel = ActivePanel::None;
-                self.sync_overlay_size();
+                self.set_active_panel(ActivePanel::None, tx);
             }
         }
     }
@@ -2267,8 +2269,7 @@ impl AppState {
                 self.sync_overlay_size();
             }
             AiPacksPanelAction::Close => {
-                self.active_panel = ActivePanel::None;
-                self.sync_overlay_size();
+                self.set_active_panel(ActivePanel::None, None);
             }
         }
     }
@@ -2371,8 +2372,7 @@ impl AppState {
                 self.sync_overlay_size();
             }
             SliceEditorAction::Close => {
-                self.active_panel = ActivePanel::None;
-                self.sync_overlay_size();
+                self.set_active_panel(ActivePanel::None, None);
             }
         }
     }
@@ -2419,18 +2419,16 @@ impl AppState {
                 }
             }
             ToolParamsAction::Cancel => {
-                self.active_panel = ActivePanel::None;
                 self.tool_params = None;
-                self.sync_overlay_size();
+                self.set_active_panel(ActivePanel::None, tx);
             }
             ToolParamsAction::Run => {
+                let mut tx = tx;
                 let Some(tp) = self.tool_params.take() else {
-                    self.active_panel = ActivePanel::None;
-                    self.sync_overlay_size();
+                    self.set_active_panel(ActivePanel::None, tx);
                     return;
                 };
-                self.active_panel = ActivePanel::None;
-                self.sync_overlay_size();
+                self.set_active_panel(ActivePanel::None, tx.as_deref_mut());
                 let params = if tp.tool == ToolId::FileRename {
                     ToolParams::FileRename {
                         new_name: tp.rename_edit.text.clone(),
@@ -2465,8 +2463,7 @@ impl AppState {
                 self.sync_overlay_size();
             }
             ShelfPanelAction::Close => {
-                self.active_panel = ActivePanel::None;
-                self.sync_overlay_size();
+                self.set_active_panel(ActivePanel::None, None);
             }
         }
     }

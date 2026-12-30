@@ -1,5 +1,6 @@
 import { For, createSignal } from "solid-js";
 import type { WheelMaterial, WheelStyle } from "../data/rings";
+import { roundedPetalPath } from "./InteractiveWheel";
 
 const ACCENTS = [
   { id: "blue", name: "Blue", hex: "#0A84FF" },
@@ -7,6 +8,90 @@ const ACCENTS = [
   { id: "white", name: "White", hex: "#F5F5F7" },
   { id: "emerald", name: "Mint", hex: "#30D158" },
 ] as const;
+
+function MiniPetalRing(props: {
+  label: string;
+  activeIdx: number;
+  accentHex: string;
+  styleMode?: WheelStyle;
+  materialMode?: WheelMaterial;
+}) {
+  const cx = 80;
+  const cy = 80;
+  const petals = [0, 1, 2, 3];
+  const baseFill = () => {
+    if (props.materialMode === "Clear") return "rgba(28, 30, 36, 0.42)";
+    if (props.materialMode === "Solid") return "rgba(22, 22, 26, 0.96)";
+    if (props.styleMode === "Mono") return "rgba(20, 20, 24, 0.95)";
+    if (props.styleMode === "Glass") return "rgba(32, 35, 44, 0.78)";
+    return "rgba(26, 28, 34, 0.90)";
+  };
+
+  return (
+    <svg
+      width="160"
+      height="160"
+      viewBox="0 0 160 160"
+      aria-label={`${props.label} ring preview`}
+    >
+      <For each={petals}>
+        {(i) => {
+          const active = () => i === props.activeIdx;
+          const d = roundedPetalPath(cx, cy, i, 4, 30, 68, 6, 9);
+          return (
+            <path
+              d={d}
+              fill={
+                active()
+                  ? props.styleMode === "Mono"
+                    ? "rgba(52, 52, 58, 0.96)"
+                    : props.accentHex
+                  : baseFill()
+              }
+              fill-opacity={
+                active()
+                  ? props.styleMode === "Mono"
+                    ? 1
+                    : 0.72
+                  : 1
+              }
+              stroke={
+                active()
+                  ? props.styleMode === "Mono"
+                    ? "rgba(245, 245, 247, 0.85)"
+                    : "rgba(255, 255, 255, 0.78)"
+                  : "rgba(255, 255, 255, 0.22)"
+              }
+              stroke-width={active() ? "1.4" : "1"}
+            />
+          );
+        }}
+      </For>
+      <circle
+        cx={cx}
+        cy={cy}
+        r={24}
+        fill={
+          props.materialMode === "Clear"
+            ? "rgba(18, 19, 24, 0.56)"
+            : "rgba(16, 17, 21, 0.94)"
+        }
+        stroke="rgba(255, 255, 255, 0.26)"
+        stroke-width="1.2"
+      />
+      <text
+        x={cx}
+        y={cy + 4}
+        text-anchor="middle"
+        fill="#F5F5F7"
+        font-size="11"
+        font-weight="600"
+      >
+        {props.label}
+      </text>
+    </svg>
+  );
+}
 
 export default function LooksSection() {
   const [style, setStyle] = createSignal<WheelStyle>("Glass");
@@ -36,18 +121,12 @@ export default function LooksSection() {
           {/* Card 1: 3 GPU Styles */}
           <div class="look-card" data-reveal>
             <div class="look-stage">
-              <div class={`look-ring-sample style-${style().toLowerCase()}`}>
-                <div
-                  class="look-ring-wedge"
-                  style={{
-                    background:
-                      style() === "Mono"
-                        ? "conic-gradient(from -45deg, rgba(255,255,255,0.28) 0deg 90deg, transparent 90deg 360deg)"
-                        : "conic-gradient(from -45deg, rgba(10,132,255,0.88) 0deg 90deg, transparent 90deg 360deg)",
-                  }}
-                />
-                <div class="look-ring-hub">{style()}</div>
-              </div>
+              <MiniPetalRing
+                label={style()}
+                activeIdx={0}
+                accentHex="#0A84FF"
+                styleMode={style()}
+              />
             </div>
 
             <div class="look-copy">
@@ -58,7 +137,11 @@ export default function LooksSection() {
               </p>
             </div>
 
-            <div class="segmented-track on-white" role="radiogroup" aria-label="GPU styles">
+            <div
+              class="segmented-track on-white"
+              role="radiogroup"
+              aria-label="GPU styles"
+            >
               <For each={["Ring", "Glass", "Mono"] as WheelStyle[]}>
                 {(s) => (
                   <button
@@ -78,16 +161,12 @@ export default function LooksSection() {
           {/* Card 2: 3 Native Materials */}
           <div class="look-card" data-reveal data-reveal-delay="1">
             <div class="look-stage dark-backdrop">
-              <div class={`look-ring-sample mat-${material().toLowerCase()}`}>
-                <div
-                  class="look-ring-wedge"
-                  style={{
-                    background:
-                      "conic-gradient(from 45deg, rgba(56,161,255,0.75) 0deg 90deg, transparent 90deg 360deg)",
-                  }}
-                />
-                <div class="look-ring-hub">{material()}</div>
-              </div>
+              <MiniPetalRing
+                label={material()}
+                activeIdx={1}
+                accentHex="#38A1FF"
+                materialMode={material()}
+              />
             </div>
 
             <div class="look-copy">
@@ -99,7 +178,11 @@ export default function LooksSection() {
               </p>
             </div>
 
-            <div class="segmented-track on-white" role="radiogroup" aria-label="Ring materials">
+            <div
+              class="segmented-track on-white"
+              role="radiogroup"
+              aria-label="Ring materials"
+            >
               <For each={["Clear", "Frosted", "Solid"] as WheelMaterial[]}>
                 {(m) => (
                   <button
@@ -119,20 +202,12 @@ export default function LooksSection() {
           {/* Card 3: Adaptive Accents */}
           <div class="look-card" data-reveal data-reveal-delay="2">
             <div class="look-stage dark-backdrop">
-              <div class="look-ring-sample style-glass">
-                <div
-                  class="look-ring-wedge"
-                  style={{
-                    background: `conic-gradient(from -90deg, ${activeAccent().hex} 0deg 90deg, transparent 90deg 360deg)`,
-                  }}
-                />
-                <div
-                  class="look-ring-hub"
-                  style={{ "border-color": activeAccent().hex }}
-                >
-                  {activeAccent().name}
-                </div>
-              </div>
+              <MiniPetalRing
+                label={activeAccent().name}
+                activeIdx={3}
+                accentHex={activeAccent().hex}
+                styleMode="Glass"
+              />
             </div>
 
             <div class="look-copy">
@@ -143,7 +218,11 @@ export default function LooksSection() {
               </p>
             </div>
 
-            <div class="accent-dots-row" role="radiogroup" aria-label="Ring accents">
+            <div
+              class="accent-dots-row"
+              role="radiogroup"
+              aria-label="Ring accents"
+            >
               <For each={ACCENTS}>
                 {(acc, i) => (
                   <button
