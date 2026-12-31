@@ -44,10 +44,8 @@ pub fn open_image(input: &Path) -> Result<DynamicImage, WorkerError> {
 
     // External decoder fallback into a unique temporary PNG (cleaned up on drop).
     let seq = TEMP_DECODE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_png = std::env::temp_dir().join(format!(
-        "runering-decode-{}-{seq}.png",
-        std::process::id()
-    ));
+    let tmp_png =
+        std::env::temp_dir().join(format!("runering-decode-{}-{seq}.png", std::process::id()));
     let _guard = TempFileGuard(tmp_png.clone());
 
     let ext = input
@@ -80,7 +78,12 @@ pub fn open_image(input: &Path) -> Result<DynamicImage, WorkerError> {
     if is_heif {
         attempts.push((
             "heif-convert",
-            vec!["-q".into(), "100".into(), input_str.clone(), out_str.clone()],
+            vec![
+                "-q".into(),
+                "100".into(),
+                input_str.clone(),
+                out_str.clone(),
+            ],
         ));
     }
 

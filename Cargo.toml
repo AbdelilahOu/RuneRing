@@ -6,6 +6,7 @@ members = [
     "crates/runering-workers",
     "crates/runering-app",
 ]
+exclude = ["vendor/tinyasr"]
 
 [workspace.package]
 edition = "2021"

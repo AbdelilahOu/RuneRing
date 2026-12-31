@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use runering_core::{FolderMode, SliceKind, ToolId};
-use runering_workers::tools::{ai, files, images, media, pdf};
-use runering_workers::{JobOutcome, UndoStore, WorkerError};
+use runering_workers::tools::{ai, audio_ai, files, images, media, pdf};
+use runering_workers::{AiPackRegistry, JobOutcome, UndoStore, WorkerError};
 
 const CANCELLED_MARKER: &str = "__RUNERING_CANCELLED__";
 
@@ -114,6 +114,9 @@ pub enum ToolParams {
     AudioFormat {
         format: media::AudioFormat,
     },
+    Transcribe {
+        mode: audio_ai::TranscribeOutputMode,
+    },
     FileDest {
         dest_dir: PathBuf,
     },
@@ -209,6 +212,7 @@ pub fn execute_slice(
 }
 
 /// Executes a triggered radial slice off the UI thread with explicit [`ToolParams`].
+#[allow(dead_code)]
 pub fn execute_slice_with_params(
     kind: &SliceKind,
     inputs: &[PathBuf],
@@ -216,11 +220,34 @@ pub fn execute_slice_with_params(
     undo: &UndoStore,
     interactive_slot: &InteractiveProcessSlot,
 ) -> Result<JobOutcome, WorkerError> {
+    execute_slice_with_clipboard(
+        kind,
+        inputs,
+        params,
+        undo,
+        interactive_slot,
+        &AiPackRegistry::default(),
+    )
+    .map(|(outcome, _)| outcome)
+}
+
+/// Executes a triggered radial slice off the UI thread, returning both the [`JobOutcome`]
+/// and any optional text payload to copy to the OS clipboard.
+pub fn execute_slice_with_clipboard(
+    kind: &SliceKind,
+    inputs: &[PathBuf],
+    params: &ToolParams,
+    undo: &UndoStore,
+    interactive_slot: &InteractiveProcessSlot,
+    ai_packs: &AiPackRegistry,
+) -> Result<(JobOutcome, Option<String>), WorkerError> {
     match kind {
-        SliceKind::BuiltIn(tool) => execute_builtin(*tool, inputs, params, undo, interactive_slot),
+        SliceKind::BuiltIn(tool) => {
+            execute_builtin(*tool, inputs, params, undo, interactive_slot, ai_packs)
+        }
         SliceKind::ShellCommand { cmd, args } => {
             let first = require_first(inputs, "Shell command")?;
-            files::run_shell_slice(cmd, args, first)
+            files::run_shell_slice(cmd, args, first).map(|o| (o, None))
         }
         SliceKind::FolderTarget { path, mode } => {
             if inputs.is_empty() {
@@ -232,6 +259,7 @@ pub fn execute_slice_with_params(
                 FolderMode::Move => files::move_with_undo(inputs, path, undo),
                 FolderMode::Copy => files::copy_with_undo(inputs, path, undo),
             }
+            .map(|o| (o, None))
         }
         SliceKind::AppLaunch { program, args } => {
             let mut cmd = Command::new(program);
@@ -244,11 +272,14 @@ pub fn execute_slice_with_params(
                 status: None,
                 stderr: err.to_string(),
             })?;
-            Ok(JobOutcome {
-                summary: format!("Launched {program}"),
-                primary_output: inputs.first().cloned(),
-                undo_id: None,
-            })
+            Ok((
+                JobOutcome {
+                    summary: format!("Launched {program}"),
+                    primary_output: inputs.first().cloned(),
+                    undo_id: None,
+                },
+                None,
+            ))
         }
         SliceKind::Url { url } => {
             let opener = if cfg!(target_os = "macos") {
@@ -269,11 +300,14 @@ pub fn execute_slice_with_params(
                 status: None,
                 stderr: err.to_string(),
             })?;
-            Ok(JobOutcome {
-                summary: format!("Opened {url}"),
-                primary_output: None,
-                undo_id: None,
-            })
+            Ok((
+                JobOutcome {
+                    summary: format!("Opened {url}"),
+                    primary_output: None,
+                    undo_id: None,
+                },
+                None,
+            ))
         }
     }
 }
@@ -290,8 +324,18 @@ fn execute_builtin(
     params: &ToolParams,
     undo: &UndoStore,
     interactive_slot: &InteractiveProcessSlot,
-) -> Result<JobOutcome, WorkerError> {
-    match tool {
+    ai_packs: &AiPackRegistry,
+) -> Result<(JobOutcome, Option<String>), WorkerError> {
+    if tool == ToolId::AudioTranscribe {
+        let input = require_first(inputs, "Transcribe")?;
+        let mode = match params {
+            ToolParams::Transcribe { mode } => *mode,
+            _ => audio_ai::TranscribeOutputMode::CopyText,
+        };
+        return audio_ai::transcribe_media(input, mode, ai_packs, undo);
+    }
+
+    let outcome = match tool {
         ToolId::ImageConvert => {
             let input = require_first(inputs, "Convert")?;
             let target = match params {
@@ -538,8 +582,14 @@ fn execute_builtin(
             };
             media::change_media_speed(input, factor, undo)
         }
+        ToolId::AudioTranscribe => unreachable!("handled above"),
         ToolId::StarterScreenshot => run_starter_screenshot(interactive_slot),
         ToolId::StarterColorPicker => run_starter_color_picker(interactive_slot),
+        ToolId::StarterDictate => Ok(JobOutcome {
+            summary: "Live Dictation started".to_owned(),
+            primary_output: None,
+            undo_id: None,
+        }),
         ToolId::StarterClipboard => Ok(JobOutcome {
             summary: "Clipboard History toggled".to_owned(),
             primary_output: None,
@@ -550,7 +600,8 @@ fn execute_builtin(
             primary_output: None,
             undo_id: None,
         }),
-    }
+    }?;
+    Ok((outcome, None))
 }
 
 enum CancellableOutput {

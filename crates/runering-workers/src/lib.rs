@@ -17,6 +17,11 @@ pub use tools::ai::{
     detect_pii_patterns, ocr_document, ocr_document_with_binary, remove_background, share_safely,
     PiiKind, PiiMatch,
 };
+pub use tools::audio_ai::{
+    format_srt_subtitles, format_srt_timestamp, join_transcript_words, pcm_f32_le_to_f32,
+    pcm_i16_le_to_f32, transcribe_media, transcribe_media_with_ffmpeg,
+    transcribe_pcm_with_registry, DictationRecorder, TranscribeOutputMode, TranscriptWord,
+};
 pub use undo::{RevertReport, UndoEntry, UndoId, UndoStore};
 pub use updater::{
     apply_downloaded_binary, check_for_update, download_and_apply_update,

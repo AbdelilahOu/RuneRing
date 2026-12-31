@@ -405,11 +405,10 @@ o.bind(\"SUPER + R\", \"RuneRing\", \"/home/user/.local/bin/runering-app --summo
         assert!(!updated.contains(r#"o.bind("SUPER + R""#));
 
         let fresh = "-- Empty bindings\n";
-        let appended = update_omarchy_bindings_lua(fresh, "super+k", "/usr/bin/runering-app")
-            .unwrap();
+        let appended =
+            update_omarchy_bindings_lua(fresh, "super+k", "/usr/bin/runering-app").unwrap();
         assert!(appended.contains("-- RuneRing radial launcher\n"));
-        assert!(appended.contains(
-            r#"o.bind("SUPER + K", "RuneRing", "/usr/bin/runering-app --summon")"#
-        ));
+        assert!(appended
+            .contains(r#"o.bind("SUPER + K", "RuneRing", "/usr/bin/runering-app --summon")"#));
     }
 }

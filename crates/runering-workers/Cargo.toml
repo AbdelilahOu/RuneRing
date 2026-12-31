@@ -19,6 +19,7 @@ ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 sha2 = "0.10"
 tar = "0.4"
 flate2 = "1"
+tinyasr = { path = "../../vendor/tinyasr" }
 
 [dev-dependencies]
 tempfile = "3"

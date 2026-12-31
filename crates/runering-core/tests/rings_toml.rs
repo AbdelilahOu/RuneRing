@@ -83,6 +83,10 @@ fn builtin_defaults_populate_all_six_rings() {
         .slices
         .iter()
         .any(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoRemoveAudio)));
+    assert!(video
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioTranscribe)));
 
     assert!(audio
         .slices
@@ -96,6 +100,10 @@ fn builtin_defaults_populate_all_six_rings() {
         .slices
         .iter()
         .any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioChangeSpeed)));
+    assert!(audio
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioTranscribe)));
 
     assert!(pdf
         .slices
@@ -163,6 +171,10 @@ fn builtin_defaults_populate_all_six_rings() {
         .slices
         .iter()
         .any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterColorPicker)));
+    assert!(starter
+        .slices
+        .iter()
+        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterDictate)));
     assert!(starter
         .slices
         .iter()
@@ -494,4 +506,3 @@ follow_cursor = true
 
     let _ = std::fs::remove_dir_all(&base);
 }
-
