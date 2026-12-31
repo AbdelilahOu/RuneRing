@@ -68,12 +68,19 @@ export default function Navbar(props: {
           >
             <AppIcon uid="nav" size={28} class="brand-icon" />
             <span class="brand-name">RuneRing</span>
-            <span class="brand-version">v0.2</span>
+            <span class="brand-version">v0.4</span>
           </a>
 
           <nav class="nav-links" aria-label="Primary navigation">
             <a href="/#rings" id="nav-rings" onClick={jumpToSection("#rings")}>
               Rings
+            </a>
+            <a
+              href="/#studios"
+              id="nav-studios"
+              onClick={jumpToSection("#studios")}
+            >
+              Studios
             </a>
             <a
               href="/#highlights"

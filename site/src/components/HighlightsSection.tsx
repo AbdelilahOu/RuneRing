@@ -241,12 +241,12 @@ export default function HighlightsSection() {
             </div>
           </div>
 
-          {/* 3. Offline Local AI & Share Safely */}
+          {/* 3. Offline Local AI, Speech & Redaction */}
           <div class="highlight-row" data-reveal>
             <div class="highlight-copy">
               <span class="highlight-badge green">Offline Local AI</span>
               <h3>
-                Cutouts, OCR &amp; redaction.
+                Speech, cutouts, OCR &amp; redaction.
                 <br />
                 <span class="tone-muted">All processed locally.</span>
               </h3>
@@ -254,33 +254,36 @@ export default function HighlightsSection() {
                 <li>
                   <CheckIcon />
                   <span>
-                    Share Safely strips EXIF/GPS metadata and blurs sensitive
-                    regions before you send a screenshot.
+                    Dictate live from the Starter Ring or transcribe Audio &amp;
+                    Video to clipboard, <code>.txt</code>, or <code>.srt</code>{" "}
+                    using local <strong>TinyASR</strong> and{" "}
+                    <strong>Silero VAD</strong>.
                   </span>
                 </li>
                 <li>
                   <CheckIcon />
                   <span>
-                    Optional ONNX packs for Background Removal, OCR, and Share
-                    Safely download on demand with live progress bars.
+                    PDF Redaction Studio and Share Safely auto-detect sensitive
+                    PII, strip EXIF/GPS metadata, and burn out redacted regions
+                    offline.
                   </span>
                 </li>
                 <li>
                   <CheckIcon />
                   <span>
-                    Once downloaded, each model runs locally with no cloud API
-                    keys or accounts.
+                    Optional packs for Background Removal, OCR, Share Safely,
+                    and TinyASR download on demand with no cloud API keys.
                   </span>
                 </li>
               </ul>
               <div class="workflow-trail">
-                <span>Drop screenshot</span>
+                <span>Drop PDF or audio</span>
                 <span class="trail-sep">›</span>
                 <kbd>Super</kbd>
                 <span>+</span>
                 <kbd>R</kbd>
                 <span class="trail-sep">›</span>
-                <span class="trail-pill">Share Safely</span>
+                <span class="trail-pill">Redact / Transcribe</span>
               </div>
             </div>
 
@@ -298,7 +301,7 @@ export default function HighlightsSection() {
                 </div>
                 <div class="onnx-pack-bar">
                   <div class="onnx-pack-head">
-                    <span>ONNX Pack · Background Removal &amp; OCR</span>
+                    <span>Local Packs · TinyASR, OCR &amp; Cutout</span>
                     <span style={{ color: "var(--green)" }}>100% Local</span>
                   </div>
                   <div class="onnx-track">

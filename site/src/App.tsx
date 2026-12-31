@@ -9,6 +9,7 @@ import LooksSection from "./components/LooksSection";
 import Navbar from "./components/Navbar";
 import RingPlayground from "./components/RingPlayground";
 import RingsShowcase from "./components/RingsShowcase";
+import StudiosSection from "./components/StudiosSection";
 import { detectPlatform, useScrollReveals } from "./utils/reveal";
 
 const RELEASES_URL = "https://github.com/AbdelilahOu/RuneRing/releases/latest";
@@ -37,24 +38,24 @@ function LandingPage(props: { onOpenDocs: () => void }) {
         <div class="container">
           <div class="metrics-grid" data-reveal>
             <div class="metric-cell">
-              <span class="metric-value">6 Rings</span>
+              <span class="metric-value">6 Rings · 4 Studios</span>
               <span class="metric-desc">
-                Images, Video, Audio, PDF, Files, and a Starter ring matched to
-                whatever you drop.
+                Context rings for Images, Video, Audio, PDF, Files, and Starter
+                — plus visual Crop, Trim, and PDF Redaction studios.
               </span>
             </div>
             <div class="metric-cell">
-              <span class="metric-value">Local Only</span>
+              <span class="metric-value">100% Local AI</span>
               <span class="metric-desc">
-                Conversions, FFmpeg jobs, PDF merges, and ONNX models all run on
-                your machine.
+                FFmpeg jobs, PDF redaction, ONNX cutouts, OCR, and TinyASR
+                speech dictation all run offline on your machine.
               </span>
             </div>
             <div class="metric-cell">
               <span class="metric-value">Native Rust</span>
               <span class="metric-desc">
-                Rendered on the GPU with Rune, with spring physics and a local
-                SQLite Undo log.
+                Rendered on the GPU with Rune, with spring physics, 5 screen
+                anchors, and a local SQLite Undo log.
               </span>
             </div>
           </div>
@@ -62,6 +63,7 @@ function LandingPage(props: { onOpenDocs: () => void }) {
       </section>
 
       <RingsShowcase />
+      <StudiosSection />
       <HighlightsSection />
       <RingPlayground />
       <LooksSection />

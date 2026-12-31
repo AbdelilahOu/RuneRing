@@ -3,6 +3,8 @@ import { For, createSignal, onCleanup, onMount } from "solid-js";
 const DOC_SECTIONS = [
   { id: "install", label: "Installation" },
   { id: "navigation", label: "Radial Navigation" },
+  { id: "studios-doc", label: "Mini Visual Studios" },
+  { id: "speech", label: "Dictation & Speech" },
   { id: "hyprland", label: "Hyprland & Omarchy" },
   { id: "config", label: "rings.toml Reference" },
   { id: "cli", label: "CLI & Launch Modes" },
@@ -107,11 +109,12 @@ export default function DocsPage(props: { onNavigateHome: () => void }) {
 
       <article class="docs-content">
         <header class="docs-header">
-          <span class="eyebrow">Documentation</span>
+          <span class="eyebrow">Documentation · v0.4</span>
           <h1>RuneRing Manual</h1>
           <p class="docs-lead">
-            Everything you need to install, bind, customize, and extend RuneRing
-            across Linux (Wayland/Hyprland/Omarchy), macOS, and Windows.
+            Everything you need to install, bind, customize, and use RuneRing’s
+            context rings, built-in Mini Visual Studios, and offline TinyASR
+            speech tools across Linux, macOS, and Windows.
           </p>
         </header>
 
@@ -141,7 +144,12 @@ cd RuneRing
             <code>~/.local/bin/runering-app</code>, installs the app icon and
             FreeDesktop launcher entry, and configures the{" "}
             <code>systemd --user</code> background daemon (
-            <code>runering.service</code>).
+            <code>runering.service</code>). Optional sidecars detected
+            automatically on <code>PATH</code> include <code>ffmpeg</code>,{" "}
+            <code>pdftoppm</code> (<code>poppler</code>), <code>qpdf</code>,{" "}
+            <code>tesseract</code>, and <code>magick</code> /{" "}
+            <code>heif-convert</code> / <code>sips</code> for HEIC, AVIF &amp;
+            JXL decoding.
           </p>
         </section>
 
@@ -154,22 +162,82 @@ cd RuneRing
           <ul class="docs-list">
             <li>
               <strong>Nested Sub-Rings:</strong> Clicking <code>Compress</code>,{" "}
-              <code>Convert</code>, <code>Resize</code>, <code>Trim</code>,{" "}
-              <code>Speed</code>, or <code>Audio</code> transitions the ring
-              into its options. Hover for a live preview underneath the wheel;
-              click (or press <kbd>1</kbd>–<kbd>5</kbd>) to execute immediately.
+              <code>Convert</code>, <code>Resize</code>, <code>Speed</code>,{" "}
+              <code>Audio</code>, or <code>Transcribe</code> transitions the
+              ring into its options. Hover for a live preview underneath the
+              wheel; click (or press <kbd>1</kbd>–<kbd>5</kbd>) to execute
+              immediately.
             </li>
             <li>
               <strong>Stepped Back Navigation:</strong> Pressing <kbd>Esc</kbd>,{" "}
               <kbd>Backspace</kbd>, or clicking the center hub steps back one
               level at a time:{" "}
-              <code>Panel → Sub-Ring → Context Ring → Starter Ring → Hide</code>.
+              <code>Studio / Panel → Sub-Ring → Context Ring → Starter Ring → Hide</code>.
             </li>
             <li>
               <strong>Quick Style Cycling:</strong> Press <kbd>S</kbd> to cycle
               styles (<code>Ring</code>, <code>Glass</code>, <code>Mono</code>)
               and <kbd>M</kbd> to cycle materials (<code>Clear</code>,{" "}
               <code>Frosted</code>, <code>Solid</code>).
+            </li>
+          </ul>
+        </section>
+
+        <section id="studios-doc" class="docs-section">
+          <h2>Built-in Mini Visual Studios</h2>
+          <p>
+            For tasks that benefit from direct visual control, RuneRing launches
+            a compact GPU-rendered studio overlay directly inside the app —
+            supporting fractional-DPI centering and non-destructive sibling
+            exports backed by SQLite Undo:
+          </p>
+          <ul class="docs-list">
+            <li>
+              <strong>Image Crop Studio:</strong> Open from the{" "}
+              <code>Images</code> ring (supports PNG, JPEG, WebP, GIF, BMP,
+              TIFF, plus <strong>HEIC/HEIF</strong>, <strong>AVIF</strong>, and{" "}
+              <strong>JXL</strong>). Drag the crop region on a live preview and
+              export a collision-safe sibling image.
+            </li>
+            <li>
+              <strong>Video &amp; Audio Trim Studios:</strong> Open from the{" "}
+              <code>Video</code> or <code>Audio</code> rings. Preview video
+              frames or audio waveforms, drag start and end markers on the
+              timeline, and export the trimmed clip via local{" "}
+              <code>ffmpeg</code>.
+            </li>
+            <li>
+              <strong>PDF Redaction Studio:</strong> Open from the{" "}
+              <code>PDF</code> ring (requires <code>pdftoppm</code> for page
+              previews). Features multi-page navigation, offline{" "}
+              <strong>AI PII auto-detection</strong>, manual drag-to-redact
+              boxes, click-to-unredact/re-redact, <code>Solid</code> or{" "}
+              <code>Blur</code> styles, <kbd>Ctrl+Z</kbd> undo, and{" "}
+              <strong>irreversible rasterized PDF export</strong> so hidden
+              text is genuinely burned out.
+            </li>
+          </ul>
+        </section>
+
+        <section id="speech" class="docs-section">
+          <h2>Offline Speech Transcription &amp; Live Dictation</h2>
+          <p>
+            Powered by vendored pure-Rust <strong>Telegram TinyASR</strong> (
+            <code>en-ru-uk</code>) and <strong>Silero VAD</strong> — 100%
+            offline with zero cloud calls or API keys:
+          </p>
+          <ul class="docs-list">
+            <li>
+              <strong>Live Dictation (Starter Ring → Dictate):</strong> Opens a
+              smooth gliding audio waveform pill, records from your microphone,
+              and transcribes speech straight to your system clipboard when you
+              stop.
+            </li>
+            <li>
+              <strong>File Transcription (Video &amp; Audio → Transcribe):</strong>{" "}
+              Opens a nested sub-ring with three export targets:{" "}
+              <code>Copy</code> (clipboard), <code>.txt</code> (plain text), and{" "}
+              <code>.srt</code> (timecoded subtitles).
             </li>
           </ul>
         </section>
@@ -219,15 +287,18 @@ layerrule = ignorealpha 0.12, runering`}
             </li>
           </ul>
           <p>
-            Add custom shell slices visually via <strong>Slice Editor</strong>{" "}
-            or directly in <code>rings.toml</code> using <code>{"{path}"}</code>,{" "}
-            <code>{"{dir}"}</code>, <code>{"{stem}"}</code>, and{" "}
-            <code>{"{ext}"}</code> placeholders:
+            Configure screen anchor position (<code>Center</code>,{" "}
+            <code>TopLeft</code>, <code>TopRight</code>, <code>BottomLeft</code>
+            , <code>BottomRight</code>) and add custom shell slices visually via{" "}
+            <strong>Slice Editor</strong> or directly in <code>rings.toml</code>{" "}
+            using <code>{"{path}"}</code>, <code>{"{dir}"}</code>,{" "}
+            <code>{"{stem}"}</code>, and <code>{"{ext}"}</code> placeholders:
           </p>
           <CodeBlock
             label="rings.toml"
             code={`auto_check_updates = true
 summon_shortcut = "super+r"
+position = "Center"
 
 [look]
 style = "Glass"
@@ -265,12 +336,12 @@ runering-app --daemon`}
         <section id="ai-updates" class="docs-section">
           <h2>Local AI Packs &amp; Verified Auto-Updater</h2>
           <p>
-            All tools run 100% offline with zero uploads. Optional ONNX packs
-            (<strong>Background Removal</strong>,{" "}
-            <strong>PDF &amp; Image OCR</strong>, and{" "}
-            <strong>Share Safely</strong>) can be downloaded on demand in{" "}
-            <strong>Ring Settings → Local AI Packs</strong> with live streaming
-            progress bars.
+            All tools run 100% offline with zero uploads. Optional local packs (
+            <strong>Background Removal</strong>,{" "}
+            <strong>PDF &amp; Image OCR</strong>, <strong>Share Safely</strong>,
+            and <strong>TinyASR Speech + Silero VAD</strong>) can be downloaded
+            on demand in <strong>Ring Settings → Local AI Packs</strong> with
+            live streaming progress bars.
           </p>
           <p>
             The built-in updater checks GitHub Releases, verifies every archive

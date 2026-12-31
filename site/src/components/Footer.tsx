@@ -43,6 +43,11 @@ export default function Footer(props: {
                 </a>
               </li>
               <li>
+                <a href="/#studios" onClick={jump("#studios")}>
+                  Mini Visual Studios
+                </a>
+              </li>
+              <li>
                 <a href="/#highlights" onClick={jump("#highlights")}>
                   Highlights
                 </a>
