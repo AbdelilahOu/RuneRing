@@ -79,26 +79,29 @@ function RingMicroDemos(props: {
 
           <div
             class={`mini-demo-card ${
-              isCardActive(["img-convert"]) ? "is-active" : ""
+              isCardActive(["img-crop", "img-convert"]) ? "is-active" : ""
             }`}
           >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
-                <span class="ui-file-chip">PNG</span>
+                <span class="ui-file-chip">HEIC / AVIF / PNG</span>
                 <span class="ui-arrow-flow" aria-hidden="true" />
                 <span class="ui-file-chip accent">
-                  {activeSliceId() === "img-convert" &&
-                  props.hoverInfo?.subOption
-                    ? `${props.hoverInfo.subOption.label} · Sibling`
-                    : "WebP · Lossy"}
+                  {activeSliceId() === "img-crop"
+                    ? "Crop Studio · 16:9"
+                    : activeSliceId() === "img-convert" &&
+                        props.hoverInfo?.subOption
+                      ? `${props.hoverInfo.subOption.label} · Sibling`
+                      : "WebP · Lossy"}
                 </span>
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Convert formats in one click</h3>
+              <h3>Crop Studio &amp; modern formats</h3>
               <p>
-                Turn PNG, JPG, or WebP images into compact siblings beside the
-                original without overwriting source files.
+                Open the visual Crop Studio to drag handles, or convert PNG,
+                JPEG, HEIC, AVIF, and JXL into compact siblings without
+                overwriting originals.
               </p>
             </div>
           </div>
@@ -194,35 +197,42 @@ function RingMicroDemos(props: {
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Instant clip trim &amp; speed</h3>
+              <h3>Visual Trim Studio &amp; speed</h3>
               <p>
-                Slice 5s–60s previews or retime footage from 0.5× slow-motion up
-                to 2.0× without opening a heavy NLE.
+                Preview frames and drag start/end markers in the built-in Trim
+                Studio, or retime footage from 0.5× up to 2.0× locally.
               </p>
             </div>
           </div>
 
           <div
             class={`mini-demo-card ${
-              isCardActive(["vid-gif", "vid-audio"]) ? "is-active" : ""
+              isCardActive(["vid-transcribe", "vid-gif", "vid-audio"])
+                ? "is-active"
+                : ""
             }`}
           >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <span class="ui-file-chip">demo.mp4</span>
                 <span class="ui-arrow-flow" aria-hidden="true" />
-                <span class="ui-file-chip accent">
-                  {activeSliceId() === "vid-audio" && props.hoverInfo?.subOption
-                    ? `demo.${props.hoverInfo.subOption.id}`
-                    : "demo.gif · 2-pass"}
+                <span class="ui-file-chip green">
+                  {activeSliceId() === "vid-transcribe" &&
+                  props.hoverInfo?.subOption
+                    ? `TinyASR · ${props.hoverInfo.subOption.label}`
+                    : activeSliceId() === "vid-audio" &&
+                        props.hoverInfo?.subOption
+                      ? `demo.${props.hoverInfo.subOption.id}`
+                      : "demo.srt · Offline"}
                 </span>
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Crisp two-pass Video to GIF</h3>
+              <h3>Offline Transcription &amp; two-pass GIFs</h3>
               <p>
-                Generates an optimal color palette with FFmpeg palettegen for
-                sharp loops ready for GitHub PRs and chat.
+                Transcribe speech locally with TinyASR to clipboard,{" "}
+                <code>.txt</code>, or <code>.srt</code> subtitles — or export
+                palettegen GIFs and audio tracks.
               </p>
             </div>
           </div>
@@ -231,33 +241,34 @@ function RingMicroDemos(props: {
         <Match when={props.ringId === "audio"}>
           <div
             class={`mini-demo-card ${
-              isCardActive(["aud-convert"]) ? "is-active" : ""
+              isCardActive(["aud-transcribe"]) ? "is-active" : ""
             }`}
           >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
-                <span class="ui-file-chip">WAV · 18.4 MB</span>
+                <span class="ui-file-chip">podcast_clip.wav</span>
                 <span class="ui-arrow-flow" aria-hidden="true" />
-                <span class="ui-file-chip accent">
-                  {activeSliceId() === "aud-convert" &&
+                <span class="ui-file-chip green">
+                  {activeSliceId() === "aud-transcribe" &&
                   props.hoverInfo?.subOption
-                    ? `${props.hoverInfo.subOption.label} · ${props.hoverInfo.subOption.estimate?.badge ?? "Ready"}`
-                    : "M4A · 1.7 MB"}
+                    ? `TinyASR · ${props.hoverInfo.subOption.label}`
+                    : "Copy · .txt · .srt"}
                 </span>
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Transcode MP3, M4A, WAV &amp; FLAC</h3>
+              <h3>Offline TinyASR transcription</h3>
               <p>
-                Switch between compact voice clips and lossless studio stems
-                while keeping the original track safe.
+                Turn voice memos and interviews into clipboard text,{" "}
+                <code>.txt</code>, or timecoded <code>.srt</code> subtitles with
+                local TinyASR + Silero VAD.
               </p>
             </div>
           </div>
 
           <div
             class={`mini-demo-card ${
-              isCardActive(["aud-speed"]) ? "is-active" : ""
+              isCardActive(["aud-convert", "aud-speed"]) ? "is-active" : ""
             }`}
           >
             <div class="mini-demo-visual">
@@ -271,16 +282,19 @@ function RingMicroDemos(props: {
                 <span />
               </div>
               <span class="ui-file-chip accent">
-                {activeSliceId() === "aud-speed" && props.hoverInfo?.subOption
-                  ? `${props.hoverInfo.subOption.label} · Pitch-safe`
-                  : "0.75× · 1.25× · 1.5× · 2×"}
+                {activeSliceId() === "aud-convert" && props.hoverInfo?.subOption
+                  ? `${props.hoverInfo.subOption.label} · ${props.hoverInfo.subOption.estimate?.badge ?? "Ready"}`
+                  : activeSliceId() === "aud-speed" &&
+                      props.hoverInfo?.subOption
+                    ? `${props.hoverInfo.subOption.label} · Pitch-safe`
+                    : "MP3 · M4A · WAV · FLAC"}
               </span>
             </div>
             <div class="mini-demo-copy">
-              <h3>Pitch-safe tempo retiming</h3>
+              <h3>Transcode &amp; pitch-safe tempo</h3>
               <p>
-                Speed up long voice memos or slow down podcast segments cleanly
-                without chipmunk distortion.
+                Switch between compact M4A voice notes and lossless FLAC stems,
+                or retime playback from 0.75× to 2.0× cleanly.
               </p>
             </div>
           </div>
@@ -303,10 +317,10 @@ function RingMicroDemos(props: {
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Quick snippet trimming</h3>
+              <h3>Visual Audio Trim Studio</h3>
               <p>
-                Grab clean 5s, 15s, 30s, or 60s cuts straight from the wheel in
-                two clicks.
+                Drag start and end markers on a waveform timeline to snip clean
+                audio clips without opening a heavy DAW.
               </p>
             </div>
           </div>
@@ -315,31 +329,35 @@ function RingMicroDemos(props: {
         <Match when={props.ringId === "pdf"}>
           <div
             class={`mini-demo-card ${
-              isCardActive(["pdf-merge", "pdf-split"]) ? "is-active" : ""
+              isCardActive(["pdf-redact"]) ? "is-active" : ""
             }`}
           >
             <div class="mini-demo-visual">
-              <div class="ui-pdf-merge">
-                <div class="pdf-stack" aria-hidden="true">
-                  <span class="pdf-doc p1">PDF</span>
-                  <span class="pdf-doc p2">PDF</span>
-                  <span class="pdf-doc p3">PDF</span>
+              <div class="ui-redact-card">
+                <div class="ui-redact-lines">
+                  <span>
+                    Card <span class="ui-redact-secret">4921 8830 0187 3303</span>
+                  </span>
+                  <span>
+                    Email <span class="ui-redact-secret">alex.rivera@acme.io</span>
+                  </span>
                 </div>
-                <span class="ui-file-chip accent">3 → 1 Merged</span>
+                <span class="ui-file-chip green">Rasterized PDF</span>
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Pure-Rust merge &amp; split</h3>
+              <h3>PDF Redaction Studio</h3>
               <p>
-                Combine dropped PDFs or extract page ranges locally with lopdf,
-                without uploading documents to a browser tool.
+                Multi-page preview with offline AI PII auto-detect, manual drag
+                boxes, Solid/Blur styles, click-to-unredact, and irreversible
+                rasterized export.
               </p>
             </div>
           </div>
 
           <div
             class={`mini-demo-card ${
-              isCardActive(["pdf-ocr", "pdf-text"]) ? "is-active" : ""
+              isCardActive(["pdf-ocr"]) ? "is-active" : ""
             }`}
           >
             <div class="mini-demo-visual">
@@ -350,7 +368,7 @@ function RingMicroDemos(props: {
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Offline OCR &amp; text extraction</h3>
+              <h3>Offline OCR &amp; text scan</h3>
               <p>
                 Pull embedded text immediately or run local ONNX / Tesseract OCR
                 on scanned contracts and receipts.
@@ -360,25 +378,26 @@ function RingMicroDemos(props: {
 
           <div
             class={`mini-demo-card ${
-              isCardActive(["pdf-compress", "pdf-images"]) ? "is-active" : ""
+              isCardActive(["pdf-merge", "pdf-split", "pdf-compress", "pdf-images"])
+                ? "is-active"
+                : ""
             }`}
           >
             <div class="mini-demo-visual">
-              <div class="ui-compress-wrap">
-                <div class="ui-compress-top">
-                  <span class="ui-compress-old">report.pdf · 4.8 MB</span>
-                  <span class="ui-compress-new">1.8 MB (-62%)</span>
+              <div class="ui-pdf-merge">
+                <div class="pdf-stack" aria-hidden="true">
+                  <span class="pdf-doc p1">PDF</span>
+                  <span class="pdf-doc p2">PDF</span>
+                  <span class="pdf-doc p3">PDF</span>
                 </div>
-                <div class="ui-compress-track">
-                  <div class="ui-compress-fill" />
-                </div>
+                <span class="ui-file-chip accent">Merge · Compress · PNG</span>
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Compress, protect &amp; render PNGs</h3>
+              <h3>Pure-Rust merge, split &amp; compress</h3>
               <p>
-                Stream-compress objects, lock sensitive files with qpdf
-                passwords, or export every page to crisp PNGs.
+                Combine dropped PDFs, stream-compress with lopdf, lock with qpdf
+                passwords, or render every page to crisp PNGs.
               </p>
             </div>
           </div>
@@ -452,41 +471,51 @@ function RingMicroDemos(props: {
         <Match when={props.ringId === "starter"}>
           <div
             class={`mini-demo-card ${
-              isCardActive(["st-clipboard"]) ? "is-active" : ""
+              isCardActive(["st-dictate"]) ? "is-active" : ""
             }`}
           >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
-                <span class="ui-file-chip accent">#0A84FF</span>
-                <span class="ui-file-chip">ring.ar7al.dev</span>
-                <span class="ui-file-chip">hero.png</span>
+                <div class="ui-eq-bars" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <span class="ui-file-chip green">TinyASR · Copied</span>
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Auto-watched Clipboard History</h3>
+              <h3>Live Offline Dictation</h3>
               <p>
-                Search everything you copied, pin frequent snippets, and paste
-                back instantly without leaving your flow.
+                Record from your mic with a smooth gliding waveform pill and
+                transcribe speech straight to your clipboard — zero cloud calls.
               </p>
             </div>
           </div>
 
           <div
             class={`mini-demo-card ${
-              isCardActive(["st-screenshot", "st-color"]) ? "is-active" : ""
+              isCardActive(["st-clipboard", "st-screenshot", "st-color"])
+                ? "is-active"
+                : ""
             }`}
           >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
+                <span class="ui-file-chip accent">#0A84FF</span>
                 <span class="ui-file-chip">Region · 1280×720</span>
-                <span class="ui-file-chip green">Hex #0A84FF copied</span>
+                <span class="ui-file-chip green">History</span>
               </div>
             </div>
             <div class="mini-demo-copy">
-              <h3>Screenshot &amp; Color Picker</h3>
+              <h3>Clipboard, Screenshot &amp; Color Picker</h3>
               <p>
-                Capture regions or sample any pixel hex directly to your
-                clipboard with auto-cancelling grab management.
+                Search auto-watched clipboard history, capture screen regions,
+                or sample any pixel hex straight to your clipboard.
               </p>
             </div>
           </div>
@@ -503,14 +532,14 @@ function RingMicroDemos(props: {
                   <span>+</span>
                   <kbd>R</kbd>
                 </div>
-                <span class="ui-file-chip green">No conflicts</span>
+                <span class="ui-file-chip green">5 Anchors · Packs</span>
               </div>
             </div>
             <div class="mini-demo-copy">
               <h3>Settings, Slice Editor &amp; AI Packs</h3>
               <p>
-                Switch styles live, record shortcuts with conflict detection,
-                and manage offline ONNX packs in one sheet.
+                Switch styles and 5 screen anchor positions live, record
+                shortcuts with conflict detection, and manage offline AI packs.
               </p>
             </div>
           </div>

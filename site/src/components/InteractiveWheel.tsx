@@ -179,6 +179,12 @@ const LUCIDE_PATHS: Record<string, string> = {
     '<path d="m12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12"/><path d="m18 9 .4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3z"/><path d="m2 22 .414-.414"/>',
   clipboard:
     '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+  crop:
+    '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
+  captions:
+    '<rect width="18" height="14" x="3" y="5" rx="2" ry="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/>',
+  mic:
+    '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
   settings:
     '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
   fallback: '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="12" r="10"/>',
@@ -195,9 +201,12 @@ function iconKeyForSlice(sliceId: string): string {
       return "convert";
     case "img-resize":
       return "resize";
+    case "img-crop":
+      return "crop";
     case "img-remove-bg":
       return "cutout";
     case "img-share-safely":
+    case "pdf-redact":
       return "shield";
     case "img-qr":
       return "qr";
@@ -205,6 +214,9 @@ function iconKeyForSlice(sliceId: string): string {
     case "aud-trim":
     case "pdf-split":
       return "trim";
+    case "vid-transcribe":
+    case "aud-transcribe":
+      return "captions";
     case "vid-gif":
       return "gif";
     case "vid-audio":
@@ -233,6 +245,8 @@ function iconKeyForSlice(sliceId: string): string {
       return "rename";
     case "file-organize":
       return "organize";
+    case "st-dictate":
+      return "mic";
     case "st-screenshot":
       return "camera";
     case "st-color":
