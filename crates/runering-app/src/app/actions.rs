@@ -23,6 +23,7 @@ use crate::features::clipboard::panel::ClipboardPanelAction;
 use crate::features::files::shelf::ShelfPanelAction;
 use crate::features::files::tool_params::{ToolParamsAction, ToolParamsState};
 use crate::features::images::crop_studio::ImageCropState;
+use crate::features::pdf::redact_studio::PdfRedactState;
 use crate::features::settings::ai_packs::{AiPackUiStatus, AiPacksPanelAction};
 use crate::features::settings::slices::{SliceEditorAction, SLICE_ICON_PRESETS};
 use crate::features::settings::{
@@ -561,6 +562,53 @@ impl AppState {
         );
     }
 
+    pub(crate) fn open_pdf_redact_studio(
+        &mut self,
+        idx: usize,
+        slice: SliceAction,
+        tx: Option<&mut Tx>,
+    ) {
+        let Some(input) = self.files.first().cloned() else {
+            self.toast_message = "Drop a PDF to redact".to_owned();
+            return;
+        };
+        self.studio_seq = self.studio_seq.saturating_add(1);
+        let seq = self.studio_seq;
+        self.studio = Some(StudioState::PdfRedact(PdfRedactState::new(
+            seq,
+            input.clone(),
+            idx,
+            slice,
+        )));
+        self.set_active_panel(ActivePanel::Studio, tx);
+
+        let inbox = self.studio_inbox.clone();
+        let handles = self.handles.clone();
+        self.workers.submit(
+            move || {
+                let result =
+                    runering_workers::tools::pdf::render_pdf_preview_pages(&input, 720, 680)
+                        .map_err(|e| e.to_string());
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push(StudioEvent::PdfPages { seq, result });
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_studio_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
     pub(crate) fn request_video_frame(&mut self, ts: f64, force: bool) {
         let now = self.now;
         let Some(StudioState::VideoTrim(vt)) = &mut self.studio else {
@@ -636,11 +684,42 @@ impl AppState {
         }
     }
 
+    pub(crate) fn handle_studio_pdf_drag(&mut self, drag: &Drag) {
+        if let Some(StudioState::PdfRedact(pdf)) = &mut self.studio {
+            pdf.handle_drag(drag);
+        }
+    }
+
     pub(crate) fn handle_studio_action(&mut self, action: StudioAction, tx: Option<&mut Tx>) {
         match action {
             StudioAction::SetAspect(aspect) => {
                 if let Some(StudioState::ImageCrop(crop)) = &mut self.studio {
                     crop.set_aspect(aspect);
+                }
+            }
+            StudioAction::PdfPrevPage => {
+                if let Some(StudioState::PdfRedact(pdf)) = &mut self.studio {
+                    pdf.prev_page();
+                }
+            }
+            StudioAction::PdfNextPage => {
+                if let Some(StudioState::PdfRedact(pdf)) = &mut self.studio {
+                    pdf.next_page();
+                }
+            }
+            StudioAction::PdfSetStyle(style) => {
+                if let Some(StudioState::PdfRedact(pdf)) = &mut self.studio {
+                    pdf.set_style(style);
+                }
+            }
+            StudioAction::PdfUndo => {
+                if let Some(StudioState::PdfRedact(pdf)) = &mut self.studio {
+                    pdf.undo();
+                }
+            }
+            StudioAction::PdfClearPage => {
+                if let Some(StudioState::PdfRedact(pdf)) = &mut self.studio {
+                    pdf.clear_current_page();
                 }
             }
             StudioAction::Cancel => {
@@ -691,6 +770,16 @@ impl AppState {
                                 start_secs,
                                 duration_secs,
                             },
+                            None,
+                        );
+                    }
+                    StudioState::PdfRedact(pdf) => {
+                        let redactions = pdf.collect_active_redactions();
+                        let style = pdf.style;
+                        self.submit_slice_job(
+                            pdf.slice_idx,
+                            pdf.slice,
+                            ToolParams::PdfRedact { redactions, style },
                             None,
                         );
                     }
@@ -805,6 +894,22 @@ impl AppState {
                                 }
                                 Err(err) => {
                                     at.error = Some(err);
+                                }
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+                StudioEvent::PdfPages { seq, result } => {
+                    if let Some(StudioState::PdfRedact(pdf)) = &mut self.studio {
+                        if pdf.seq == seq {
+                            match result {
+                                Ok(pages) => {
+                                    pdf.load_pages(pages);
+                                }
+                                Err(err) => {
+                                    pdf.loading = false;
+                                    pdf.error = Some(err);
                                 }
                             }
                             changed = true;
@@ -1140,6 +1245,10 @@ impl AppState {
             }
             SliceKind::BuiltIn(ToolId::AudioTrim) => {
                 self.open_audio_trim_studio(idx, slice, tx);
+                return;
+            }
+            SliceKind::BuiltIn(ToolId::PdfRedact) => {
+                self.open_pdf_redact_studio(idx, slice, tx);
                 return;
             }
             SliceKind::BuiltIn(tool) => {

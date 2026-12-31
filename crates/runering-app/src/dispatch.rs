@@ -129,6 +129,10 @@ pub enum ToolParams {
     FileRename {
         new_name: String,
     },
+    PdfRedact {
+        redactions: Vec<pdf::PageRedaction>,
+        style: pdf::RedactionStyle,
+    },
 }
 
 fn default_convert_target(input: Option<&PathBuf>) -> images::ImageFormatTarget {
@@ -521,6 +525,14 @@ fn execute_builtin(
         ToolId::PdfOcr => {
             let input = require_first(inputs, "OCR")?;
             ai::ocr_document(input, undo)
+        }
+        ToolId::PdfRedact => {
+            let input = require_first(inputs, "Redact PDF")?;
+            let (redactions, style) = match params {
+                ToolParams::PdfRedact { redactions, style } => (redactions.as_slice(), *style),
+                _ => (&[][..], pdf::RedactionStyle::SolidBlack),
+            };
+            pdf::save_redacted_pdf(input, redactions, style, undo)
         }
         ToolId::VideoCompress => {
             let input = require_first(inputs, "Video Compress")?;

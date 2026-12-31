@@ -7,7 +7,8 @@ use tempfile::tempdir;
 
 use runering_workers::tools::pdf::{
     compress_pdf, extract_pdf_text, merge_pdfs, pdf_pages_to_images,
-    pdf_pages_to_images_with_binary, protect_pdf, protect_pdf_with_binary, split_pdf,
+    pdf_pages_to_images_with_binary, protect_pdf, protect_pdf_with_binary, save_redacted_pdf,
+    save_redacted_pdf_with_binary, split_pdf, PageRedaction, RedactionStyle,
 };
 use runering_workers::{UndoStore, WorkerError};
 
@@ -306,4 +307,103 @@ fn protect_pdf_rejects_empty_password_and_handles_missing_qpdf() {
         other => panic!("expected CommandFailed, got {other:?}"),
     }
     assert!(!dir.path().join("secret_protected.pdf").exists());
+}
+
+#[test]
+fn save_redacted_pdf_missing_binary_returns_command_failed() {
+    let dir = tempdir().unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+    let input = dir.path().join("doc.pdf");
+    create_synthetic_pdf(&input, &["Top Secret SSN 123-45-6789"]);
+
+    let err = save_redacted_pdf_with_binary(
+        "nonexistent-pdftoppm-bin",
+        &input,
+        &[PageRedaction {
+            page_index: 0,
+            x: 0.1,
+            y: 0.1,
+            w: 0.4,
+            h: 0.1,
+        }],
+        RedactionStyle::SolidBlack,
+        &undo,
+    )
+    .unwrap_err();
+
+    match err {
+        WorkerError::CommandFailed {
+            cmd,
+            status,
+            stderr,
+        } => {
+            assert_eq!(cmd, "nonexistent-pdftoppm-bin");
+            assert_eq!(status, None);
+            assert!(stderr.contains("not found"));
+        }
+        other => panic!("expected CommandFailed, got {other:?}"),
+    }
+    assert!(!dir.path().join("doc_redacted.pdf").exists());
+}
+
+#[test]
+fn save_redacted_pdf_creates_image_only_multipage_sibling_and_supports_undo() {
+    if Command::new("pdftoppm").arg("-v").output().is_err() {
+        return;
+    }
+
+    let dir = tempdir().unwrap();
+    let undo = UndoStore::open_in_memory().unwrap();
+    let input = dir.path().join("confidential.pdf");
+    create_synthetic_pdf(
+        &input,
+        &["Email: alice@example.com", "Phone: +1-555-867-5309"],
+    );
+
+    let redactions = vec![
+        PageRedaction {
+            page_index: 0,
+            x: 0.1,
+            y: 0.1,
+            w: 0.5,
+            h: 0.15,
+        },
+        PageRedaction {
+            page_index: 1,
+            x: 0.1,
+            y: 0.1,
+            w: 0.5,
+            h: 0.15,
+        },
+    ];
+
+    for style in [RedactionStyle::SolidBlack, RedactionStyle::Blur] {
+        let outcome = save_redacted_pdf(&input, &redactions, style, &undo).unwrap();
+        let out_path = outcome.primary_output.expect("primary_output");
+        assert!(out_path.exists());
+        assert!(out_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains("_redacted"));
+
+        let doc = Document::load(&out_path).unwrap();
+        assert_eq!(doc.get_pages().len(), 2);
+
+        // Redacted output must have no selectable text layer (100% rasterized XObjects).
+        let extracted = extract_pdf_text(&out_path).unwrap_or_default();
+        assert!(
+            !extracted.contains("alice@example.com"),
+            "original text must not survive in redacted PDF"
+        );
+        assert!(
+            !extracted.contains("555-867-5309"),
+            "original text must not survive in redacted PDF"
+        );
+
+        let undo_id = outcome.undo_id.expect("undo_id");
+        undo.revert(undo_id).unwrap();
+        assert!(!out_path.exists());
+        assert!(input.exists());
+    }
 }

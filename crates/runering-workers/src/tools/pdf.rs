@@ -4,13 +4,57 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use lopdf::{Document, Object, ObjectId};
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{DynamicImage, ImageEncoder, Rgba};
+use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 
 use crate::error::WorkerError;
 use crate::runner::JobOutcome;
 use crate::save::{path_exists, unique_sibling_path};
+use crate::tools::ai::{detect_normalized_pii_boxes, NormalizedRedactionBox};
 use crate::undo::{UndoEntry, UndoStore};
+
+static PDF_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Preview raster + offline AI redaction suggestions for a single PDF page.
+#[derive(Clone, Debug)]
+pub struct PdfPagePreview {
+    pub page_index: usize,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub ai_boxes: Vec<NormalizedRedactionBox>,
+}
+
+/// Visual style applied when permanently burning redactions into PDF pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RedactionStyle {
+    #[default]
+    SolidBlack,
+    Blur,
+}
+
+/// A single active normalized `[0.0..=1.0]` redaction region on a 0-indexed PDF page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageRedaction {
+    pub page_index: usize,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
 
 /// Merges two or more PDF files in order into a non-destructive sibling PDF next to `inputs[0]`.
 pub fn merge_pdfs(inputs: &[PathBuf], undo: &UndoStore) -> Result<JobOutcome, WorkerError> {
@@ -423,6 +467,251 @@ pub fn protect_pdf_with_binary(
                 .file_name()
                 .and_then(OsStr::to_str)
                 .unwrap_or("protected.pdf")
+        ),
+        primary_output: Some(output_path),
+        undo_id: Some(undo_id),
+    })
+}
+
+fn render_pdf_pages_to_temp_pngs(
+    binary: &str,
+    input: &Path,
+    dpi: u32,
+) -> Result<(TempDirGuard, Vec<PathBuf>), WorkerError> {
+    if !path_exists(input) {
+        return Err(WorkerError::InvalidInput(format!(
+            "source PDF does not exist: {}",
+            input.display()
+        )));
+    }
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = PDF_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "runering-pdf-redact-{}-{seq}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&tmp_dir)?;
+    let guard = TempDirGuard(tmp_dir.clone());
+    let prefix = tmp_dir.join("page");
+
+    let dpi_str = dpi.to_string();
+    let output = match Command::new(binary)
+        .args(["-png", "-r", &dpi_str])
+        .arg(input)
+        .arg(&prefix)
+        .output()
+    {
+        Ok(out) => out,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err(WorkerError::CommandFailed {
+                cmd: binary.to_string(),
+                status: None,
+                stderr: format!(
+                    "`{binary}` binary not found on PATH; install poppler-utils to redact PDF pages"
+                ),
+            });
+        }
+        Err(err) => return Err(WorkerError::Io(err)),
+    };
+
+    if !output.status.success() {
+        return Err(WorkerError::CommandFailed {
+            cmd: binary.to_string(),
+            status: output.status.code(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+
+    let mut pngs: Vec<PathBuf> = fs::read_dir(&tmp_dir)?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .and_then(OsStr::to_str)
+                .map(|ext| ext.eq_ignore_ascii_case("png"))
+                .unwrap_or(false)
+        })
+        .collect();
+    pngs.sort();
+
+    if pngs.is_empty() {
+        return Err(WorkerError::Pdf("PDF contains no renderable pages".into()));
+    }
+
+    Ok((guard, pngs))
+}
+
+/// Renders all pages of `input` at preview resolution (`110 DPI`), runs offline AI PII/face
+/// detection on each page image, and downscales each page RGBA buffer to fit `max_w × max_h`
+/// for responsive display inside the PDF Redaction Studio.
+pub fn render_pdf_preview_pages(
+    input: &Path,
+    max_w: u32,
+    max_h: u32,
+) -> Result<Vec<PdfPagePreview>, WorkerError> {
+    let (_guard, pngs) = render_pdf_pages_to_temp_pngs("pdftoppm", input, 150)?;
+    let max_w = max_w.max(1);
+    let max_h = max_h.max(1);
+
+    let mut previews = Vec::with_capacity(pngs.len());
+    for (page_index, png_path) in pngs.iter().enumerate() {
+        let ai_boxes = detect_normalized_pii_boxes(png_path);
+        let img = image::open(png_path)?;
+        let fitted = if img.width() > max_w || img.height() > max_h {
+            img.resize(max_w, max_h, FilterType::Lanczos3)
+        } else {
+            img
+        };
+        let rgba = fitted.to_rgba8();
+        previews.push(PdfPagePreview {
+            page_index,
+            width: rgba.width(),
+            height: rgba.height(),
+            rgba: rgba.into_raw(),
+            ai_boxes,
+        });
+    }
+    Ok(previews)
+}
+
+/// Permanently redacts `input` by rasterizing every page at `150 DPI`, destroying pixels inside
+/// every active [`PageRedaction`] using `style` (`SolidBlack` fill or `Blur` sigma `16.0`), and
+/// assembling a brand-new image-only PDF sibling (`_redacted.pdf`) with zero underlying text layer.
+pub fn save_redacted_pdf(
+    input: &Path,
+    redactions: &[PageRedaction],
+    style: RedactionStyle,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    save_redacted_pdf_with_binary("pdftoppm", input, redactions, style, undo)
+}
+
+/// Same as [`save_redacted_pdf`] with an explicit `pdftoppm` binary path (useful for testing).
+pub fn save_redacted_pdf_with_binary(
+    binary: &str,
+    input: &Path,
+    redactions: &[PageRedaction],
+    style: RedactionStyle,
+    undo: &UndoStore,
+) -> Result<JobOutcome, WorkerError> {
+    const EXPORT_DPI: f32 = 150.0;
+    let (_guard, pngs) = render_pdf_pages_to_temp_pngs(binary, input, EXPORT_DPI as u32)?;
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut kid_refs: Vec<Object> = Vec::with_capacity(pngs.len());
+
+    for (page_index, png_path) in pngs.iter().enumerate() {
+        let mut rgba = image::open(png_path)?.to_rgba8();
+        let (img_w, img_h) = (rgba.width(), rgba.height());
+        if img_w == 0 || img_h == 0 {
+            continue;
+        }
+
+        for r in redactions.iter().filter(|r| r.page_index == page_index) {
+            let rx =
+                ((r.x.clamp(0.0, 1.0) * img_w as f32).floor() as u32).min(img_w.saturating_sub(1));
+            let ry =
+                ((r.y.clamp(0.0, 1.0) * img_h as f32).floor() as u32).min(img_h.saturating_sub(1));
+            let rw = ((r.w.clamp(0.0, 1.0) * img_w as f32).ceil() as u32)
+                .clamp(1, img_w.saturating_sub(rx).max(1));
+            let rh = ((r.h.clamp(0.0, 1.0) * img_h as f32).ceil() as u32)
+                .clamp(1, img_h.saturating_sub(ry).max(1));
+
+            match style {
+                RedactionStyle::SolidBlack => {
+                    for y in ry..(ry + rh).min(img_h) {
+                        for x in rx..(rx + rw).min(img_w) {
+                            rgba.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+                        }
+                    }
+                }
+                RedactionStyle::Blur => {
+                    let sub = image::imageops::crop_imm(&rgba, rx, ry, rw, rh).to_image();
+                    let blurred = image::imageops::blur(&sub, 16.0);
+                    image::imageops::replace(&mut rgba, &blurred, i64::from(rx), i64::from(ry));
+                }
+            }
+        }
+
+        let rgb = DynamicImage::ImageRgba8(rgba).to_rgb8();
+        let mut jpeg_bytes = Vec::new();
+        let encoder = JpegEncoder::new_with_quality(&mut jpeg_bytes, 90);
+        encoder.write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )?;
+
+        let img_stream = Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => i64::from(img_w),
+                "Height" => i64::from(img_h),
+                "ColorSpace" => "DeviceRGB",
+                "BitsPerComponent" => 8,
+                "Filter" => "DCTDecode",
+            },
+            jpeg_bytes,
+        );
+        let img_id = doc.add_object(img_stream);
+
+        let pt_w = (img_w as f32) * (72.0 / EXPORT_DPI);
+        let pt_h = (img_h as f32) * (72.0 / EXPORT_DPI);
+
+        let content_ops = format!("q\n{pt_w:.2} 0 0 {pt_h:.2} 0 0 cm\n/Im0 Do\nQ\n");
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content_ops.into_bytes()));
+
+        let resources_id = doc.add_object(dictionary! {
+            "XObject" => dictionary! {
+                "Im0" => img_id,
+            },
+            "ProcSet" => vec!["PDF".into(), "ImageC".into()],
+        });
+
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), Object::Real(pt_w), Object::Real(pt_h)],
+            "Resources" => resources_id,
+            "Contents" => content_id,
+        });
+        kid_refs.push(page_id.into());
+    }
+
+    let page_count = kid_refs.len();
+    let pages_dict = dictionary! {
+        "Type" => "Pages",
+        "Kids" => kid_refs,
+        "Count" => page_count as i64,
+    };
+    doc.objects.insert(pages_id, Object::Dictionary(pages_dict));
+
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let output_path = unique_sibling_path(input, "_redacted", "pdf");
+    doc.save(&output_path)?;
+
+    let undo_id = undo.record(&UndoEntry {
+        action: format!("Redact PDF ({} region(s))", redactions.len()),
+        created_outputs: vec![output_path.clone()],
+        moved_pairs: vec![],
+    })?;
+
+    Ok(JobOutcome {
+        summary: format!(
+            "Redacted PDF ({} region(s), {} page(s))",
+            redactions.len(),
+            page_count
         ),
         primary_output: Some(output_path),
         undo_id: Some(undo_id),

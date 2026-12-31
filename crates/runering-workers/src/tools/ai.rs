@@ -29,6 +29,16 @@ pub struct PiiMatch {
     pub value: String,
 }
 
+/// A normalized `[0.0..=1.0]` bounding box detected by offline AI PII / face scanning.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NormalizedRedactionBox {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub label: String,
+}
+
 /// Pure-Rust, 100% offline subject cutout that works out-of-the-box without external models.
 ///
 /// Samples image border pixels to estimate the background color (per-channel median), runs
@@ -469,6 +479,45 @@ struct Rect {
     y: u32,
     w: u32,
     h: u32,
+}
+
+/// Runs offline PII detection (`tesseract` TSV OCR + deterministic PII pattern matching)
+/// and YCbCr skin-tone/face detection on `image_path`, returning normalized `[0.0..=1.0]`
+/// redaction bounding boxes.
+pub fn detect_normalized_pii_boxes(image_path: &Path) -> Vec<NormalizedRedactionBox> {
+    let Ok(img) = crate::tools::images::open_image(image_path) else {
+        return Vec::new();
+    };
+    let rgba = img.to_rgba8();
+    let (img_w, img_h) = (rgba.width(), rgba.height());
+    if img_w == 0 || img_h == 0 {
+        return Vec::new();
+    }
+
+    let fw = img_w as f32;
+    let fh = img_h as f32;
+    let to_norm = |rect: Rect, label: &str| -> NormalizedRedactionBox {
+        let x = (rect.x as f32 / fw).clamp(0.0, 1.0);
+        let y = (rect.y as f32 / fh).clamp(0.0, 1.0);
+        let w = (rect.w as f32 / fw).clamp(0.0, 1.0 - x);
+        let h = (rect.h as f32 / fh).clamp(0.0, 1.0 - y);
+        NormalizedRedactionBox {
+            x,
+            y,
+            w,
+            h,
+            label: label.to_owned(),
+        }
+    };
+
+    let mut out = Vec::new();
+    for rect in detect_pii_boxes_with_tesseract(image_path, img_w, img_h) {
+        out.push(to_norm(rect, "PII"));
+    }
+    for rect in detect_skin_tone_regions(&rgba) {
+        out.push(to_norm(rect, "Face"));
+    }
+    out
 }
 
 /// Offline privacy-protection pipeline:

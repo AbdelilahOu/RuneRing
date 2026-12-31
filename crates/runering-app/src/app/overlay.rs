@@ -6,7 +6,7 @@ use runering_core::{
 };
 
 use crate::app::state::{AppState, MachineEffect};
-use crate::features::studios::{StudioState, IMAGE_STUDIO_SIZE};
+use crate::features::studios::IMAGE_STUDIO_SIZE;
 use crate::features::ActivePanel;
 use crate::ring::{
     CANVAS_SIZE, STANDALONE_TOAST_HEIGHT, STANDALONE_TOAST_WIDTH, TOAST_EXTRA_HEIGHT,
@@ -39,6 +39,10 @@ pub(crate) fn desired_window_backdrop(material: RingMaterial) -> WindowBackdrop 
 
 pub(crate) const SCREEN_ANCHOR_MARGIN: f32 = 24.0;
 pub(crate) const FALLBACK_CENTER_TOP_MARGIN: f32 = 140.0;
+
+pub(crate) fn hyprland_logical_monitor_height() -> Option<f32> {
+    runering_bridge::hyprland_logical_monitor_height()
+}
 
 /// Compute the native overlay placement for the selected screen anchor.
 pub(crate) fn overlay_placement_for(
@@ -73,10 +77,9 @@ pub(crate) fn overlay_placement_for(
         },
         ScreenPosition::Center => {
             let margin = match display_logical_height {
-                Some(dh) if dh > overlay_size.1 => {
-                    ((dh - overlay_size.1) * 0.5).max(SCREEN_ANCHOR_MARGIN)
-                }
-                _ => FALLBACK_CENTER_TOP_MARGIN,
+                Some(dh) if dh > overlay_size.1 => ((dh - overlay_size.1) * 0.5).max(16.0),
+                Some(_) => 16.0,
+                None => FALLBACK_CENTER_TOP_MARGIN,
             };
             OverlayPlacement::Edge {
                 edge: ScreenEdge::Top,
@@ -94,6 +97,11 @@ pub(crate) fn on_displays(
     displays: &[Display],
     _tx: &mut Tx,
 ) {
+    if let Some(hypr_h) = hyprland_logical_monitor_height() {
+        s.display_logical_height = Some(hypr_h);
+        s.sync_overlay_size();
+        return;
+    }
     let target = displays
         .iter()
         .find(|d| d.primary)
@@ -138,10 +146,9 @@ impl AppState {
             }
             ActivePanel::ToolParams => (436.0, 410.0),
             ActivePanel::AiPacks => (472.0, 440.0),
-            ActivePanel::Studio => self
-                .studio
-                .as_ref()
-                .map_or(IMAGE_STUDIO_SIZE, StudioState::panel_size),
+            ActivePanel::Studio => self.studio.as_ref().map_or(IMAGE_STUDIO_SIZE, |st| {
+                st.panel_size_for_display(self.display_logical_height)
+            }),
             ActivePanel::SliceEditor => {
                 let h = (345.0
                     + self

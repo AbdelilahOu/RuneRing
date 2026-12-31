@@ -508,6 +508,7 @@ pub fn render_tool_params_panel<S: 'static>(
 
         ToolParams::Default
         | ToolParams::ImageCrop { .. }
+        | ToolParams::PdfRedact { .. }
         | ToolParams::FileDest { .. }
         | ToolParams::Transcribe { .. } => col()
             .w_full()
