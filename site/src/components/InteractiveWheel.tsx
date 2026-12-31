@@ -246,6 +246,35 @@ function iconKeyForSlice(sliceId: string): string {
   }
 }
 
+export interface WheelHoverInfo {
+  slice: RingSlice | null;
+  subRingTitle: string | null;
+  subOption: SubRingOption | null;
+  itemCount: number;
+  activeLabel: string | null;
+}
+
+export interface WheelActionEvent {
+  type: "executed" | "undone" | "revealed";
+  categoryId: RingCategoryId;
+  sliceId: string;
+  sliceLabel: string;
+  optionLabel?: string;
+  message: string;
+  actionKind: "file" | "clipboard" | "panel";
+  estimate?: import("../data/rings").EstimateInfo;
+}
+
+interface ToastState {
+  status: "done" | "undone" | "revealed";
+  message: string;
+  actionKind: "file" | "clipboard" | "panel";
+  sliceId: string;
+  sliceLabel: string;
+  optionLabel?: string;
+  estimate?: import("../data/rings").EstimateInfo;
+}
+
 export interface InteractiveWheelProps {
   uid: string;
   categoryId: RingCategoryId;
@@ -255,23 +284,44 @@ export interface InteractiveWheelProps {
   accentColor?: string;
   onCategoryChange?: (next: RingCategoryId) => void;
   onActionToast?: (msg: string) => void;
+  onHoverChange?: (info: WheelHoverInfo) => void;
+  onActionResult?: (event: WheelActionEvent) => void;
 }
 
 export default function InteractiveWheel(props: InteractiveWheelProps) {
   const [localHoverIdx, setLocalHoverIdx] = createSignal<number | null>(0);
   const [activeSubRing, setActiveSubRing] = createSignal<{
+    parentSlice: RingSlice;
     title: string;
     options: SubRingOption[];
   } | null>(null);
-  const [toast, setToast] = createSignal<string | null>(null);
+  const [toast, setToast] = createSignal<ToastState | null>(null);
   const [subRingKey, setSubRingKey] = createSignal(0);
   let toastTimer: number | undefined;
+  let toastPaused = false;
 
-  // Reset sub-ring when parent switches category
+  const clearToastTimer = () => {
+    if (toastTimer) {
+      window.clearTimeout(toastTimer);
+      toastTimer = undefined;
+    }
+  };
+
+  const scheduleToastDismiss = (ms: number) => {
+    clearToastTimer();
+    if (toastPaused) return;
+    toastTimer = window.setTimeout(() => {
+      setToast(null);
+    }, ms);
+  };
+
+  // Reset sub-ring & toast when parent switches category
   createEffect(() => {
     void props.categoryId;
     setActiveSubRing(null);
     setLocalHoverIdx(0);
+    setToast(null);
+    clearToastTimer();
   });
 
   const style = () => props.style ?? "Glass";
@@ -317,11 +367,92 @@ export default function InteractiveWheel(props: InteractiveWheelProps) {
     return localHoverIdx();
   };
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    props.onActionToast?.(msg);
-    if (toastTimer) window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => setToast(null), 3600);
+  // Emit reactive hover state to parent components
+  createEffect(() => {
+    const cb = props.onHoverChange;
+    if (!cb) return;
+    const sub = activeSubRing();
+    const idx = hoveredIdx();
+    const list = items();
+    if (sub) {
+      const opt = idx !== null ? (sub.options[idx] ?? null) : null;
+      cb({
+        slice: sub.parentSlice,
+        subRingTitle: sub.title,
+        subOption: opt,
+        itemCount: list.length,
+        activeLabel: opt ? opt.label : `← ${sub.title}`,
+      });
+    } else {
+      const slice = idx !== null ? (activeRing().slices[idx] ?? null) : null;
+      cb({
+        slice,
+        subRingTitle: null,
+        subOption: null,
+        itemCount: list.length,
+        activeLabel: slice ? slice.label : null,
+      });
+    }
+  });
+
+  const triggerToast = (next: ToastState, durationMs = 4800) => {
+    setToast(next);
+    if (next.status === "done") {
+      props.onActionToast?.(next.message);
+      props.onActionResult?.({
+        type: "executed",
+        categoryId: props.categoryId,
+        sliceId: next.sliceId,
+        sliceLabel: next.sliceLabel,
+        optionLabel: next.optionLabel,
+        message: next.message,
+        actionKind: next.actionKind,
+        estimate: next.estimate,
+      });
+    }
+    scheduleToastDismiss(durationMs);
+  };
+
+  const handleUndoToast = () => {
+    const current = toast();
+    if (!current) return;
+    props.onActionResult?.({
+      type: "undone",
+      categoryId: props.categoryId,
+      sliceId: current.sliceId,
+      sliceLabel: current.sliceLabel,
+      optionLabel: current.optionLabel,
+      message: current.message,
+      actionKind: current.actionKind,
+      estimate: current.estimate,
+    });
+    setToast({
+      ...current,
+      status: "undone",
+      message: "Undone · Original file untouched",
+    });
+    scheduleToastDismiss(2400);
+  };
+
+  const handleRevealToast = () => {
+    const current = toast();
+    if (!current) return;
+    props.onActionResult?.({
+      type: "revealed",
+      categoryId: props.categoryId,
+      sliceId: current.sliceId,
+      sliceLabel: current.sliceLabel,
+      optionLabel: current.optionLabel,
+      message: current.message,
+      actionKind: current.actionKind,
+      estimate: current.estimate,
+    });
+    setToast({
+      ...current,
+      status: "revealed",
+      message: `Revealed beside ${activeRing().sampleFile}`,
+    });
+    scheduleToastDismiss(2600);
   };
 
   const handleClickSlice = (idx: number) => {
@@ -331,27 +462,51 @@ export default function InteractiveWheel(props: InteractiveWheelProps) {
       if (!opt) return;
       setActiveSubRing(null);
       setLocalHoverIdx(null);
-      showToast(opt.resultToast);
+      triggerToast({
+        status: "done",
+        message: opt.resultToast,
+        actionKind: opt.actionKind ?? "file",
+        sliceId: sub.parentSlice.id,
+        sliceLabel: sub.parentSlice.label,
+        optionLabel: opt.label,
+        estimate: opt.estimate ?? sub.parentSlice.estimate,
+      });
       return;
     }
 
     const slice: RingSlice | undefined = activeRing().slices[idx];
     if (!slice) return;
     if (slice.subRing) {
-      setActiveSubRing(slice.subRing);
+      setActiveSubRing({
+        parentSlice: slice,
+        title: slice.subRing.title,
+        options: slice.subRing.options,
+      });
       setSubRingKey((k) => k + 1);
       setLocalHoverIdx(1 < slice.subRing.options.length ? 1 : 0);
       setToast(null);
+      clearToastTimer();
     } else if (slice.resultToast) {
-      showToast(slice.resultToast);
+      triggerToast({
+        status: "done",
+        message: slice.resultToast,
+        actionKind: slice.actionKind ?? "file",
+        sliceId: slice.id,
+        sliceLabel: slice.label,
+        estimate: slice.estimate,
+      });
     }
+  };
+
+  const handleStepBack = () => {
+    setActiveSubRing(null);
+    setSubRingKey((k) => k + 1);
+    setLocalHoverIdx(0);
   };
 
   const handleCenterClick = () => {
     if (activeSubRing()) {
-      setActiveSubRing(null);
-      setSubRingKey((k) => k + 1);
-      setLocalHoverIdx(0);
+      handleStepBack();
     } else if (props.categoryId !== "starter" && props.onCategoryChange) {
       props.onCategoryChange("starter");
       setLocalHoverIdx(0);
@@ -568,41 +723,124 @@ export default function InteractiveWheel(props: InteractiveWheelProps) {
           </g>
         </svg>
 
-        {/* Under-ring live preview caption or non-blocking Undo toast */}
+        {/* Under-ring live preview caption or non-blocking styled Undo/Reveal toast */}
         <div class="wheel-underbar">
           <Show
             when={toast()}
             fallback={
               <div class="wheel-preview-pill">
                 <span class="preview-dot" style={{ background: accent() }} />
-                <span>{previewCaption()}</span>
+                <span class="preview-text">{previewCaption()}</span>
+                <Show when={activeSubRing()}>
+                  <button
+                    type="button"
+                    class="preview-back-btn"
+                    onClick={handleStepBack}
+                  >
+                    ← Back
+                  </button>
+                </Show>
               </div>
             }
           >
-            {(msg) => (
-              <div class="wheel-toast-pill" role="status">
-                <span class="toast-check" aria-hidden="true">
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.6"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                </span>
-                <span class="toast-msg">{msg()}</span>
-                <button
-                  type="button"
-                  class="toast-undo-btn"
-                  onClick={() => setToast(null)}
+            {(current) => (
+              <div
+                class={`wheel-toast-pill status-${current().status}`}
+                role="status"
+                aria-live="polite"
+                onMouseEnter={() => {
+                  toastPaused = true;
+                  clearToastTimer();
+                }}
+                onMouseLeave={() => {
+                  toastPaused = false;
+                  scheduleToastDismiss(2600);
+                }}
+              >
+                <span
+                  class={`toast-check status-${current().status}`}
+                  aria-hidden="true"
                 >
-                  Undo
-                </button>
+                  <Show
+                    when={current().status === "done"}
+                    fallback={
+                      <Show
+                        when={current().status === "undone"}
+                        fallback={
+                          <svg
+                            width="12"
+                            height="12"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2.4"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          >
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                          </svg>
+                        }
+                      >
+                        <svg
+                          width="12"
+                          height="12"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.5"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        >
+                          <path d="M3 7v6h6" />
+                          <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+                        </svg>
+                      </Show>
+                    }
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  </Show>
+                </span>
+                <span class="toast-msg">{current().message}</span>
+                <Show when={current().status === "done"}>
+                  <div class="toast-actions">
+                    <Show when={current().actionKind === "file"}>
+                      <button
+                        type="button"
+                        class="toast-action-btn reveal"
+                        onClick={handleRevealToast}
+                      >
+                        Reveal
+                      </button>
+                      <button
+                        type="button"
+                        class="toast-action-btn undo"
+                        onClick={handleUndoToast}
+                      >
+                        Undo
+                      </button>
+                    </Show>
+                    <Show when={current().actionKind !== "file"}>
+                      <button
+                        type="button"
+                        class="toast-action-btn reveal"
+                        onClick={() => setToast(null)}
+                      >
+                        Dismiss
+                      </button>
+                    </Show>
+                  </div>
+                </Show>
               </div>
             )}
           </Show>

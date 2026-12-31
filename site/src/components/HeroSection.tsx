@@ -1,12 +1,16 @@
-import { For, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import {
   RINGS,
+  type EstimateInfo,
   type RingCategoryId,
   type WheelStyle,
 } from "../data/rings";
 import { detectPlatform } from "../utils/reveal";
 import AppIcon from "./AppIcon";
-import InteractiveWheel from "./InteractiveWheel";
+import InteractiveWheel, {
+  type WheelActionEvent,
+  type WheelHoverInfo,
+} from "./InteractiveWheel";
 
 const RELEASES_URL = "https://github.com/AbdelilahOu/RuneRing/releases/latest";
 
@@ -25,15 +29,130 @@ const RING_EXT_BADGE: Record<RingCategoryId, string> = {
   starter: "APP",
 };
 
+const RING_THUMB_CLASS: Record<RingCategoryId, string> = {
+  images: "",
+  video: "vid",
+  audio: "aud",
+  pdf: "pdf",
+  files: "dir",
+  starter: "app",
+};
+
+interface UndoCardState {
+  status: "ready" | "saved" | "undone" | "revealed";
+  title: string;
+  sub: string;
+  canUndo: boolean;
+  lastEstimate?: EstimateInfo;
+}
+
 export default function HeroSection(props: { onOpenDocs: () => void }) {
   const [categoryId, setCategoryId] = createSignal<RingCategoryId>("images");
   const [style, setStyle] = createSignal<WheelStyle>("Glass");
-  const [lastResult, setLastResult] = createSignal("hero_shot_q75.jpg · -68%");
+  const [hoverInfo, setHoverInfo] = createSignal<WheelHoverInfo | null>(null);
 
   const os = detectPlatform();
   const activeRing = createMemo(
     () => RINGS.find((r) => r.id === categoryId()) ?? RINGS[0],
   );
+
+  const [undoCard, setUndoCard] = createSignal<UndoCardState>({
+    status: "ready",
+    title: RINGS[0].defaultUndoResult,
+    sub: RINGS[0].defaultUndoSub,
+    canUndo: false,
+  });
+
+  // Keep the Undo card and hover state synced whenever the active ring tab changes
+  createEffect(() => {
+    const ring = activeRing();
+    setHoverInfo(null);
+    setUndoCard({
+      status: "ready",
+      title: ring.defaultUndoResult,
+      sub: ring.defaultUndoSub,
+      canUndo: false,
+    });
+  });
+
+  const handleActionResult = (event: WheelActionEvent) => {
+    const cleanTitle = event.message.replace(/^(Saved|Created|Merged into) /, "");
+    if (event.type === "executed") {
+      setUndoCard({
+        status: "saved",
+        title: cleanTitle,
+        sub:
+          event.actionKind === "file"
+            ? "Non-destructive sibling saved"
+            : event.actionKind === "clipboard"
+              ? "Copied to system clipboard"
+              : "Opened local overlay panel",
+        canUndo: event.actionKind === "file",
+        lastEstimate: event.estimate,
+      });
+    } else if (event.type === "undone") {
+      setUndoCard({
+        status: "undone",
+        title: "Reverted via SQLite Undo",
+        sub: `${activeRing().sampleFile} untouched`,
+        canUndo: false,
+      });
+    } else if (event.type === "revealed") {
+      setUndoCard((prev) => ({
+        ...prev,
+        status: "revealed",
+        sub: `Revealed beside ${activeRing().sampleFile}`,
+      }));
+    }
+  };
+
+  const handleCardUndo = () => {
+    setUndoCard({
+      status: "undone",
+      title: "Reverted via SQLite Undo",
+      sub: `${activeRing().sampleFile} untouched`,
+      canUndo: false,
+    });
+  };
+
+  const liveEstimate = createMemo<EstimateInfo>(() => {
+    const info = hoverInfo();
+    if (info?.subOption?.estimate) return info.subOption.estimate;
+    if (info?.slice?.estimate) return info.slice.estimate;
+    const executed = undoCard().lastEstimate;
+    if (executed && undoCard().status === "saved") return executed;
+    return activeRing().defaultEstimate;
+  });
+
+  const subRingSliceNames = createMemo(() =>
+    activeRing()
+      .slices.filter((s) => Boolean(s.subRing))
+      .map((s) => s.label),
+  );
+
+  const contextStatusSub = createMemo(() => {
+    const info = hoverInfo();
+    if (info?.subRingTitle) {
+      return `${activeRing().sampleSize} · ${info.subRingTitle}`;
+    }
+    const status = undoCard().status;
+    if (status === "saved") return `${activeRing().sampleSize} · Saved`;
+    if (status === "undone") return `${activeRing().sampleSize} · Reverted`;
+    return `${activeRing().sampleSize} · Ready`;
+  });
+
+  const undoBadge = createMemo(() => {
+    switch (undoCard().status) {
+      case "saved":
+        return { text: "Logged", cls: "green" };
+      case "undone":
+        return { text: "Undone", cls: "amber" };
+      case "revealed":
+        return { text: "Revealed", cls: "" };
+      default:
+        return { text: "Safe", cls: "green" };
+    }
+  });
 
   return (
     <section class="hero-section">
@@ -103,7 +222,11 @@ export default function HeroSection(props: { onOpenDocs: () => void }) {
               <span>RuneRing Overlay</span>
             </div>
             <div class="desktop-chrome-center">
-              <span>Dropped onto cursor</span>
+              <span>
+                {hoverInfo()?.subRingTitle
+                  ? `Sub-ring · ${hoverInfo()!.subRingTitle}`
+                  : "Dropped onto cursor"}
+              </span>
               <span class="desktop-file-pill">
                 <span class="file-ext-dot" />
                 {activeRing().sampleFile}
@@ -123,20 +246,12 @@ export default function HeroSection(props: { onOpenDocs: () => void }) {
                   <span class="cue-status">{activeRing().name}</span>
                 </div>
                 <div class="cue-file-row">
-                  <span
-                    class={`cue-thumb ${
-                      categoryId() === "pdf"
-                        ? "pdf"
-                        : categoryId() === "video"
-                          ? "vid"
-                          : ""
-                    }`}
-                  >
+                  <span class={`cue-thumb ${RING_THUMB_CLASS[categoryId()]}`}>
                     {RING_EXT_BADGE[categoryId()]}
                   </span>
                   <div class="cue-meta">
                     <span class="cue-name">{activeRing().sampleFile}</span>
-                    <span class="cue-sub">{activeRing().sampleSize} · Ready</span>
+                    <span class="cue-sub">{contextStatusSub()}</span>
                   </div>
                 </div>
               </div>
@@ -150,8 +265,10 @@ export default function HeroSection(props: { onOpenDocs: () => void }) {
                   <kbd class="cue-key-press">Super</kbd>
                   <span>+</span>
                   <kbd class="cue-key-press">R</kbd>
-                  <span class="cue-sub">or drag file</span>
                 </div>
+                <span class="cue-sub" style={{ "margin-top": "6px", display: "block" }}>
+                  {activeRing().triggerHint}
+                </span>
               </div>
             </div>
 
@@ -161,39 +278,63 @@ export default function HeroSection(props: { onOpenDocs: () => void }) {
               categoryId={categoryId()}
               style={style()}
               onCategoryChange={setCategoryId}
-              onActionToast={(msg) => setLastResult(msg.replace(/^Saved /, ""))}
+              onHoverChange={setHoverInfo}
+              onActionResult={handleActionResult}
             />
 
-            {/* Right ambient live savings & Undo cue cards */}
+            {/* Right reactive live estimate & SQLite Undo cue cards */}
             <div class="stage-side stage-side-right">
               <div class="floating-cue">
                 <div class="cue-top">
-                  <span class="cue-label">Live Estimate</span>
-                  <span class="cue-status green">-68%</span>
+                  <span class="cue-label">{liveEstimate().label}</span>
+                  <span
+                    class={`cue-status ${liveEstimate().badgeTone ?? "green"}`}
+                  >
+                    {liveEstimate().badge}
+                  </span>
                 </div>
                 <div class="cue-meta">
-                  <span class="cue-name">446 KB → ~142 KB</span>
-                  <span class="cue-sub">Computed off UI thread</span>
+                  <span class="cue-name">{liveEstimate().headline}</span>
+                  <span class="cue-sub">{liveEstimate().sub}</span>
                 </div>
                 <div class="cue-bar-track">
-                  <div class="cue-bar-fill" />
+                  <div
+                    class={`cue-bar-fill ${
+                      liveEstimate().badgeTone === "green" ? "green" : ""
+                    }`}
+                    style={{ width: `${liveEstimate().barPercent}%` }}
+                  />
                 </div>
               </div>
 
               <div class="floating-cue">
                 <div class="cue-top">
                   <span class="cue-label">SQLite Undo</span>
-                  <span class="cue-status green">Safe</span>
+                  <span class={`cue-status ${undoBadge().cls}`}>
+                    {undoBadge().text}
+                  </span>
                 </div>
                 <div class="cue-meta">
-                  <span class="cue-name">{lastResult()}</span>
-                  <span class="cue-sub">Non-destructive sibling saved</span>
+                  <span class="cue-name">{undoCard().title}</span>
+                  <span class="cue-sub">{undoCard().sub}</span>
                 </div>
+                <Show when={undoCard().canUndo}>
+                  <div class="cue-undo-footer">
+                    <span class="cue-sub">Logged locally</span>
+                    <button
+                      type="button"
+                      class="cue-undo-btn"
+                      onClick={handleCardUndo}
+                    >
+                      Undo
+                    </button>
+                  </div>
+                </Show>
               </div>
             </div>
           </div>
 
-          {/* Stage bottom dock: ring tabs + GPU style switcher */}
+          {/* Stage bottom dock: ring tabs + dynamic hint + GPU style switcher */}
           <div class="stage-dock">
             <div
               class="segmented-track"
@@ -216,8 +357,46 @@ export default function HeroSection(props: { onOpenDocs: () => void }) {
             </div>
 
             <span class="stage-hint">
-              Click <strong>Compress</strong>, <strong>Convert</strong>, or{" "}
-              <strong>Resize</strong> to open a sub-ring
+              <Show
+                when={hoverInfo()?.subRingTitle}
+                fallback={
+                  <Show
+                    when={subRingSliceNames().length > 0}
+                    fallback={
+                      <>
+                        Click any <strong>{activeRing().name}</strong> slice to
+                        run locally with Undo
+                      </>
+                    }
+                  >
+                    <>
+                      Click{" "}
+                      <For each={subRingSliceNames()}>
+                        {(name, idx) => (
+                          <>
+                            <Show when={idx() > 0}>
+                              {idx() === subRingSliceNames().length - 1
+                                ? subRingSliceNames().length > 2
+                                  ? ", or "
+                                  : " or "
+                                : ", "}
+                            </Show>
+                            <strong>{name}</strong>
+                          </>
+                        )}
+                      </For>{" "}
+                      to open a sub-ring
+                    </>
+                  </Show>
+                }
+              >
+                {(subTitle) => (
+                  <>
+                    <strong>{subTitle()}</strong> · Pick a preset or click
+                    center hub
+                  </>
+                )}
+              </Show>
             </span>
 
             <div

@@ -1,21 +1,70 @@
-import { For, Match, Switch, createMemo, createSignal } from "solid-js";
+import {
+  For,
+  Match,
+  Show,
+  Switch,
+  createEffect,
+  createMemo,
+  createSignal,
+} from "solid-js";
 import { RINGS, type RingCategoryId } from "../data/rings";
-import InteractiveWheel from "./InteractiveWheel";
+import InteractiveWheel, {
+  type WheelActionEvent,
+  type WheelHoverInfo,
+} from "./InteractiveWheel";
 
-function RingMicroDemos(props: { ringId: RingCategoryId }) {
+function RingMicroDemos(props: {
+  ringId: RingCategoryId;
+  hoverInfo: WheelHoverInfo | null;
+  lastAction: WheelActionEvent | null;
+}) {
+  const activeSliceId = () => props.hoverInfo?.slice?.id ?? null;
+  const isCardActive = (sliceIds: string[]) => {
+    const id = activeSliceId();
+    if (id && sliceIds.includes(id)) return true;
+    const last = props.lastAction;
+    if (last && last.type === "executed" && sliceIds.includes(last.sliceId)) {
+      return true;
+    }
+    return false;
+  };
+
+  const liveEst = () =>
+    props.hoverInfo?.subOption?.estimate ?? props.hoverInfo?.slice?.estimate;
+
   return (
     <div class="rings-demos-stack">
       <Switch>
         <Match when={props.ringId === "images"}>
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["img-compress", "img-resize"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-compress-wrap">
                 <div class="ui-compress-top">
-                  <span class="ui-compress-old">hero_shot.png · 2.4 MB</span>
-                  <span class="ui-compress-new">~640 KB (-73%)</span>
+                  <span class="ui-compress-old">hero_shot.png · 446 KB</span>
+                  <span class="ui-compress-new">
+                    {activeSliceId() === "img-compress" && liveEst()
+                      ? `${liveEst()!.headline.split("→ ")[1] ?? "~142 KB"} (${liveEst()!.badge})`
+                      : "~142 KB (-68%)"}
+                  </span>
                 </div>
                 <div class="ui-compress-track">
-                  <div class="ui-compress-fill" />
+                  <div
+                    class="ui-compress-fill"
+                    style={
+                      activeSliceId() === "img-compress" && liveEst()
+                        ? {
+                            animation: "none",
+                            width: `${liveEst()!.barPercent}%`,
+                            transition:
+                              "width 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
               </div>
             </div>
@@ -28,12 +77,21 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["img-convert"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <span class="ui-file-chip">PNG</span>
                 <span class="ui-arrow-flow" aria-hidden="true" />
-                <span class="ui-file-chip accent">WebP · Lossy</span>
+                <span class="ui-file-chip accent">
+                  {activeSliceId() === "img-convert" &&
+                  props.hoverInfo?.subOption
+                    ? `${props.hoverInfo.subOption.label} · Sibling`
+                    : "WebP · Lossy"}
+                </span>
               </div>
             </div>
             <div class="mini-demo-copy">
@@ -45,7 +103,13 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["img-share-safely", "img-remove-bg", "img-qr"])
+                ? "is-active"
+                : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-redact-card">
                 <div class="ui-redact-lines">
@@ -70,15 +134,35 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
         </Match>
 
         <Match when={props.ringId === "video"}>
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["vid-compress"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-compress-wrap">
                 <div class="ui-compress-top">
                   <span class="ui-compress-old">product_demo.mp4 · 1.2 GB</span>
-                  <span class="ui-compress-new">CRF 28 · 212 MB</span>
+                  <span class="ui-compress-new">
+                    {activeSliceId() === "vid-compress" && liveEst()
+                      ? `${liveEst()!.headline.split("→ ")[1] ?? "~212 MB"} (${liveEst()!.badge})`
+                      : "CRF 28 · 212 MB"}
+                  </span>
                 </div>
                 <div class="ui-compress-track">
-                  <div class="ui-compress-fill" />
+                  <div
+                    class="ui-compress-fill"
+                    style={
+                      activeSliceId() === "vid-compress" && liveEst()
+                        ? {
+                            animation: "none",
+                            width: `${liveEst()!.barPercent}%`,
+                            transition:
+                              "width 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
               </div>
             </div>
@@ -91,7 +175,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["vid-trim", "vid-speed"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-trim-bar">
                 <div class="ui-trim-track">
@@ -114,12 +202,20 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["vid-gif", "vid-audio"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <span class="ui-file-chip">demo.mp4</span>
                 <span class="ui-arrow-flow" aria-hidden="true" />
-                <span class="ui-file-chip accent">demo.gif · 2-pass</span>
+                <span class="ui-file-chip accent">
+                  {activeSliceId() === "vid-audio" && props.hoverInfo?.subOption
+                    ? `demo.${props.hoverInfo.subOption.id}`
+                    : "demo.gif · 2-pass"}
+                </span>
               </div>
             </div>
             <div class="mini-demo-copy">
@@ -133,12 +229,21 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
         </Match>
 
         <Match when={props.ringId === "audio"}>
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["aud-convert"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
-                <span class="ui-file-chip">WAV · 18 MB</span>
+                <span class="ui-file-chip">WAV · 18.4 MB</span>
                 <span class="ui-arrow-flow" aria-hidden="true" />
-                <span class="ui-file-chip accent">M4A · 1.7 MB</span>
+                <span class="ui-file-chip accent">
+                  {activeSliceId() === "aud-convert" &&
+                  props.hoverInfo?.subOption
+                    ? `${props.hoverInfo.subOption.label} · ${props.hoverInfo.subOption.estimate?.badge ?? "Ready"}`
+                    : "M4A · 1.7 MB"}
+                </span>
               </div>
             </div>
             <div class="mini-demo-copy">
@@ -150,7 +255,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["aud-speed"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-eq-bars" aria-hidden="true">
                 <span />
@@ -161,7 +270,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
                 <span />
                 <span />
               </div>
-              <span class="ui-file-chip accent">0.75× · 1.25× · 1.5× · 2×</span>
+              <span class="ui-file-chip accent">
+                {activeSliceId() === "aud-speed" && props.hoverInfo?.subOption
+                  ? `${props.hoverInfo.subOption.label} · Pitch-safe`
+                  : "0.75× · 1.25× · 1.5× · 2×"}
+              </span>
             </div>
             <div class="mini-demo-copy">
               <h3>Pitch-safe tempo retiming</h3>
@@ -172,7 +285,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["aud-trim", "aud-copy"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-trim-bar">
                 <div class="ui-trim-track">
@@ -196,7 +313,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
         </Match>
 
         <Match when={props.ringId === "pdf"}>
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["pdf-merge", "pdf-split"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-pdf-merge">
                 <div class="pdf-stack" aria-hidden="true">
@@ -216,7 +337,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["pdf-ocr", "pdf-text"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-ocr-box">
                 <div class="ui-ocr-beam" aria-hidden="true" />
@@ -233,7 +358,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["pdf-compress", "pdf-images"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-compress-wrap">
                 <div class="ui-compress-top">
@@ -256,7 +385,13 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
         </Match>
 
         <Match when={props.ringId === "files"}>
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["file-move", "file-rename", "file-organize"])
+                ? "is-active"
+                : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <span class="ui-file-chip">Moved → ~/Docs</span>
@@ -272,7 +407,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["file-shelf", "file-zip"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <span class="ui-file-chip accent">3 pinned files</span>
@@ -289,7 +428,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["file-copy"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <span class="ui-file-chip">code {"{path}"}</span>
@@ -307,7 +450,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
         </Match>
 
         <Match when={props.ringId === "starter"}>
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["st-clipboard"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <span class="ui-file-chip accent">#0A84FF</span>
@@ -324,7 +471,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["st-screenshot", "st-color"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <span class="ui-file-chip">Region · 1280×720</span>
@@ -340,7 +491,11 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
             </div>
           </div>
 
-          <div class="mini-demo-card">
+          <div
+            class={`mini-demo-card ${
+              isCardActive(["st-settings"]) ? "is-active" : ""
+            }`}
+          >
             <div class="mini-demo-visual">
               <div class="ui-morph-row">
                 <div style={{ display: "flex", gap: "6px", "align-items": "center" }}>
@@ -367,10 +522,20 @@ function RingMicroDemos(props: { ringId: RingCategoryId }) {
 
 export default function RingsShowcase() {
   const [selectedId, setSelectedId] = createSignal<RingCategoryId>("images");
+  const [hoverInfo, setHoverInfo] = createSignal<WheelHoverInfo | null>(null);
+  const [lastAction, setLastAction] = createSignal<WheelActionEvent | null>(
+    null,
+  );
 
   const activeRing = createMemo(
     () => RINGS.find((r) => r.id === selectedId()) ?? RINGS[0],
   );
+
+  createEffect(() => {
+    void selectedId();
+    setHoverInfo(null);
+    setLastAction(null);
+  });
 
   return (
     <section id="rings" class="section">
@@ -433,13 +598,29 @@ export default function RingsShowcase() {
               style="Glass"
               compact
               onCategoryChange={setSelectedId}
+              onHoverChange={setHoverInfo}
+              onActionResult={setLastAction}
             />
 
-            <p class="rings-card-caption">{activeRing().tagline}</p>
+            <p class="rings-card-caption">
+              <Show when={lastAction()} fallback={activeRing().tagline}>
+                {(act) =>
+                  act().type === "undone"
+                    ? `Undone · ${activeRing().sampleFile} kept intact.`
+                    : act().type === "revealed"
+                      ? `Revealed output beside ${activeRing().sampleFile}.`
+                      : `${act().message} — logged to SQLite Undo.`
+                }
+              </Show>
+            </p>
           </div>
 
-          {/* Right Animated Micro-UI Stack */}
-          <RingMicroDemos ringId={selectedId()} />
+          {/* Right Animated Micro-UI Stack synced with the ring */}
+          <RingMicroDemos
+            ringId={selectedId()}
+            hoverInfo={hoverInfo()}
+            lastAction={lastAction()}
+          />
         </div>
 
         {/* Also in this ring 4-column micro-grid */}
