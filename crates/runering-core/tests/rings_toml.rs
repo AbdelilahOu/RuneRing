@@ -124,10 +124,6 @@ fn builtin_defaults_populate_all_six_rings() {
     assert!(pdf
         .slices
         .iter()
-        .any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfExtractText)));
-    assert!(pdf
-        .slices
-        .iter()
         .any(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfOcr)));
 
     assert!(files

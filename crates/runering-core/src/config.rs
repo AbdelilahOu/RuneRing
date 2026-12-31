@@ -277,8 +277,7 @@ impl RingsConfig {
                         ToolId::PdfPagesToImages,
                         4,
                     ),
-                    builtin_slice("pdf-text", "Extract", "pdf-text", ToolId::PdfExtractText, 5),
-                    builtin_slice("pdf-ocr", "OCR", "ocr", ToolId::PdfOcr, 6),
+                    builtin_slice("pdf-ocr", "OCR", "ocr", ToolId::PdfOcr, 5),
                 ],
             },
             RingDefinition {
