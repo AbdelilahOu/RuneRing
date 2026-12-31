@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use rune::{col, el, row, text, Cursor, DragItem, DragOutcome, El};
 use runering_core::LookConfig;
 
-use crate::apple_theme::{
+use crate::ui::theme::{
     badge, body_semibold, caption, sheet_bg, subtitle, title, with_sheet_material, CARD_BG,
     CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
     RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM,
 };
-use crate::radial::look_renderer::accent_to_color;
+use crate::ring::accent_to_color;
 
 /// State for the Floating File Shelf supporting outgoing `El::drag_out`.
 #[derive(Clone, Debug, Default)]

@@ -9,7 +9,7 @@ use runering_core::{
     SliceAction,
 };
 
-use crate::apple_theme::{
+use crate::ui::theme::{
     badge, on_accent_label, sheet_bg, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY,
     OBSIDIAN_DEEP, OBSIDIAN_ELEVATED, OBSIDIAN_MID, RADIUS_PILL, SPECULAR_RIM,
 };
@@ -1393,7 +1393,7 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .absolute(ax - 12.0, ay - 12.0)
                     .size(24.0, 24.0)
                     .center()
-                    .child(crate::icons::slice_icon_el(&slice.icon, 18.0, icon_color))
+                    .child(crate::ui::icons::slice_icon_el(&slice.icon, 18.0, icon_color))
             };
             root = root.child(badge_el);
         }
