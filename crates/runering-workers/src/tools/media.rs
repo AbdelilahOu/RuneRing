@@ -596,6 +596,368 @@ impl FfmpegRunner {
             undo_id: Some(undo_id),
         })
     }
+
+    /// Probes the total duration (in seconds) of a video or audio file via `ffprobe`
+    /// with an `ffmpeg` stderr fallback.
+    pub fn probe_media_duration(&self, input: &Path) -> Result<f64, WorkerError> {
+        ensure_input_exists(input)?;
+
+        // Try sibling/PATH `ffprobe` first for fast, exact numeric output.
+        let ffprobe_bin = sibling_ffprobe_binary(&self.binary);
+        if let Ok(out) = Command::new(&ffprobe_bin)
+            .args([
+                OsStr::new("-v"),
+                OsStr::new("error"),
+                OsStr::new("-show_entries"),
+                OsStr::new("format=duration"),
+                OsStr::new("-of"),
+                OsStr::new("default=noprint_wrappers=1:nokey=1"),
+                input.as_os_str(),
+            ])
+            .output()
+        {
+            if out.status.success() {
+                if let Ok(secs) = String::from_utf8_lossy(&out.stdout).trim().parse::<f64>() {
+                    if secs.is_finite() && secs > 0.0 {
+                        return Ok(secs);
+                    }
+                }
+            }
+        }
+
+        // Fallback: invoke `ffmpeg -hide_banner -i <input>` and parse `Duration: HH:MM:SS.xx`.
+        let out = match Command::new(&self.binary)
+            .args([
+                OsStr::new("-hide_banner"),
+                OsStr::new("-i"),
+                input.as_os_str(),
+            ])
+            .output()
+        {
+            Ok(out) => out,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(WorkerError::CommandFailed {
+                    cmd: self.binary.display().to_string(),
+                    status: None,
+                    stderr: format!(
+                        "`{}` binary not found on PATH; install ffmpeg to use video/audio tools",
+                        self.binary.display()
+                    ),
+                });
+            }
+            Err(err) => return Err(WorkerError::Io(err)),
+        };
+
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if let Some(secs) = parse_ffmpeg_duration(&stderr) {
+            return Ok(secs);
+        }
+
+        Err(WorkerError::CommandFailed {
+            cmd: self.binary.display().to_string(),
+            status: out.status.code(),
+            stderr: format!(
+                "could not determine media duration for {}: {}",
+                input.display(),
+                stderr.trim()
+            ),
+        })
+    }
+
+    /// Extracts a single decoded RGBA8 video frame near `timestamp_secs`, fitted within
+    /// `max_w x max_h` preserving aspect ratio.
+    pub fn extract_video_frame_rgba(
+        &self,
+        input: &Path,
+        timestamp_secs: f64,
+        max_w: u32,
+        max_h: u32,
+    ) -> Result<(u32, u32, Vec<u8>), WorkerError> {
+        ensure_input_exists(input)?;
+        if !timestamp_secs.is_finite() || timestamp_secs < 0.0 {
+            return Err(WorkerError::InvalidInput(format!(
+                "timestamp_secs must be finite and >= 0.0 (got {timestamp_secs})"
+            )));
+        }
+        if max_w == 0 || max_h == 0 {
+            return Err(WorkerError::InvalidInput(format!(
+                "frame bounds must be non-zero (got {max_w}x{max_h})"
+            )));
+        }
+
+        let attempt = |ts: f64| -> Result<Option<(u32, u32, Vec<u8>)>, WorkerError> {
+            let ts_str = format!("{:.3}", ts.max(0.0));
+            let scale_filter = format!(
+                "scale='min({max_w},iw)':'min({max_h},ih)':force_original_aspect_ratio=decrease"
+            );
+            let out = match Command::new(&self.binary)
+                .args([
+                    OsStr::new("-v"),
+                    OsStr::new("error"),
+                    OsStr::new("-ss"),
+                    OsStr::new(&ts_str),
+                    OsStr::new("-i"),
+                    input.as_os_str(),
+                    OsStr::new("-frames:v"),
+                    OsStr::new("1"),
+                    OsStr::new("-vf"),
+                    OsStr::new(&scale_filter),
+                    OsStr::new("-f"),
+                    OsStr::new("image2pipe"),
+                    OsStr::new("-vcodec"),
+                    OsStr::new("png"),
+                    OsStr::new("-"),
+                ])
+                .output()
+            {
+                Ok(out) => out,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    return Err(WorkerError::CommandFailed {
+                        cmd: self.binary.display().to_string(),
+                        status: None,
+                        stderr: format!(
+                            "`{}` binary not found on PATH; install ffmpeg to use video/audio tools",
+                            self.binary.display()
+                        ),
+                    });
+                }
+                Err(err) => return Err(WorkerError::Io(err)),
+            };
+
+            if !out.status.success() {
+                return Err(WorkerError::CommandFailed {
+                    cmd: self.binary.display().to_string(),
+                    status: out.status.code(),
+                    stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                });
+            }
+            if out.stdout.is_empty() {
+                return Ok(None);
+            }
+            let img = image::load_from_memory_with_format(&out.stdout, image::ImageFormat::Png)?;
+            let rgba = img.to_rgba8();
+            Ok(Some((rgba.width(), rgba.height(), rgba.into_raw())))
+        };
+
+        if let Some(frame) = attempt(timestamp_secs)? {
+            return Ok(frame);
+        }
+        // Seeking right at the very end of a stream can yield 0 frames; step back slightly.
+        if timestamp_secs > 0.05 {
+            if let Some(frame) = attempt((timestamp_secs - 0.15).max(0.0))? {
+                return Ok(frame);
+            }
+        }
+        if let Some(frame) = attempt(0.0)? {
+            return Ok(frame);
+        }
+
+        Err(WorkerError::Image(format!(
+            "ffmpeg extracted no video frame from {} at {timestamp_secs:.3}s",
+            input.display()
+        )))
+    }
+
+    /// Extracts `count` evenly spaced compact RGBA thumbnails across `duration_secs` for a
+    /// timeline filmstrip.
+    pub fn extract_video_filmstrip(
+        &self,
+        input: &Path,
+        duration_secs: f64,
+        count: usize,
+    ) -> Result<Vec<(u32, u32, Vec<u8>)>, WorkerError> {
+        ensure_input_exists(input)?;
+        if count == 0 {
+            return Err(WorkerError::InvalidInput("count must be > 0".into()));
+        }
+        if !duration_secs.is_finite() || duration_secs <= 0.0 {
+            return Err(WorkerError::InvalidInput(format!(
+                "duration_secs must be finite and > 0.0 (got {duration_secs})"
+            )));
+        }
+
+        let mut frames = Vec::with_capacity(count);
+        let mut last_err = None;
+        for i in 0..count {
+            let frac = (i as f64 + 0.5) / count as f64;
+            let ts = (frac * duration_secs).clamp(0.0, (duration_secs - 0.02).max(0.0));
+            match self.extract_video_frame_rgba(input, ts, 120, 68) {
+                Ok(frame) => frames.push(frame),
+                Err(err) => last_err = Some(err),
+            }
+        }
+
+        if frames.is_empty() {
+            return Err(last_err.unwrap_or_else(|| {
+                WorkerError::Image("failed to extract any filmstrip frames".into())
+            }));
+        }
+        Ok(frames)
+    }
+
+    /// Decodes `input` audio to low-rate mono PCM via `ffmpeg` and computes `bars` normalized
+    /// RMS peaks in `[0.0, 1.0]`, returning `(duration_secs, peaks)`.
+    pub fn extract_audio_waveform(
+        &self,
+        input: &Path,
+        bars: usize,
+    ) -> Result<(f64, Vec<f32>), WorkerError> {
+        ensure_input_exists(input)?;
+        if bars == 0 {
+            return Err(WorkerError::InvalidInput("bars must be > 0".into()));
+        }
+
+        let probed_duration = self.probe_media_duration(input).ok();
+
+        const SAMPLE_RATE: f64 = 8000.0;
+        let out = match Command::new(&self.binary)
+            .args([
+                OsStr::new("-v"),
+                OsStr::new("error"),
+                OsStr::new("-i"),
+                input.as_os_str(),
+                OsStr::new("-vn"),
+                OsStr::new("-ac"),
+                OsStr::new("1"),
+                OsStr::new("-ar"),
+                OsStr::new("8000"),
+                OsStr::new("-f"),
+                OsStr::new("s16le"),
+                OsStr::new("-"),
+            ])
+            .output()
+        {
+            Ok(out) => out,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(WorkerError::CommandFailed {
+                    cmd: self.binary.display().to_string(),
+                    status: None,
+                    stderr: format!(
+                        "`{}` binary not found on PATH; install ffmpeg to use video/audio tools",
+                        self.binary.display()
+                    ),
+                });
+            }
+            Err(err) => return Err(WorkerError::Io(err)),
+        };
+
+        if !out.status.success() {
+            return Err(WorkerError::CommandFailed {
+                cmd: self.binary.display().to_string(),
+                status: out.status.code(),
+                stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            });
+        }
+
+        let sample_count = out.stdout.len() / 2;
+        let duration_secs = probed_duration
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or_else(|| (sample_count as f64 / SAMPLE_RATE).max(0.1));
+
+        if sample_count == 0 {
+            return Ok((duration_secs, vec![0.08; bars]));
+        }
+
+        let mut rms_values = Vec::with_capacity(bars);
+        let mut max_rms = 0.0_f64;
+        for b in 0..bars {
+            let start = (b * sample_count) / bars;
+            let end = (((b + 1) * sample_count) / bars)
+                .max(start + 1)
+                .min(sample_count);
+            let mut sum_sq = 0.0_f64;
+            let mut n = 0usize;
+            for idx in start..end {
+                let lo = out.stdout[idx * 2];
+                let hi = out.stdout[idx * 2 + 1];
+                let sample = i16::from_le_bytes([lo, hi]) as f64 / 32768.0;
+                sum_sq += sample * sample;
+                n += 1;
+            }
+            let rms = if n > 0 {
+                (sum_sq / n as f64).sqrt()
+            } else {
+                0.0
+            };
+            if rms > max_rms {
+                max_rms = rms;
+            }
+            rms_values.push(rms);
+        }
+
+        let norm = max_rms.max(1e-4);
+        let peaks = rms_values
+            .into_iter()
+            .map(|r| {
+                let v = (r / norm) as f32;
+                if max_rms < 1e-4 {
+                    0.06
+                } else {
+                    v.clamp(0.06, 1.0)
+                }
+            })
+            .collect();
+
+        Ok((duration_secs, peaks))
+    }
+}
+
+/// Probes media duration (seconds) using the default `ffprobe`/`ffmpeg` binary on `PATH`.
+pub fn probe_media_duration(input: &Path) -> Result<f64, WorkerError> {
+    FfmpegRunner::new().probe_media_duration(input)
+}
+
+/// Extracts a single RGBA8 video frame at `timestamp_secs` fitted inside `max_w x max_h`.
+pub fn extract_video_frame_rgba(
+    input: &Path,
+    timestamp_secs: f64,
+    max_w: u32,
+    max_h: u32,
+) -> Result<(u32, u32, Vec<u8>), WorkerError> {
+    FfmpegRunner::new().extract_video_frame_rgba(input, timestamp_secs, max_w, max_h)
+}
+
+/// Extracts `count` evenly spaced compact RGBA thumbnails across `duration_secs`.
+pub fn extract_video_filmstrip(
+    input: &Path,
+    duration_secs: f64,
+    count: usize,
+) -> Result<Vec<(u32, u32, Vec<u8>)>, WorkerError> {
+    FfmpegRunner::new().extract_video_filmstrip(input, duration_secs, count)
+}
+
+/// Decodes `input` audio to mono PCM and computes `bars` normalized RMS peaks.
+pub fn extract_audio_waveform(input: &Path, bars: usize) -> Result<(f64, Vec<f32>), WorkerError> {
+    FfmpegRunner::new().extract_audio_waveform(input, bars)
+}
+
+fn sibling_ffprobe_binary(ffmpeg_bin: &Path) -> PathBuf {
+    if let Some(parent) = ffmpeg_bin.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let name = if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        };
+        parent.join(name)
+    } else {
+        PathBuf::from("ffprobe")
+    }
+}
+
+fn parse_ffmpeg_duration(stderr: &str) -> Option<f64> {
+    let idx = stderr.find("Duration:")?;
+    let rest = stderr[idx + "Duration:".len()..].trim_start();
+    let token = rest.split(',').next()?.trim();
+    let mut parts = token.split(':');
+    let hours: f64 = parts.next()?.parse().ok()?;
+    let mins: f64 = parts.next()?.parse().ok()?;
+    let secs: f64 = parts.next()?.parse().ok()?;
+    let total = hours * 3600.0 + mins * 60.0 + secs;
+    if total.is_finite() && total > 0.0 {
+        Some(total)
+    } else {
+        None
+    }
 }
 
 /// Compresses `input` video using the default `ffmpeg` binary on `PATH`.

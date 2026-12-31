@@ -98,6 +98,12 @@ pub enum ToolParams {
         width: u32,
         height: u32,
     },
+    ImageCrop {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
     ImageConvert {
         target: images::ImageFormatTarget,
     },
@@ -363,7 +369,16 @@ fn execute_builtin(
         ToolId::ImageCollage => images::create_collage(inputs, 2, 12, undo),
         ToolId::ImageCrop => {
             let input = require_first(inputs, "Crop")?;
-            images::crop_image(input, 0, 0, 512, 512, undo)
+            let (x, y, width, height) = match params {
+                ToolParams::ImageCrop {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => (*x, *y, *width, *height),
+                _ => (0, 0, 512, 512),
+            };
+            images::crop_image(input, x, y, width, height, undo)
         }
         ToolId::ImageQrDecode => {
             let input = require_first(inputs, "QR Decode")?;

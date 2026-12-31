@@ -6,6 +6,7 @@ mod icons;
 mod panels;
 mod radial;
 mod shelf;
+mod studio;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -28,9 +29,9 @@ use radial::{
 use rune::machine::{Attempt, Effects, Seq};
 use rune::{
     el, Align, App, AppSpec, ClipboardContent, Color, Cx, Display, DisplayEvent, DisplayTarget,
-    DoublePress, El, FileDialogOptions, Key, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput,
-    OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, ShortcutModifier,
-    TextEdit, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowBackdrop,
+    DoublePress, Drag, El, FileDialogOptions, Key, KeyEvent, KeyPolicy, OverlayHandle,
+    OverlayInput, OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, Pixels, ScreenEdge,
+    ShortcutModifier, TextEdit, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowBackdrop,
 };
 use rune_motion::{Animated, Spring};
 use runering_bridge::{
@@ -50,9 +51,14 @@ use runering_workers::{
     DEFAULT_GITHUB_REPO,
 };
 use shelf::{render_file_shelf_panel, FileShelfState, ShelfPanelAction};
+use studio::{
+    render_studio_panel, AudioTrimState, ImageCropState, StudioAction, StudioEvent, StudioState,
+    TimelineRange, VideoTrimState,
+};
 
 type EstimateInbox = Arc<Mutex<Vec<(u64, u8, Result<u64, String>)>>>;
 type ShortcutInbox = Arc<Mutex<Vec<(String, Result<ShortcutApplyResult, ShortcutError>)>>>;
+type StudioInbox = Arc<Mutex<Vec<StudioEvent>>>;
 
 /// A single radial option inside a nested tool sub-ring (click to execute immediately).
 #[derive(Clone, Debug)]
@@ -278,68 +284,6 @@ fn sub_ring_for_tool(
                 4,
                 ToolParams::VideoCompress { crf: 18 },
                 "CRF 18 · Visually lossless",
-            ),
-        ],
-        ToolId::VideoTrim | ToolId::AudioTrim => vec![
-            sub_ring_option(
-                "sub-trim-5",
-                "5s",
-                "trim",
-                tool,
-                1,
-                ToolParams::MediaTrim {
-                    start_secs: 0.0,
-                    duration_secs: 5.0,
-                },
-                "Trim first 5 seconds",
-            ),
-            sub_ring_option(
-                "sub-trim-10",
-                "10s",
-                "trim",
-                tool,
-                2,
-                ToolParams::MediaTrim {
-                    start_secs: 0.0,
-                    duration_secs: 10.0,
-                },
-                "Trim first 10 seconds",
-            ),
-            sub_ring_option(
-                "sub-trim-15",
-                "15s",
-                "trim",
-                tool,
-                3,
-                ToolParams::MediaTrim {
-                    start_secs: 0.0,
-                    duration_secs: 15.0,
-                },
-                "Trim first 15 seconds",
-            ),
-            sub_ring_option(
-                "sub-trim-30",
-                "30s",
-                "trim",
-                tool,
-                4,
-                ToolParams::MediaTrim {
-                    start_secs: 0.0,
-                    duration_secs: 30.0,
-                },
-                "Trim first 30 seconds",
-            ),
-            sub_ring_option(
-                "sub-trim-60",
-                "60s",
-                "trim",
-                tool,
-                5,
-                ToolParams::MediaTrim {
-                    start_secs: 0.0,
-                    duration_secs: 60.0,
-                },
-                "Trim first 60 seconds",
             ),
         ],
         ToolId::VideoChangeSpeed | ToolId::AudioChangeSpeed => vec![
@@ -583,6 +527,9 @@ struct AppState {
     shortcut_inbox: ShortcutInbox,
     slice_editor: SliceEditorState,
     tool_params: Option<ToolParamsState>,
+    studio: Option<StudioState>,
+    studio_seq: u64,
+    studio_inbox: StudioInbox,
     clipboard: ClipboardHistory,
     clipboard_watch_enabled: bool,
     next_clipboard_poll: f64,
@@ -762,6 +709,9 @@ impl Default for AppState {
             shortcut_inbox: Arc::new(Mutex::new(Vec::new())),
             slice_editor: SliceEditorState::default(),
             tool_params: None,
+            studio: None,
+            studio_seq: 0,
+            studio_inbox: Arc::default(),
             clipboard: load_initial_clipboard_history(persist_enabled),
             clipboard_watch_enabled: !headless,
             next_clipboard_poll: 0.0,
@@ -911,6 +861,10 @@ impl AppState {
             }
             ActivePanel::ToolParams => (436.0, 410.0),
             ActivePanel::AiPacks => (472.0, 440.0),
+            ActivePanel::Studio => self
+                .studio
+                .as_ref()
+                .map_or(studio::IMAGE_STUDIO_SIZE, StudioState::panel_size),
             ActivePanel::SliceEditor => {
                 let h = (345.0
                     + self
@@ -1023,6 +977,7 @@ impl AppState {
             self.shortcut_capture = ShortcutCaptureState::Idle;
             self.hovered_position = None;
             self.tool_params = None;
+            self.studio = None;
             self.set_active_panel(ActivePanel::None, tx);
         } else if self.active_sub_ring.is_some() {
             self.exit_sub_ring();
@@ -1484,6 +1439,408 @@ impl AppState {
         self.sync_overlay_size();
     }
 
+    fn open_image_crop_studio(&mut self, idx: usize, slice: SliceAction, tx: Option<&mut Tx>) {
+        let Some(input) = self.files.first().cloned() else {
+            self.toast_message = "Drop an image to crop".to_owned();
+            return;
+        };
+        self.studio_seq = self.studio_seq.saturating_add(1);
+        let seq = self.studio_seq;
+        self.studio = Some(StudioState::ImageCrop(ImageCropState::new(
+            seq,
+            input.clone(),
+            idx,
+            slice,
+        )));
+        self.set_active_panel(ActivePanel::Studio, tx);
+
+        let inbox = self.studio_inbox.clone();
+        let handles = self.handles.clone();
+        self.workers.submit(
+            move || {
+                let result =
+                    runering_workers::tools::images::decode_image_preview_rgba(&input, 580, 300)
+                        .map_err(|e| e.to_string());
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push(StudioEvent::ImagePreview { seq, result });
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_studio_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn open_video_trim_studio(&mut self, idx: usize, slice: SliceAction, tx: Option<&mut Tx>) {
+        let Some(input) = self.files.first().cloned() else {
+            self.toast_message = "Drop a video to trim".to_owned();
+            return;
+        };
+        self.studio_seq = self.studio_seq.saturating_add(1);
+        let seq = self.studio_seq;
+        self.studio = Some(StudioState::VideoTrim(VideoTrimState::new(
+            seq,
+            input.clone(),
+            idx,
+            slice,
+        )));
+        self.set_active_panel(ActivePanel::Studio, tx);
+
+        let inbox = self.studio_inbox.clone();
+        let handles = self.handles.clone();
+        self.workers.submit(
+            move || {
+                let duration = runering_workers::tools::media::probe_media_duration(&input)
+                    .map_err(|e| e.to_string());
+                let (first_frame, filmstrip) = match &duration {
+                    Ok(dur) => {
+                        let first = runering_workers::tools::media::extract_video_frame_rgba(
+                            &input, 0.0, 580, 240,
+                        )
+                        .ok();
+                        let strip = runering_workers::tools::media::extract_video_filmstrip(
+                            &input, *dur, 8,
+                        )
+                        .unwrap_or_default();
+                        (first, strip)
+                    }
+                    Err(_) => (None, Vec::new()),
+                };
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push(StudioEvent::VideoInit {
+                        seq,
+                        duration,
+                        first_frame,
+                        filmstrip,
+                    });
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_studio_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn open_audio_trim_studio(&mut self, idx: usize, slice: SliceAction, tx: Option<&mut Tx>) {
+        let Some(input) = self.files.first().cloned() else {
+            self.toast_message = "Drop an audio file to trim".to_owned();
+            return;
+        };
+        self.studio_seq = self.studio_seq.saturating_add(1);
+        let seq = self.studio_seq;
+        self.studio = Some(StudioState::AudioTrim(AudioTrimState::new(
+            seq,
+            input.clone(),
+            idx,
+            slice,
+        )));
+        self.set_active_panel(ActivePanel::Studio, tx);
+
+        let inbox = self.studio_inbox.clone();
+        let handles = self.handles.clone();
+        self.workers.submit(
+            move || {
+                let result = runering_workers::tools::media::extract_audio_waveform(&input, 72)
+                    .map_err(|e| e.to_string());
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push(StudioEvent::AudioWaveform { seq, result });
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_studio_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn request_video_frame(&mut self, ts: f64, force: bool) {
+        let now = self.now;
+        let Some(StudioState::VideoTrim(vt)) = &mut self.studio else {
+            return;
+        };
+        if vt.loading || vt.error.is_some() {
+            return;
+        }
+        if vt.frame_in_flight || (!force && (now - vt.last_frame_req_at) < 0.06) {
+            vt.pending_frame_ts = Some(ts);
+            return;
+        }
+        vt.pending_frame_ts = None;
+        vt.frame_in_flight = true;
+        vt.last_frame_req_at = now;
+        vt.frame_req_seq = vt.frame_req_seq.saturating_add(1);
+        let seq = vt.seq;
+        let frame_seq = vt.frame_req_seq;
+        let input = vt.input.clone();
+
+        let inbox = self.studio_inbox.clone();
+        let handles = self.handles.clone();
+        self.workers.submit(
+            move || {
+                let result =
+                    runering_workers::tools::media::extract_video_frame_rgba(&input, ts, 580, 240)
+                        .map_err(|e| e.to_string());
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push(StudioEvent::VideoFrame {
+                        seq,
+                        frame_seq,
+                        result,
+                    });
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, _tx| {
+                            state.drain_studio_results();
+                        });
+                    }
+                }
+                Ok(JobOutcome {
+                    summary: String::new(),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            |_, _| {},
+        );
+    }
+
+    fn handle_studio_crop_drag(&mut self, drag: &Drag) {
+        if let Some(StudioState::ImageCrop(crop)) = &mut self.studio {
+            crop.handle_drag(drag);
+        }
+    }
+
+    fn handle_studio_timeline_drag(&mut self, drag: &Drag) {
+        let mut requested_video_ts = None;
+        match &mut self.studio {
+            Some(StudioState::VideoTrim(vt)) => {
+                if let Some(ts) = vt.timeline.handle_drag(drag) {
+                    requested_video_ts = Some((ts, drag.phase == rune::Phase::Up));
+                }
+            }
+            Some(StudioState::AudioTrim(at)) => {
+                let _ = at.timeline.handle_drag(drag);
+            }
+            _ => {}
+        }
+        if let Some((ts, is_release)) = requested_video_ts {
+            self.request_video_frame(ts, is_release);
+        }
+    }
+
+    fn handle_studio_action(&mut self, action: StudioAction, tx: Option<&mut Tx>) {
+        match action {
+            StudioAction::SetAspect(aspect) => {
+                if let Some(StudioState::ImageCrop(crop)) = &mut self.studio {
+                    crop.set_aspect(aspect);
+                }
+            }
+            StudioAction::Cancel => {
+                self.studio = None;
+                self.set_active_panel(ActivePanel::None, tx);
+            }
+            StudioAction::Save => {
+                let Some(studio) = self.studio.take() else {
+                    return;
+                };
+                self.set_active_panel(ActivePanel::None, tx);
+                match studio {
+                    StudioState::ImageCrop(crop) => {
+                        let (x, y, width, height) =
+                            crop.crop.to_original_pixels(crop.orig_w, crop.orig_h);
+                        self.submit_slice_job(
+                            crop.slice_idx,
+                            crop.slice,
+                            ToolParams::ImageCrop {
+                                x,
+                                y,
+                                width,
+                                height,
+                            },
+                            None,
+                        );
+                    }
+                    StudioState::VideoTrim(vt) => {
+                        let start_secs = vt.timeline.in_secs.max(0.0) as f32;
+                        let duration_secs = vt.timeline.selected_duration().max(0.1) as f32;
+                        self.submit_slice_job(
+                            vt.slice_idx,
+                            vt.slice,
+                            ToolParams::MediaTrim {
+                                start_secs,
+                                duration_secs,
+                            },
+                            None,
+                        );
+                    }
+                    StudioState::AudioTrim(at) => {
+                        let start_secs = at.timeline.in_secs.max(0.0) as f32;
+                        let duration_secs = at.timeline.selected_duration().max(0.1) as f32;
+                        self.submit_slice_job(
+                            at.slice_idx,
+                            at.slice,
+                            ToolParams::MediaTrim {
+                                start_secs,
+                                duration_secs,
+                            },
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn drain_studio_results(&mut self) -> bool {
+        let events: Vec<StudioEvent> = match self.studio_inbox.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => return false,
+        };
+        if events.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let mut next_frame_ts = None;
+
+        for ev in events {
+            match ev {
+                StudioEvent::ImagePreview { seq, result } => {
+                    if let Some(StudioState::ImageCrop(crop)) = &mut self.studio {
+                        if crop.seq == seq {
+                            crop.loading = false;
+                            match result {
+                                Ok((orig_w, orig_h, preview_w, preview_h, rgba)) => {
+                                    crop.orig_w = orig_w;
+                                    crop.orig_h = orig_h;
+                                    crop.preview_w = preview_w;
+                                    crop.preview_h = preview_h;
+                                    crop.preview_pixels =
+                                        Some(Pixels::from_rgba(preview_w, preview_h, rgba));
+                                    crop.error = None;
+                                }
+                                Err(err) => {
+                                    crop.error = Some(err);
+                                }
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+                StudioEvent::VideoInit {
+                    seq,
+                    duration,
+                    first_frame,
+                    filmstrip,
+                } => {
+                    if let Some(StudioState::VideoTrim(vt)) = &mut self.studio {
+                        if vt.seq == seq {
+                            vt.loading = false;
+                            match duration {
+                                Ok(dur) => {
+                                    vt.timeline = TimelineRange::new(dur);
+                                    vt.error = None;
+                                    if let Some((fw, fh, rgba)) = first_frame {
+                                        vt.preview_w = fw;
+                                        vt.preview_h = fh;
+                                        vt.preview_pixels = Some(Pixels::from_rgba(fw, fh, rgba));
+                                    }
+                                    vt.filmstrip = filmstrip
+                                        .into_iter()
+                                        .map(|(tw, th, rgba)| Pixels::from_rgba(tw, th, rgba))
+                                        .collect();
+                                }
+                                Err(err) => {
+                                    vt.error = Some(err);
+                                }
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+                StudioEvent::VideoFrame {
+                    seq,
+                    frame_seq,
+                    result,
+                } => {
+                    if let Some(StudioState::VideoTrim(vt)) = &mut self.studio {
+                        if vt.seq == seq {
+                            if frame_seq >= vt.frame_req_seq {
+                                vt.frame_in_flight = false;
+                            }
+                            if let Ok((fw, fh, rgba)) = result {
+                                vt.preview_w = fw;
+                                vt.preview_h = fh;
+                                if let Some(px) = &vt.preview_pixels {
+                                    px.set(fw, fh, rgba);
+                                } else {
+                                    vt.preview_pixels = Some(Pixels::from_rgba(fw, fh, rgba));
+                                }
+                                changed = true;
+                            }
+                            if !vt.frame_in_flight {
+                                if let Some(ts) = vt.pending_frame_ts.take() {
+                                    next_frame_ts = Some(ts);
+                                }
+                            }
+                        }
+                    }
+                }
+                StudioEvent::AudioWaveform { seq, result } => {
+                    if let Some(StudioState::AudioTrim(at)) = &mut self.studio {
+                        if at.seq == seq {
+                            at.loading = false;
+                            match result {
+                                Ok((dur, peaks)) => {
+                                    at.timeline = TimelineRange::new(dur);
+                                    at.waveform = peaks;
+                                    at.error = None;
+                                }
+                                Err(err) => {
+                                    at.error = Some(err);
+                                }
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(ts) = next_frame_ts {
+            self.request_video_frame(ts, true);
+        }
+        changed
+    }
+
     fn cancel_dictation_silent(&mut self) {
         if let Some(d) = self.dictation.take() {
             let recorder = d.recorder;
@@ -1793,6 +2150,18 @@ impl AppState {
                     );
                     return;
                 }
+            }
+            SliceKind::BuiltIn(ToolId::ImageCrop) => {
+                self.open_image_crop_studio(idx, slice, tx);
+                return;
+            }
+            SliceKind::BuiltIn(ToolId::VideoTrim) => {
+                self.open_video_trim_studio(idx, slice, tx);
+                return;
+            }
+            SliceKind::BuiltIn(ToolId::AudioTrim) => {
+                self.open_audio_trim_studio(idx, slice, tx);
+                return;
             }
             SliceKind::BuiltIn(tool) => {
                 // Parameterized ring actions open as nested radial sub-rings (no modal dialog!).
@@ -2883,6 +3252,13 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.navigate_back_or_dismiss(Some(tx));
             true
         }
+        Key::Enter if s.active_panel == ActivePanel::Studio => {
+            if s.studio.as_ref().is_some_and(StudioState::can_save) {
+                s.handle_studio_action(StudioAction::Save, Some(tx));
+                return true;
+            }
+            false
+        }
         Key::Enter if s.active_panel == ActivePanel::ToolParams => {
             let is_rename = s
                 .tool_params
@@ -2897,7 +3273,7 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(ch) => {
             let typing_text_input = matches!(
                 s.active_panel,
-                ActivePanel::SliceEditor | ActivePanel::Settings
+                ActivePanel::SliceEditor | ActivePanel::Settings | ActivePanel::Studio
             ) || (s.active_panel == ActivePanel::ToolParams
                 && s.tool_params
                     .as_ref()
@@ -2967,6 +3343,9 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if s.drain_shortcut_results() {
+        changed = true;
+    }
+    if s.drain_studio_results() {
         changed = true;
     }
     if let Some((transcribing, finished)) = s
@@ -3259,6 +3638,30 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                 .center()
                 .fill(Color::TRANSPARENT)
                 .child(panel);
+        }
+        ActivePanel::Studio => {
+            if let Some(st) = &s.studio {
+                let panel = render_studio_panel(
+                    st,
+                    s.look,
+                    |state: &mut AppState, act, tx| {
+                        state.handle_studio_action(act, Some(tx));
+                    },
+                    |state: &mut AppState, drag, _tx| {
+                        state.handle_studio_crop_drag(drag);
+                    },
+                    |state: &mut AppState, drag, _tx| {
+                        state.handle_studio_timeline_drag(drag);
+                    },
+                );
+                return el()
+                    .key("runering-root")
+                    .w_full()
+                    .h_full()
+                    .center()
+                    .fill(Color::TRANSPARENT)
+                    .child(panel);
+            }
         }
         ActivePanel::None => {}
     }
@@ -5231,6 +5634,98 @@ mod tests {
             state.toast_message.contains("TinyASR Speech"),
             "unexpected toast: {}",
             state.toast_message
+        );
+    }
+
+    #[test]
+    fn mini_studios_open_dead_center_with_exact_sizes_and_escape_returns_to_ring() {
+        let dir = tempfile::tempdir().unwrap();
+        let img_path = dir.path().join("sample.png");
+        let vid_path = dir.path().join("clip.mp4");
+        let aud_path = dir.path().join("voice.mp3");
+        std::fs::write(&img_path, b"stub").unwrap();
+        std::fs::write(&vid_path, b"stub").unwrap();
+        std::fs::write(&aud_path, b"stub").unwrap();
+
+        let mut state = AppState::default();
+        // Even if the ring is anchored at BottomRight, studios must open dead-center.
+        state.config.position = ScreenPosition::BottomRight;
+
+        // 1. Images Ring -> Crop opens ImageCrop studio (640x480) centered.
+        state.summon_with(
+            SummonRequest {
+                paths: vec![img_path],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Images);
+        let crop_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageCrop))
+            .expect("Images Ring should include Crop");
+        state.trigger_slice(crop_idx, None);
+        assert_eq!(state.active_panel, ActivePanel::Studio);
+        assert!(matches!(state.studio, Some(StudioState::ImageCrop(_))));
+        assert_eq!(state.desired_overlay_size(), (640.0, 480.0));
+        assert_eq!(
+            state.desired_overlay_placement(),
+            overlay_placement_for(ScreenPosition::Center, (640.0, 480.0), None)
+        );
+
+        // Escape cancels smoothly back to the ring.
+        state.navigate_back_or_dismiss(None);
+        assert_eq!(state.active_panel, ActivePanel::None);
+        assert!(state.studio.is_none());
+
+        // 2. Video Ring -> Trim opens VideoTrim studio (640x480) centered.
+        state.summon_with(
+            SummonRequest {
+                paths: vec![vid_path],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Video);
+        let vtrim_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| s.kind == SliceKind::BuiltIn(ToolId::VideoTrim))
+            .expect("Video Ring should include Trim");
+        state.trigger_slice(vtrim_idx, None);
+        assert_eq!(state.active_panel, ActivePanel::Studio);
+        assert!(matches!(state.studio, Some(StudioState::VideoTrim(_))));
+        assert_eq!(state.desired_overlay_size(), (640.0, 480.0));
+        assert_eq!(
+            state.desired_overlay_placement(),
+            overlay_placement_for(ScreenPosition::Center, (640.0, 480.0), None)
+        );
+
+        state.navigate_back_or_dismiss(None);
+        assert_eq!(state.active_panel, ActivePanel::None);
+
+        // 3. Audio Ring -> Trim opens AudioTrim studio (560x260) centered.
+        state.summon_with(
+            SummonRequest {
+                paths: vec![aud_path],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Audio);
+        let atrim_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| s.kind == SliceKind::BuiltIn(ToolId::AudioTrim))
+            .expect("Audio Ring should include Trim");
+        state.trigger_slice(atrim_idx, None);
+        assert_eq!(state.active_panel, ActivePanel::Studio);
+        assert!(matches!(state.studio, Some(StudioState::AudioTrim(_))));
+        assert_eq!(state.desired_overlay_size(), (560.0, 260.0));
+        assert_eq!(
+            state.desired_overlay_placement(),
+            overlay_placement_for(ScreenPosition::Center, (560.0, 260.0), None)
         );
     }
 }

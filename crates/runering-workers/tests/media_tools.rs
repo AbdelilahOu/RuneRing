@@ -5,8 +5,10 @@ use std::process::Command;
 use tempfile::tempdir;
 
 use runering_workers::tools::media::{
-    change_media_speed, compress_video, convert_audio, crop_video, extract_audio, join_media_clips,
-    remove_audio, save_video_frames, trim_media, video_to_gif, AudioFormat, FfmpegRunner,
+    change_media_speed, compress_video, convert_audio, crop_video, extract_audio,
+    extract_audio_waveform, extract_video_filmstrip, extract_video_frame_rgba, join_media_clips,
+    probe_media_duration, remove_audio, save_video_frames, trim_media, video_to_gif, AudioFormat,
+    FfmpegRunner,
 };
 use runering_workers::{UndoStore, WorkerError};
 
@@ -365,4 +367,67 @@ fn end_to_end_extra_video_tools_and_undo() {
 
     assert!(clip1.exists());
     assert!(clip2.exists());
+}
+
+#[test]
+fn probe_duration_video_frame_filmstrip_and_audio_waveform_work_end_to_end() {
+    if !FfmpegRunner::new().is_available() {
+        eprintln!("skipping studio media worker test: ffmpeg not found on PATH");
+        return;
+    }
+
+    let dir = tempdir().unwrap();
+    let clip = dir.path().join("studio_clip.mp4");
+    let tone = dir.path().join("studio_tone.wav");
+    generate_test_video(&clip);
+    generate_test_wav(&tone);
+
+    // 1. probe_media_duration on both video & audio
+    let video_dur = probe_media_duration(&clip).unwrap();
+    assert!(
+        (0.7..=1.5).contains(&video_dur),
+        "expected ~1.0s video duration, got {video_dur}"
+    );
+    let audio_dur = probe_media_duration(&tone).unwrap();
+    assert!(
+        (0.7..=1.5).contains(&audio_dur),
+        "expected ~1.0s audio duration, got {audio_dur}"
+    );
+
+    // 2. extract_video_frame_rgba respects bounds and returns valid RGBA8 bytes
+    let (fw, fh, rgba) = extract_video_frame_rgba(&clip, 0.35, 120, 90).unwrap();
+    assert!(fw > 0 && fw <= 120, "frame width {fw} out of bounds");
+    assert!(fh > 0 && fh <= 90, "frame height {fh} out of bounds");
+    assert_eq!(rgba.len(), (fw as usize) * (fh as usize) * 4);
+
+    // Seeking right at the very end should gracefully fall back to the final frame.
+    let (ew, eh, end_rgba) = extract_video_frame_rgba(&clip, video_dur, 120, 90).unwrap();
+    assert!(ew > 0 && eh > 0);
+    assert_eq!(end_rgba.len(), (ew as usize) * (eh as usize) * 4);
+
+    // 3. extract_video_filmstrip returns requested thumbnail count
+    let strip = extract_video_filmstrip(&clip, video_dur, 4).unwrap();
+    assert_eq!(strip.len(), 4);
+    for (tw, th, bytes) in strip {
+        assert!(tw > 0 && th > 0);
+        assert_eq!(bytes.len(), (tw as usize) * (th as usize) * 4);
+    }
+
+    // 4. extract_audio_waveform returns duration and normalized RMS peaks in [0.0, 1.0]
+    let (wf_dur, peaks) = extract_audio_waveform(&tone, 48).unwrap();
+    assert!(
+        (0.7..=1.5).contains(&wf_dur),
+        "unexpected waveform dur {wf_dur}"
+    );
+    assert_eq!(peaks.len(), 48);
+    assert!(
+        peaks
+            .iter()
+            .all(|p| p.is_finite() && *p >= 0.0 && *p <= 1.0),
+        "peaks must be normalized in [0, 1]"
+    );
+    assert!(
+        peaks.iter().any(|p| *p > 0.5),
+        "sine wave should produce strong normalized peaks"
+    );
 }

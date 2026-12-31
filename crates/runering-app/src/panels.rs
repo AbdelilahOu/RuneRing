@@ -39,6 +39,7 @@ pub enum ActivePanel {
     Shelf,
     ToolParams,
     AiPacks,
+    Studio,
 }
 
 /// UI status for an individual local AI model pack.
@@ -2288,7 +2289,10 @@ pub fn render_tool_params_panel<S: 'static>(
                 .child(input_box)
         }
 
-        ToolParams::Default | ToolParams::FileDest { .. } | ToolParams::Transcribe { .. } => col()
+        ToolParams::Default
+        | ToolParams::ImageCrop { .. }
+        | ToolParams::FileDest { .. }
+        | ToolParams::Transcribe { .. } => col()
             .w_full()
             .child(text("Ready to execute").font(body()).color(LABEL_SECONDARY)),
     };
