@@ -47,6 +47,7 @@ pub enum ToolId {
     AudioConvert,
     AudioTrim,
     AudioChangeSpeed,
+    AudioTranscribe,
     // Files Ring
     FileMove,
     FileCopy,
@@ -60,6 +61,7 @@ pub enum ToolId {
     StarterClipboard,
     StarterScreenshot,
     StarterColorPicker,
+    StarterDictate,
     StarterSettings,
 }
 
@@ -223,6 +225,13 @@ impl RingsConfig {
                     builtin_slice("vid-audio", "Audio", "audio", ToolId::VideoExtractAudio, 4),
                     builtin_slice("vid-speed", "Speed", "speed", ToolId::VideoChangeSpeed, 5),
                     builtin_slice("vid-mute", "Mute", "mute", ToolId::VideoRemoveAudio, 6),
+                    builtin_slice(
+                        "vid-transcribe",
+                        "Transcribe",
+                        "captions",
+                        ToolId::AudioTranscribe,
+                        7,
+                    ),
                 ],
             },
             RingDefinition {
@@ -238,6 +247,13 @@ impl RingsConfig {
                         "copy-path",
                         ToolId::FileCopyPath,
                         4,
+                    ),
+                    builtin_slice(
+                        "aud-transcribe",
+                        "Transcribe",
+                        "captions",
+                        ToolId::AudioTranscribe,
+                        5,
                     ),
                 ],
             },
@@ -323,11 +339,18 @@ impl RingsConfig {
                         3,
                     ),
                     builtin_slice(
+                        "starter-dictate",
+                        "Dictate",
+                        "mic",
+                        ToolId::StarterDictate,
+                        4,
+                    ),
+                    builtin_slice(
                         "starter-settings",
                         "Settings",
                         "settings",
                         ToolId::StarterSettings,
-                        4,
+                        5,
                     ),
                 ],
             },

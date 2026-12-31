@@ -167,7 +167,13 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke_with([[9.0, 2.8], [9.0, 15.2]], false, thin, LineCap::Round, muted),
+            .stroke_with(
+                [[9.0, 2.8], [9.0, 15.2]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            ),
         // Diagonal expand arrows (Resize)
         "resize" => s
             .stroke_with(
@@ -218,10 +224,34 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke_with([[9.0, 3.4], [9.0, 14.6]], false, thin, LineCap::Round, muted)
-            .stroke_with([[7.0, 6.2], [11.0, 6.2]], false, thin, LineCap::Round, color)
-            .stroke_with([[7.0, 9.2], [11.0, 9.2]], false, thin, LineCap::Round, color)
-            .stroke_with([[7.0, 12.2], [11.0, 12.2]], false, thin, LineCap::Round, color),
+            .stroke_with(
+                [[9.0, 3.4], [9.0, 14.6]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[7.0, 6.2], [11.0, 6.2]],
+                false,
+                thin,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[7.0, 9.2], [11.0, 9.2]],
+                false,
+                thin,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[7.0, 12.2], [11.0, 12.2]],
+                false,
+                thin,
+                LineCap::Round,
+                color,
+            ),
         // Forward slashes + path dot (Copy Path)
         "copy-path" => s
             .stroke_with([[3.2, 14.2], [7.6, 3.8]], false, w, LineCap::Round, color)
@@ -242,7 +272,13 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke_with([[10.5, 5.2], [12.8, 7.5]], false, thin, LineCap::Round, muted),
+            .stroke_with(
+                [[10.5, 5.2], [12.8, 7.5]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            ),
         // Rightward arrow into destination bar (Move)
         "move" => s
             .stroke_with([[2.8, 9.0], [13.2, 9.0]], false, w, LineCap::Round, color)
@@ -253,7 +289,13 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke_with([[15.4, 4.5], [15.4, 13.5]], false, thin, LineCap::Round, muted),
+            .stroke_with(
+                [[15.4, 4.5], [15.4, 13.5]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            ),
         // Overlapping rounded sheets (Copy)
         "copy" => s
             .stroke_with(
@@ -280,13 +322,43 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 color,
             )
             .rounded_rect([6.5, 2.4, 5.0, 2.8], 1.0, color)
-            .stroke_with([[6.8, 8.8], [11.2, 8.8]], false, thin, LineCap::Round, muted)
-            .stroke_with([[6.8, 11.8], [10.0, 11.8]], false, thin, LineCap::Round, muted),
+            .stroke_with(
+                [[6.8, 8.8], [11.2, 8.8]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[6.8, 11.8], [10.0, 11.8]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            ),
         // Viewfinder reticle + lens (Screenshot)
         "screenshot" => s
-            .stroke_with([[2.8, 6.2], [2.8, 2.8], [6.2, 2.8]], false, w, LineCap::Round, color)
-            .stroke_with([[11.8, 2.8], [15.2, 2.8], [15.2, 6.2]], false, w, LineCap::Round, color)
-            .stroke_with([[2.8, 11.8], [2.8, 15.2], [6.2, 15.2]], false, w, LineCap::Round, color)
+            .stroke_with(
+                [[2.8, 6.2], [2.8, 2.8], [6.2, 2.8]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[11.8, 2.8], [15.2, 2.8], [15.2, 6.2]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[2.8, 11.8], [2.8, 15.2], [6.2, 15.2]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            )
             .stroke_with(
                 [[11.8, 15.2], [15.2, 15.2], [15.2, 11.8]],
                 false,
@@ -303,9 +375,21 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
             .rounded_rect([2.6, 12.4, 3.0, 3.0], 1.5, muted),
         // Clean sliders / dial (Settings)
         "settings" => s
-            .stroke_with([[3.0, 5.5], [15.0, 5.5]], false, thin, LineCap::Round, muted)
+            .stroke_with(
+                [[3.0, 5.5], [15.0, 5.5]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
             .rounded_rect([10.0, 3.6, 3.8, 3.8], 1.9, color)
-            .stroke_with([[3.0, 12.5], [15.0, 12.5]], false, thin, LineCap::Round, muted)
+            .stroke_with(
+                [[3.0, 12.5], [15.0, 12.5]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
             .rounded_rect([4.2, 10.6, 3.8, 3.8], 1.9, color),
         // Two documents joining with arrow (PDF Merge)
         "pdf-merge" => s
@@ -340,7 +424,13 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke_with([[9.0, 2.2], [9.0, 15.8]], false, thin, LineCap::Round, muted),
+            .stroke_with(
+                [[9.0, 2.2], [9.0, 15.8]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            ),
         // Landscape photo frame (PDF to Images)
         "pdf-images" => s
             .stroke_with(
@@ -373,9 +463,27 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 muted,
             )
-            .stroke_with([[6.0, 6.2], [12.0, 6.2]], false, thin, LineCap::Round, color)
-            .stroke_with([[6.0, 9.2], [12.0, 9.2]], false, thin, LineCap::Round, color)
-            .stroke_with([[6.0, 12.2], [9.8, 12.2]], false, thin, LineCap::Round, color),
+            .stroke_with(
+                [[6.0, 6.2], [12.0, 6.2]],
+                false,
+                thin,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[6.0, 9.2], [12.0, 9.2]],
+                false,
+                thin,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[6.0, 12.2], [9.8, 12.2]],
+                false,
+                thin,
+                LineCap::Round,
+                color,
+            ),
         // Padlock (PDF Protect)
         "pdf-protect" => s
             .stroke_with(
@@ -397,8 +505,20 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
         "trim" => s
             .stroke_with([[3.2, 4.0], [3.2, 14.0]], false, w, LineCap::Round, color)
             .stroke_with([[14.8, 4.0], [14.8, 14.0]], false, w, LineCap::Round, color)
-            .stroke_with([[3.2, 6.2], [14.8, 6.2]], false, thin, LineCap::Round, muted)
-            .stroke_with([[3.2, 11.8], [14.8, 11.8]], false, thin, LineCap::Round, muted)
+            .stroke_with(
+                [[3.2, 6.2], [14.8, 6.2]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[3.2, 11.8], [14.8, 11.8]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
             .stroke_with([[9.0, 2.5], [9.0, 15.5]], false, w, LineCap::Round, color),
         // Film frame with play triangle (To GIF)
         "gif" => s
@@ -425,7 +545,14 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
         // Speaker with mute slash (Mute / Remove Audio)
         "mute" => s
             .stroke_with(
-                [[3.0, 7.0], [6.0, 7.0], [9.5, 4.0], [9.5, 14.0], [6.0, 11.0], [3.0, 11.0]],
+                [
+                    [3.0, 7.0],
+                    [6.0, 7.0],
+                    [9.5, 4.0],
+                    [9.5, 14.0],
+                    [6.0, 11.0],
+                    [3.0, 11.0],
+                ],
                 true,
                 thin,
                 LineCap::Round,
@@ -471,7 +598,16 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
         "info" => s
             .rounded_rect([2.8, 2.8, 12.4, 12.4], 6.2, color.alpha(0.18))
             .stroke_with(
-                [[9.0, 2.8], [13.4, 4.6], [15.2, 9.0], [13.4, 13.4], [9.0, 15.2], [4.6, 13.4], [2.8, 9.0], [4.6, 4.6]],
+                [
+                    [9.0, 2.8],
+                    [13.4, 4.6],
+                    [15.2, 9.0],
+                    [13.4, 13.4],
+                    [9.0, 15.2],
+                    [4.6, 13.4],
+                    [2.8, 9.0],
+                    [4.6, 4.6],
+                ],
                 true,
                 thin,
                 LineCap::Round,
@@ -555,10 +691,34 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
         ),
         // Subject cutout brackets + person silhouette (Remove BG)
         "cutout" => s
-            .stroke_with([[2.6, 5.8], [2.6, 2.6], [5.8, 2.6]], false, thin, LineCap::Round, muted)
-            .stroke_with([[12.2, 2.6], [15.4, 2.6], [15.4, 5.8]], false, thin, LineCap::Round, muted)
-            .stroke_with([[2.6, 12.2], [2.6, 15.4], [5.8, 15.4]], false, thin, LineCap::Round, muted)
-            .stroke_with([[12.2, 15.4], [15.4, 15.4], [15.4, 12.2]], false, thin, LineCap::Round, muted)
+            .stroke_with(
+                [[2.6, 5.8], [2.6, 2.6], [5.8, 2.6]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[12.2, 2.6], [15.4, 2.6], [15.4, 5.8]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[2.6, 12.2], [2.6, 15.4], [5.8, 15.4]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[12.2, 15.4], [15.4, 15.4], [15.4, 12.2]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
             .rounded_rect([7.0, 4.8, 4.0, 4.0], 2.0, color)
             .stroke_with(
                 [[5.0, 13.8], [6.4, 10.8], [11.6, 10.8], [13.0, 13.8]],
@@ -583,21 +743,69 @@ pub fn slice_icon_shape(icon_name: &str, color: Color) -> Shape {
                 LineCap::Round,
                 color,
             )
-            .stroke_with([[6.4, 9.0], [8.3, 10.9], [11.8, 7.2]], false, w, LineCap::Round, color),
+            .stroke_with(
+                [[6.4, 9.0], [8.3, 10.9], [11.8, 7.2]],
+                false,
+                w,
+                LineCap::Round,
+                color,
+            ),
         // Scan viewfinder + text lines (OCR)
         "ocr" => s
-            .stroke_with([[2.6, 6.0], [2.6, 2.6], [6.0, 2.6]], false, thin, LineCap::Round, muted)
-            .stroke_with([[12.0, 2.6], [15.4, 2.6], [15.4, 6.0]], false, thin, LineCap::Round, muted)
-            .stroke_with([[2.6, 12.0], [2.6, 15.4], [6.0, 15.4]], false, thin, LineCap::Round, muted)
-            .stroke_with([[12.0, 15.4], [15.4, 15.4], [15.4, 12.0]], false, thin, LineCap::Round, muted)
-            .stroke_with([[5.6, 6.8], [12.4, 6.8]], false, thin, LineCap::Round, color)
-            .stroke_with([[5.6, 11.2], [10.6, 11.2]], false, thin, LineCap::Round, color)
+            .stroke_with(
+                [[2.6, 6.0], [2.6, 2.6], [6.0, 2.6]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[12.0, 2.6], [15.4, 2.6], [15.4, 6.0]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[2.6, 12.0], [2.6, 15.4], [6.0, 15.4]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[12.0, 15.4], [15.4, 15.4], [15.4, 12.0]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            )
+            .stroke_with(
+                [[5.6, 6.8], [12.4, 6.8]],
+                false,
+                thin,
+                LineCap::Round,
+                color,
+            )
+            .stroke_with(
+                [[5.6, 11.2], [10.6, 11.2]],
+                false,
+                thin,
+                LineCap::Round,
+                color,
+            )
             .stroke_with([[3.4, 9.0], [14.6, 9.0]], false, 1.2, LineCap::Round, muted),
         // Fallback clean geometric dot-burst
         _ => s
             .rounded_rect([6.2, 6.2, 5.6, 5.6], 2.8, color)
             .stroke_with([[9.0, 2.4], [9.0, 4.4]], false, thin, LineCap::Round, muted)
-            .stroke_with([[9.0, 13.6], [9.0, 15.6]], false, thin, LineCap::Round, muted),
+            .stroke_with(
+                [[9.0, 13.6], [9.0, 15.6]],
+                false,
+                thin,
+                LineCap::Round,
+                muted,
+            ),
     }
 }
 
@@ -697,11 +905,29 @@ fn rounded_sector_polygon(
 
     let mut pts = Vec::with_capacity(arc_steps * 2 + 28);
     // 1. Outer-left corner fillet: left radial edge normal -> outer arc
-    push_fillet_arc(&mut pts, c_out_l[0], c_out_l[1], cr, a0 - FRAC_PI_2, a_out_l, 6);
+    push_fillet_arc(
+        &mut pts,
+        c_out_l[0],
+        c_out_l[1],
+        cr,
+        a0 - FRAC_PI_2,
+        a_out_l,
+        6,
+    );
     // 2. Outer circular arc
-    push_fillet_arc(&mut pts, center[0], center[1], r_out, a_out_l, a_out_r, arc_steps);
+    push_fillet_arc(
+        &mut pts, center[0], center[1], r_out, a_out_l, a_out_r, arc_steps,
+    );
     // 3. Outer-right corner fillet: outer arc -> right radial edge normal
-    push_fillet_arc(&mut pts, c_out_r[0], c_out_r[1], cr, a_out_r, a1 + FRAC_PI_2, 6);
+    push_fillet_arc(
+        &mut pts,
+        c_out_r[0],
+        c_out_r[1],
+        cr,
+        a_out_r,
+        a1 + FRAC_PI_2,
+        6,
+    );
     // 4. Inner-right corner fillet: right radial edge normal -> inner arc
     push_fillet_arc(
         &mut pts,
@@ -713,7 +939,15 @@ fn rounded_sector_polygon(
         6,
     );
     // 5. Inner circular arc (reversed)
-    push_fillet_arc(&mut pts, center[0], center[1], r_in, a_in_r, a_in_l, (arc_steps / 2).max(6));
+    push_fillet_arc(
+        &mut pts,
+        center[0],
+        center[1],
+        r_in,
+        a_in_r,
+        a_in_l,
+        (arc_steps / 2).max(6),
+    );
     // 6. Inner-left corner fillet: inner arc -> left radial edge normal
     push_fillet_arc(
         &mut pts,
@@ -746,16 +980,8 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
     let hub_r = (geo.inner_radius - 3.2 * p.bloom).max(4.0);
     let petal_in = geo.inner_radius + 3.0 * p.bloom;
     let petal_out = geo.outer_radius;
-    let gap_px = if n >= 7 {
-        5.0 * p.bloom
-    } else {
-        6.5 * p.bloom
-    };
-    let corner_r = if n >= 7 {
-        7.0 * p.bloom
-    } else {
-        9.5 * p.bloom
-    };
+    let gap_px = if n >= 7 { 5.0 * p.bloom } else { 6.5 * p.bloom };
+    let corner_r = if n >= 7 { 7.0 * p.bloom } else { 9.5 * p.bloom };
 
     let mut shape = Shape::new();
 
@@ -783,7 +1009,10 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                     p_in,
                     [
                         (0.0, Color::srgb(0x262629).alpha(mat_alpha)),
-                        (1.0, Color::srgb(0x19191C).alpha((mat_alpha + 0.03).min(0.96))),
+                        (
+                            1.0,
+                            Color::srgb(0x19191C).alpha((mat_alpha + 0.03).min(0.96)),
+                        ),
                     ],
                 );
                 shape = shape.fill_path_gradient_with(&petal_path, FillRule::EvenOdd, base_grad);
@@ -931,7 +1160,11 @@ pub fn build_ring_shape(p: &RadialRenderParams<'_>) -> Shape {
                 shape = shape.stroke_with(
                     petal,
                     true,
-                    if is_hovered || drop_active { 1.75 } else { 1.05 },
+                    if is_hovered || drop_active {
+                        1.75
+                    } else {
+                        1.05
+                    },
                     LineCap::Round,
                     rim_color,
                 );
@@ -1366,9 +1599,7 @@ fn build_toast_pill<S: 'static>(
                 .center()
                 .radius(RADIUS_PILL)
                 .fill(accent)
-                .on_press(move |s: &mut S, tx: &mut Tx| {
-                    on_toast(s, ToastAction::Undo(undo_id), tx)
-                })
+                .on_press(move |s: &mut S, tx: &mut Tx| on_toast(s, ToastAction::Undo(undo_id), tx))
                 .child(text("Undo").font(badge()).color(on_accent_label(accent))),
         );
     }

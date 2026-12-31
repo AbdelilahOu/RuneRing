@@ -109,7 +109,10 @@ fn format_download_progress(downloaded: u64, total: Option<u64>) -> (String, f32
                 frac,
             )
         }
-        _ if downloaded > 0 => (format!("{} downloaded…", format_byte_size(downloaded)), 0.35),
+        _ if downloaded > 0 => (
+            format!("{} downloaded…", format_byte_size(downloaded)),
+            0.35,
+        ),
         _ => ("Connecting…".to_owned(), 0.08),
     }
 }
@@ -124,12 +127,7 @@ fn render_progress_bar(key: &str, fraction: f32, accent: Color) -> El {
         .h(5.0)
         .radius(3.0)
         .fill(SEGMENT_TRACK_BG)
-        .child(
-            el().h_full()
-                .grow(fill_grow)
-                .radius(3.0)
-                .fill(accent),
-        );
+        .child(el().h_full().grow(fill_grow).radius(3.0).fill(accent));
     if rem_grow > 0.0 {
         track = track.child(el().h_full().grow(rem_grow));
     }
@@ -756,7 +754,9 @@ pub fn position_selector_shape(
     for (pos, sx, sy) in corners {
         let active = selected == pos;
         let is_hov = hovered == Some(pos);
-        let pts = corner_tile_polygon(cx, cy, half_w, half_h, half_gap, cutout_r, 10.0, 5.0, sx, sy);
+        let pts = corner_tile_polygon(
+            cx, cy, half_w, half_h, half_gap, cutout_r, 10.0, 5.0, sx, sy,
+        );
 
         let fill = if active {
             active_segment_fill(accent)
@@ -816,7 +816,15 @@ pub fn position_selector_shape(
     };
 
     let mut circle_pts = Vec::with_capacity(33);
-    push_arc(&mut circle_pts, cx, cy, center_r, 0.0, std::f32::consts::TAU, 32);
+    push_arc(
+        &mut circle_pts,
+        cx,
+        cy,
+        center_r,
+        0.0,
+        std::f32::consts::TAU,
+        32,
+    );
     let circle_path = push_closed_poly(Path::new(), &circle_pts);
     shape = shape
         .fill_path_with(&circle_path, FillRule::NonZero, center_fill)
@@ -852,24 +860,25 @@ fn build_position_selector<S: 'static>(
     let half_h = POS_SELECTOR_H * 0.5;
     let center_hit = 36.0;
 
-    let make_zone = |key: &'static str, pos: ScreenPosition, x: f32, y: f32, w: f32, h: f32, r: f32| {
-        el().key(key)
-            .role("button")
-            .label(pos.name())
-            .absolute(x, y)
-            .size(w, h)
-            .radius(r)
-            .on_hover_change(move |s: &mut S, over, tx| {
-                on_action(
-                    s,
-                    SettingsPanelAction::HoverPosition(over.then_some(pos)),
-                    tx,
-                );
-            })
-            .on_press(move |s: &mut S, tx: &mut Tx| {
-                on_action(s, SettingsPanelAction::SetPosition(pos), tx)
-            })
-    };
+    let make_zone =
+        |key: &'static str, pos: ScreenPosition, x: f32, y: f32, w: f32, h: f32, r: f32| {
+            el().key(key)
+                .role("button")
+                .label(pos.name())
+                .absolute(x, y)
+                .size(w, h)
+                .radius(r)
+                .on_hover_change(move |s: &mut S, over, tx| {
+                    on_action(
+                        s,
+                        SettingsPanelAction::HoverPosition(over.then_some(pos)),
+                        tx,
+                    );
+                })
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    on_action(s, SettingsPanelAction::SetPosition(pos), tx)
+                })
+        };
 
     el().key("settings-position-visual")
         .size(POS_SELECTOR_W, POS_SELECTOR_H)
@@ -882,10 +891,42 @@ fn build_position_selector<S: 'static>(
                 .absolute(0.0, 0.0)
                 .size(POS_SELECTOR_W, POS_SELECTOR_H),
         )
-        .child(make_zone("pos-opt-top-left", ScreenPosition::TopLeft, 0.0, 0.0, half_w, half_h, 10.0))
-        .child(make_zone("pos-opt-top-right", ScreenPosition::TopRight, half_w, 0.0, half_w, half_h, 10.0))
-        .child(make_zone("pos-opt-bottom-left", ScreenPosition::BottomLeft, 0.0, half_h, half_w, half_h, 10.0))
-        .child(make_zone("pos-opt-bottom-right", ScreenPosition::BottomRight, half_w, half_h, half_w, half_h, 10.0))
+        .child(make_zone(
+            "pos-opt-top-left",
+            ScreenPosition::TopLeft,
+            0.0,
+            0.0,
+            half_w,
+            half_h,
+            10.0,
+        ))
+        .child(make_zone(
+            "pos-opt-top-right",
+            ScreenPosition::TopRight,
+            half_w,
+            0.0,
+            half_w,
+            half_h,
+            10.0,
+        ))
+        .child(make_zone(
+            "pos-opt-bottom-left",
+            ScreenPosition::BottomLeft,
+            0.0,
+            half_h,
+            half_w,
+            half_h,
+            10.0,
+        ))
+        .child(make_zone(
+            "pos-opt-bottom-right",
+            ScreenPosition::BottomRight,
+            half_w,
+            half_h,
+            half_w,
+            half_h,
+            10.0,
+        ))
         // Center circular hit zone layered on top of the 4 quadrants
         .child(make_zone(
             "pos-opt-center",
@@ -922,7 +963,11 @@ pub fn runering_app_icon_shape(size: f32) -> Shape {
     let gap = 0.075_f32;
     let quadrants = [
         // Top-left (highlighted Apple/Cap blue)
-        (std::f32::consts::PI, std::f32::consts::PI + FRAC_PI_2, Color::srgb(0x0A84FF)),
+        (
+            std::f32::consts::PI,
+            std::f32::consts::PI + FRAC_PI_2,
+            Color::srgb(0x0A84FF),
+        ),
         // Top-right (cool light grey)
         (-FRAC_PI_2, 0.0, Color::srgb(0xD5DCE6)),
         // Bottom-right (cool light grey)
@@ -941,7 +986,15 @@ pub fn runering_app_icon_shape(size: f32) -> Shape {
 
     // Center white circle with subtle grey border
     let mut hub_pts = Vec::with_capacity(25);
-    push_arc(&mut hub_pts, cx, cy, size * 0.115, 0.0, std::f32::consts::TAU, 24);
+    push_arc(
+        &mut hub_pts,
+        cx,
+        cy,
+        size * 0.115,
+        0.0,
+        std::f32::consts::TAU,
+        24,
+    );
     let hub_path = push_closed_poly(Path::new(), &hub_pts);
     shape = shape
         .fill_path_with(&hub_path, FillRule::NonZero, Color::WHITE)
@@ -1005,11 +1058,7 @@ pub fn render_settings_panel<S: 'static>(
     let mut nav_col = col().key("settings-sidebar-nav").w_full().gap(3.0);
     for tab in SettingsTab::ALL {
         let active = active_tab == tab;
-        let icon_color = if active {
-            accent
-        } else {
-            LABEL_SECONDARY
-        };
+        let icon_color = if active { accent } else { LABEL_SECONDARY };
         let mut nav_item = row()
             .key(format!(
                 "settings-tab-{}",
@@ -1130,9 +1179,7 @@ pub fn render_settings_panel<S: 'static>(
                     ("Press keys · Esc cancel".to_owned(), accent)
                 }
                 ShortcutCaptureState::Applying => ("Applying…".to_owned(), accent),
-                ShortcutCaptureState::Saved { note } => {
-                    (truncate_preview(note, 24), SYSTEM_GREEN)
-                }
+                ShortcutCaptureState::Saved { note } => (truncate_preview(note, 24), SYSTEM_GREEN),
                 ShortcutCaptureState::Conflict(_) => {
                     ("Previous shortcut kept".to_owned(), LABEL_SECONDARY)
                 }
@@ -1186,8 +1233,7 @@ pub fn render_settings_panel<S: 'static>(
                                     .child(text(cap.as_str()).font(badge()).color(LABEL_PRIMARY)),
                             );
                         }
-                        recorder_btn =
-                            recorder_btn.child(text("…").font(badge()).color(accent));
+                        recorder_btn = recorder_btn.child(text("…").font(badge()).color(accent));
                     }
                 }
                 ShortcutCaptureState::Applying => {
@@ -2242,7 +2288,7 @@ pub fn render_tool_params_panel<S: 'static>(
                 .child(input_box)
         }
 
-        ToolParams::Default | ToolParams::FileDest { .. } => col()
+        ToolParams::Default | ToolParams::FileDest { .. } | ToolParams::Transcribe { .. } => col()
             .w_full()
             .child(text("Ready to execute").font(body()).color(LABEL_SECONDARY)),
     };
@@ -2733,6 +2779,7 @@ fn ai_pack_icon(id: AiPackId) -> &'static str {
         AiPackId::BackgroundRemoval => "cutout",
         AiPackId::PdfOcr => "ocr",
         AiPackId::ShareSafelyPii => "shield",
+        AiPackId::TinyAsrSpeech => "mic",
     }
 }
 
@@ -2741,6 +2788,7 @@ fn ai_pack_slug(id: AiPackId) -> &'static str {
         AiPackId::BackgroundRemoval => "rmbg",
         AiPackId::PdfOcr => "ocr",
         AiPackId::ShareSafelyPii => "pii",
+        AiPackId::TinyAsrSpeech => "tinyasr",
     }
 }
 
@@ -2749,6 +2797,7 @@ fn ai_pack_description(id: AiPackId) -> &'static str {
         AiPackId::BackgroundRemoval => "Cutout subjects to transparent PNG",
         AiPackId::PdfOcr => "Extract text from PDFs & images",
         AiPackId::ShareSafelyPii => "Auto-blur faces, emails & secrets",
+        AiPackId::TinyAsrSpeech => "Offline transcription & live dictation",
     }
 }
 
@@ -2759,7 +2808,7 @@ fn render_ai_packs_list<S: 'static>(
     accent: Color,
     on_action: impl Fn(&mut S, AiPacksPanelAction) + Copy + 'static,
 ) -> El {
-    let mut list = col().key("ai-packs-list").w_full().gap(8.0);
+    let mut list = col().key("ai-packs-list").w_full().gap(6.0);
 
     for spec in AiPackRegistry::catalog() {
         let id = spec.id;
@@ -2771,7 +2820,11 @@ fn render_ai_packs_list<S: 'static>(
         let (status_label, status_color, status_fill, status_border, progress_frac) = match &status
         {
             AiPackUiStatus::Idle => (
-                "Built-in Offline + Pack".to_owned(),
+                if id == AiPackId::TinyAsrSpeech {
+                    "Required for Transcribe & Dictate".to_owned()
+                } else {
+                    "Built-in Offline + Pack".to_owned()
+                },
                 LABEL_SECONDARY,
                 CONTROL_BG,
                 HAIRLINE,
@@ -2779,7 +2832,13 @@ fn render_ai_packs_list<S: 'static>(
             ),
             AiPackUiStatus::Downloading { downloaded, total } => {
                 let (label, frac) = format_download_progress(*downloaded, *total);
-                (label, accent, accent.alpha(0.14), accent.alpha(0.45), Some(frac))
+                (
+                    label,
+                    accent,
+                    accent.alpha(0.14),
+                    accent.alpha(0.45),
+                    Some(frac),
+                )
             }
             AiPackUiStatus::Installed(bytes) => (
                 format!("Installed · {}", format_byte_size(*bytes)),
@@ -2843,9 +2902,9 @@ fn render_ai_packs_list<S: 'static>(
         let mut card = col()
             .key(format!("ai-pack-card-{slug}"))
             .w_full()
-            .px(12.0)
-            .py(9.0)
-            .gap(6.0)
+            .px(11.0)
+            .py(7.0)
+            .gap(4.0)
             .radius(RADIUS_CARD)
             .fill(if is_installed {
                 SYSTEM_GREEN.alpha(0.055)
@@ -3039,4 +3098,113 @@ pub fn render_ai_packs_panel<S: 'static>(
                 .child(footer),
             look.material,
         ))
+}
+
+/// Interactive actions emitted by the compact Live Dictation pill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DictationPillAction {
+    Finish,
+    Cancel,
+}
+
+/// Renders the compact floating Live Dictation pill (`Listening…` or `Transcribing…`).
+pub fn render_dictation_pill<S: 'static>(
+    elapsed_secs: u64,
+    transcribing: bool,
+    look: LookConfig,
+    on_action: impl Fn(&mut S, DictationPillAction, &mut Tx) + Copy + 'static,
+) -> El {
+    let accent = accent_to_color(look.accent);
+    let mins = elapsed_secs / 60;
+    let secs = elapsed_secs % 60;
+    let status_text = if transcribing {
+        "Transcribing speech…".to_owned()
+    } else {
+        format!("Listening… {mins}:{secs:02}")
+    };
+    let hint_text = if transcribing {
+        "TinyASR offline"
+    } else {
+        "Enter / click Done · Esc to cancel"
+    };
+    let dot_color = if transcribing { accent } else { SYSTEM_RED };
+
+    let mut pill = row()
+        .key("dictation-pill")
+        .w_full()
+        .h(52.0)
+        .px(14.0)
+        .gap(10.0)
+        .center_y()
+        .radius(RADIUS_PILL)
+        .fill(sheet_bg(look.material))
+        .border(1.0, SPECULAR_RIM)
+        .child(
+            el().size(28.0, 28.0)
+                .center()
+                .radius(RADIUS_PILL)
+                .fill(dot_color.alpha(0.18))
+                .border(1.0, dot_color.alpha(0.45))
+                .child(slice_icon_el("mic", 14.0, dot_color)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .gap(1.0)
+                .child(
+                    text(status_text)
+                        .key("dictation-status")
+                        .font(body_semibold())
+                        .color(LABEL_PRIMARY),
+                )
+                .child(
+                    text(hint_text)
+                        .key("dictation-hint")
+                        .font(caption())
+                        .color(LABEL_SECONDARY),
+                ),
+        );
+
+    if !transcribing {
+        pill = pill
+            .child(
+                row()
+                    .key("dictation-cancel-btn")
+                    .role("button")
+                    .label("Cancel")
+                    .h(26.0)
+                    .px(10.0)
+                    .center()
+                    .radius(RADIUS_PILL)
+                    .fill(CONTROL_BG)
+                    .border(1.0, HAIRLINE)
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_action(s, DictationPillAction::Cancel, tx)
+                    })
+                    .child(text("Esc").font(caption()).color(LABEL_SECONDARY)),
+            )
+            .child(
+                row()
+                    .key("dictation-done-btn")
+                    .role("button")
+                    .label("Done")
+                    .h(26.0)
+                    .px(12.0)
+                    .center()
+                    .radius(RADIUS_PILL)
+                    .fill(accent)
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        on_action(s, DictationPillAction::Finish, tx)
+                    })
+                    .child(text("Done").font(badge()).color(on_accent_label(accent))),
+            );
+    }
+
+    el().key("dictation-pill-frame")
+        .w_full()
+        .h_full()
+        .px(6.0)
+        .py(4.0)
+        .center()
+        .child(with_sheet_material(pill, look.material))
 }

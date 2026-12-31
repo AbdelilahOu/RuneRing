@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex};
 
 use dispatch::ToolParams;
 use panels::{
-    render_ai_packs_panel, render_clipboard_panel, render_settings_panel,
+    render_ai_packs_panel, render_clipboard_panel, render_dictation_pill, render_settings_panel,
     render_slice_editor_panel, render_tool_params_panel, ActivePanel, AiPackUiStatus,
-    AiPacksPanelAction, ClipboardPanelAction, SettingsPanelAction, SettingsTab,
-    ShortcutCaptureState, SliceEditorAction, SliceEditorState, ToolParamsAction, ToolParamsState,
-    UpdateUiState, SLICE_ICON_PRESETS,
+    AiPacksPanelAction, ClipboardPanelAction, DictationPillAction, SettingsPanelAction,
+    SettingsTab, ShortcutCaptureState, SliceEditorAction, SliceEditorState, ToolParamsAction,
+    ToolParamsState, UpdateUiState, SLICE_ICON_PRESETS,
 };
 use radial::look_renderer::RadialFxState;
 use radial::{
@@ -44,9 +44,10 @@ use runering_core::{
     SliceAction, SliceKind, ToolId,
 };
 use runering_workers::{
-    check_for_update, download_and_apply_update_with_progress, AiPackId, AiPackRegistry,
-    AiPackStatus, ApplyOutcome, JobId, JobOutcome, JobStatus, ReleaseInfo, UndoStore,
-    UpdateCheckResult, WorkerPool, DEFAULT_GITHUB_REPO,
+    check_for_update, download_and_apply_update_with_progress, transcribe_pcm_with_registry,
+    AiPackId, AiPackRegistry, AiPackStatus, ApplyOutcome, DictationRecorder, JobId, JobOutcome,
+    JobStatus, ReleaseInfo, TranscribeOutputMode, UndoStore, UpdateCheckResult, WorkerPool,
+    DEFAULT_GITHUB_REPO,
 };
 use shelf::{render_file_shelf_panel, FileShelfState, ShelfPanelAction};
 
@@ -434,6 +435,41 @@ fn sub_ring_for_tool(
                 "Export lossless FLAC",
             ),
         ],
+        ToolId::AudioTranscribe => vec![
+            sub_ring_option(
+                "sub-transcribe-copy",
+                "Copy",
+                "copy-path",
+                tool,
+                1,
+                ToolParams::Transcribe {
+                    mode: TranscribeOutputMode::CopyText,
+                },
+                "Transcribe & copy clean text",
+            ),
+            sub_ring_option(
+                "sub-transcribe-txt",
+                ".txt",
+                "pdf-text",
+                tool,
+                2,
+                ToolParams::Transcribe {
+                    mode: TranscribeOutputMode::TxtFile,
+                },
+                "Save <name>_transcript.txt",
+            ),
+            sub_ring_option(
+                "sub-transcribe-srt",
+                ".srt",
+                "captions",
+                tool,
+                3,
+                ToolParams::Transcribe {
+                    mode: TranscribeOutputMode::SrtFile,
+                },
+                "Save <name>.srt subtitles",
+            ),
+        ],
         _ => return None,
     };
 
@@ -517,6 +553,13 @@ struct ActiveToast {
     has_output: bool,
 }
 
+/// Active live microphone dictation session (`Starter Ring -> Dictate`).
+struct ActiveDictation {
+    started_at: f64,
+    transcribing: bool,
+    recorder: Arc<DictationRecorder>,
+}
+
 struct AppState {
     phase: OverlayPhase,
     seq: Seq,
@@ -524,6 +567,7 @@ struct AppState {
     active_jobs: Vec<ActiveJob>,
     active_toast: Option<ActiveToast>,
     toast_only_mode: bool,
+    dictation: Option<ActiveDictation>,
     interactive_slot: dispatch::InteractiveProcessSlot,
     config: RingsConfig,
     config_warning: Option<String>,
@@ -702,6 +746,7 @@ impl Default for AppState {
             active_jobs: Vec::new(),
             active_toast: None,
             toast_only_mode: false,
+            dictation: None,
             interactive_slot: dispatch::InteractiveProcessSlot::default(),
             config,
             config_warning,
@@ -843,7 +888,9 @@ impl AppState {
     pub fn desired_overlay_size(&self) -> (f32, f32) {
         match self.active_panel {
             ActivePanel::None => {
-                if self.toast_only_mode && self.has_visible_toast() {
+                if self.dictation.is_some() {
+                    (396.0, 62.0)
+                } else if self.toast_only_mode && self.has_visible_toast() {
                     (STANDALONE_TOAST_WIDTH, STANDALONE_TOAST_HEIGHT)
                 } else if self.has_visible_toast() || self.active_sub_ring.is_some() {
                     (CANVAS_SIZE, CANVAS_SIZE + TOAST_EXTRA_HEIGHT)
@@ -952,7 +999,8 @@ impl AppState {
             if next == ActivePanel::None {
                 // Smooth, subtle spring settle-in when returning to the ring.
                 self.bloom.set(0.84);
-                self.bloom.animate_to(1.0, Spring::new(0.20, 0.08), self.now);
+                self.bloom
+                    .animate_to(1.0, Spring::new(0.20, 0.08), self.now);
             }
             let show_at = self.now + 0.028;
             self.pending_reshow_at = Some(show_at);
@@ -1204,6 +1252,7 @@ impl AppState {
     }
 
     fn summon_with(&mut self, req: SummonRequest, tx: Option<&mut Tx>) {
+        self.cancel_dictation_silent();
         self.files = req.paths;
         self.last_cursor = req.cursor;
         self.toast_only_mode = false;
@@ -1229,6 +1278,7 @@ impl AppState {
     }
 
     fn dismiss(&mut self, tx: Option<&mut Tx>) {
+        self.cancel_dictation_silent();
         self.toast_only_mode = false;
         self.hovered_position = None;
         self.pending_reshow_at = None;
@@ -1434,6 +1484,136 @@ impl AppState {
         self.sync_overlay_size();
     }
 
+    fn cancel_dictation_silent(&mut self) {
+        if let Some(d) = self.dictation.take() {
+            let recorder = d.recorder;
+            self.workers.submit(
+                move || {
+                    recorder.cancel();
+                    Ok(JobOutcome {
+                        summary: String::new(),
+                        primary_output: None,
+                        undo_id: None,
+                    })
+                },
+                |_, _| {},
+            );
+        }
+    }
+
+    fn start_dictation(&mut self, tx: Option<&mut Tx>) {
+        if let Err(err) = self
+            .ai_pack_registry
+            .require_installed(AiPackId::TinyAsrSpeech)
+        {
+            self.toast_only_mode = true;
+            self.active_sub_ring = None;
+            self.hovered_slice = None;
+            self.bloom.set(0.0);
+            self.bulge.set(0.0);
+            self.arm_toast(format!("Error: {err}"), None, 0, tx);
+            return;
+        }
+
+        match DictationRecorder::start() {
+            Ok(recorder) => {
+                self.active_sub_ring = None;
+                self.active_toast = None;
+                self.toast_attempt = None;
+                self.toast_only_mode = false;
+                self.hovered_slice = None;
+                self.dictation = Some(ActiveDictation {
+                    started_at: self.now,
+                    transcribing: false,
+                    recorder: Arc::new(recorder),
+                });
+                self.sync_overlay_size();
+                if let Some(tx_ref) = tx {
+                    tx_ref.wake_at(self.now + 0.25);
+                }
+            }
+            Err(err) => {
+                self.toast_only_mode = true;
+                self.arm_toast(format!("Error: {err}"), None, 0, tx);
+            }
+        }
+    }
+
+    fn finish_dictation(&mut self, tx: Option<&mut Tx>) {
+        let Some(d) = &mut self.dictation else {
+            return;
+        };
+        if d.transcribing {
+            return;
+        }
+        d.transcribing = true;
+        let recorder = Arc::clone(&d.recorder);
+        let registry = self.ai_pack_registry.clone();
+        let inbox = self.job_inbox.clone();
+        let copy_inbox = self.clipboard_copy_inbox.clone();
+        let handles = self.handles.clone();
+
+        let job_id = self.workers.submit(
+            move || {
+                let samples = recorder.stop_and_take_pcm();
+                let transcript = transcribe_pcm_with_registry(&samples, &registry)?;
+                if transcript.trim().is_empty() {
+                    return Ok(JobOutcome {
+                        summary: "No speech detected".to_owned(),
+                        primary_output: None,
+                        undo_id: None,
+                    });
+                }
+                let word_count = transcript.split_whitespace().count();
+                if let Ok(mut guard) = copy_inbox.lock() {
+                    guard.push(transcript);
+                }
+                Ok(JobOutcome {
+                    summary: format!("Copied dictation ({word_count} words)"),
+                    primary_output: None,
+                    undo_id: None,
+                })
+            },
+            move |id, status| {
+                if let Ok(mut guard) = inbox.lock() {
+                    guard.push((id, status));
+                }
+                if let Ok(guard) = handles.lock() {
+                    if let Some(ring) = &guard.ring {
+                        ring.update(|state, tx| {
+                            state.drain_job_completions(Some(tx));
+                        });
+                    }
+                }
+            },
+        );
+
+        self.active_jobs.push(ActiveJob {
+            id: job_id,
+            label: "Dictate".to_owned(),
+            started_at: self.now,
+            interactive: false,
+            is_undo: false,
+        });
+        if let Some(tx_ref) = tx {
+            tx_ref.wake_at(self.now + 0.1);
+        }
+    }
+
+    fn cancel_dictation(&mut self, tx: Option<&mut Tx>) {
+        self.cancel_dictation_silent();
+        self.toast_only_mode = false;
+        self.category = RingCategory::Starter;
+        self.hovered_slice = None;
+        self.phase = OverlayPhase::Summoned;
+        self.bloom.set(1.0);
+        self.bulge.set(0.0);
+        self.sync_overlay_size();
+        if let Some(tx_ref) = tx {
+            tx_ref.wake_at(self.now);
+        }
+    }
+
     fn submit_slice_job(
         &mut self,
         _idx: usize,
@@ -1455,18 +1635,20 @@ impl AppState {
         let copy_inbox = self.clipboard_copy_inbox.clone();
         let handles = self.handles.clone();
         let interactive_slot = self.interactive_slot.clone();
+        let ai_packs = self.ai_pack_registry.clone();
 
         let job_id = self.workers.submit(
             move || {
-                let outcome = dispatch::execute_slice_with_params(
+                let (outcome, explicit_clipboard) = dispatch::execute_slice_with_clipboard(
                     &kind,
                     &inputs,
                     &params,
                     &undo,
                     &interactive_slot,
+                    &ai_packs,
                 )?;
-                if let Some(copy_text) =
-                    dispatch::clipboard_text_for_outcome(&kind, &inputs, &outcome)
+                if let Some(copy_text) = explicit_clipboard
+                    .or_else(|| dispatch::clipboard_text_for_outcome(&kind, &inputs, &outcome))
                 {
                     if let Ok(mut guard) = copy_inbox.lock() {
                         guard.push(copy_text);
@@ -1564,6 +1746,10 @@ impl AppState {
                     ActivePanel::Settings
                 };
                 self.set_active_panel(next, tx);
+                return;
+            }
+            SliceKind::BuiltIn(ToolId::StarterDictate) => {
+                self.start_dictation(tx);
                 return;
             }
             SliceKind::BuiltIn(ToolId::FilePinToShelf) => {
@@ -1669,6 +1855,7 @@ impl AppState {
                     primary_output,
                     undo_id,
                 } => {
+                    self.dictation = None;
                     let should_show_toast = was_interactive && self.phase == OverlayPhase::Hidden;
                     if was_undo {
                         // Undo returns cleanly to the ring with a confirmation toast.
@@ -1702,6 +1889,7 @@ impl AppState {
                     }
                 }
                 JobStatus::Failed(err) => {
+                    self.dictation = None;
                     if dispatch::is_cancelled_error(&err) {
                         if was_interactive && self.phase == OverlayPhase::Hidden {
                             // User cancelled an interactive tool (Screenshot / Color Picker) -> return to ring.
@@ -1898,7 +2086,10 @@ impl AppState {
                 self.hovered_position = position;
             }
             SettingsPanelAction::ToggleRecordShortcut => {
-                if matches!(self.shortcut_capture, ShortcutCaptureState::Listening { .. }) {
+                if matches!(
+                    self.shortcut_capture,
+                    ShortcutCaptureState::Listening { .. }
+                ) {
                     self.shortcut_capture = ShortcutCaptureState::Idle;
                 } else {
                     self.shortcut_capture = ShortcutCaptureState::Listening {
@@ -2629,6 +2820,25 @@ fn recorded_shortcut_from_key_event(ev: &KeyEvent) -> Option<Result<String, &'st
 }
 
 fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // Live Dictation intercepts Escape (cancel) and Enter/Space (finish & transcribe).
+    if s.dictation.is_some() {
+        match &ev.key {
+            Key::Escape => {
+                s.cancel_dictation(Some(tx));
+                return true;
+            }
+            Key::Enter => {
+                s.finish_dictation(Some(tx));
+                return true;
+            }
+            Key::Text(ch) if ch == " " => {
+                s.finish_dictation(Some(tx));
+                return true;
+            }
+            _ => return true,
+        }
+    }
+
     // Hex-style live shortcut recording intercepts every key while listening in Settings.
     if s.active_panel == ActivePanel::Settings
         && matches!(s.shortcut_capture, ShortcutCaptureState::Listening { .. })
@@ -2758,6 +2968,19 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     }
     if s.drain_shortcut_results() {
         changed = true;
+    }
+    if let Some((transcribing, finished)) = s
+        .dictation
+        .as_ref()
+        .map(|d| (d.transcribing, d.recorder.is_finished()))
+    {
+        if !transcribing && finished {
+            s.finish_dictation(Some(tx));
+            changed = true;
+        } else if !transcribing {
+            tx.wake_at(now + 0.25);
+            changed = true;
+        }
     }
     if s.clipboard_watch_enabled && !s.headless && now >= s.next_clipboard_poll {
         s.next_clipboard_poll = now + 2.0;
@@ -3037,6 +3260,26 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                 .child(panel);
         }
         ActivePanel::None => {}
+    }
+
+    if let Some(d) = &s.dictation {
+        let elapsed = (s.now - d.started_at).max(0.0) as u64;
+        let pill = render_dictation_pill(
+            elapsed,
+            d.transcribing,
+            s.look,
+            |state: &mut AppState, action, tx| match action {
+                DictationPillAction::Finish => state.finish_dictation(Some(tx)),
+                DictationPillAction::Cancel => state.cancel_dictation(Some(tx)),
+            },
+        );
+        return el()
+            .key("runering-root")
+            .w_full()
+            .h_full()
+            .center()
+            .fill(Color::TRANSPARENT)
+            .child(pill);
     }
 
     let bloom = s.current_bloom();
@@ -3443,6 +3686,8 @@ fn app_spec() -> AppSpec<AppState> {
                     .insert(AiPackId::PdfOcr, AiPackUiStatus::Idle);
                 s.ai_pack_statuses
                     .insert(AiPackId::ShareSafelyPii, AiPackUiStatus::Idle);
+                s.ai_pack_statuses
+                    .insert(AiPackId::TinyAsrSpeech, AiPackUiStatus::Idle);
                 s.active_panel = ActivePanel::AiPacks;
             }),
         ],
@@ -4921,5 +5166,66 @@ mod tests {
         state.handle_toast_action(ToastAction::Undo(0), Some(&mut tx));
         assert!(!state.toast_only_mode);
         assert_eq!(state.phase, OverlayPhase::Summoned);
+    }
+
+    #[test]
+    fn audio_transcribe_sub_ring_and_starter_dictate_routing() {
+        let sub = sub_ring_for_tool(
+            4,
+            ToolId::AudioTranscribe,
+            "Transcribe",
+            &[PathBuf::from("/tmp/meeting.mp3")],
+        )
+        .expect("AudioTranscribe should open a nested sub-ring");
+        assert_eq!(sub.slices.len(), 3);
+        assert_eq!(sub.slices[0].label, "Copy");
+        assert_eq!(sub.slices[1].label, ".txt");
+        assert_eq!(sub.slices[2].label, ".srt");
+        assert_eq!(
+            sub.options[0].params,
+            ToolParams::Transcribe {
+                mode: TranscribeOutputMode::CopyText
+            }
+        );
+        assert_eq!(
+            sub.options[1].params,
+            ToolParams::Transcribe {
+                mode: TranscribeOutputMode::TxtFile
+            }
+        );
+        assert_eq!(
+            sub.options[2].params,
+            ToolParams::Transcribe {
+                mode: TranscribeOutputMode::SrtFile
+            }
+        );
+
+        // Triggering StarterDictate without TinyASR Speech installed surfaces an actionable error toast.
+        let mut state = AppState::default();
+        let empty_packs_dir =
+            std::env::temp_dir().join(format!("runering-empty-packs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&empty_packs_dir);
+        state.ai_pack_registry = AiPackRegistry::new(&empty_packs_dir);
+        state.summon_with(
+            SummonRequest {
+                paths: vec![],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, RingCategory::Starter);
+        let dictate_idx = state
+            .active_slices()
+            .iter()
+            .position(|s| s.kind == SliceKind::BuiltIn(ToolId::StarterDictate))
+            .expect("Starter Ring should include Dictate");
+        state.trigger_slice(dictate_idx, None);
+        assert!(state.dictation.is_none());
+        assert!(state.toast_only_mode);
+        assert!(
+            state.toast_message.contains("TinyASR Speech"),
+            "unexpected toast: {}",
+            state.toast_message
+        );
     }
 }
