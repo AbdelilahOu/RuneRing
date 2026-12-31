@@ -19,6 +19,7 @@ pub fn default_runtime_socket_path() -> PathBuf {
     std::env::temp_dir().join("runering.sock")
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
 #[derive(Deserialize)]
 struct HyprctlMonitorJson {
     height: f64,
