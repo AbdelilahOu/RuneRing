@@ -4,9 +4,10 @@
   <p><strong>A native, GPU-rendered radial file &amp; action menu for the desktop</strong></p>
   <p>
     Built in Rust with Anomaly's <a href="https://github.com/anomalyco/rune">Rune</a> framework, inspired by <a href="https://lumaring.app/">Luma Ring</a>.<br />
-    Open a circular wheel under your cursor, drop files onto it, pick options inside nested sub-rings, and run local tools without overwriting originals. Every file change is logged to SQLite so you can undo it.
+    Open a circular wheel on your desktop, drop files onto it, pick options inside nested sub-rings or built-in mini studios, and run local tools without overwriting originals. Every file change is logged to SQLite so you can undo it.
   </p>
   <p>
+    <a href="https://ring.ar7al.dev"><img src="https://img.shields.io/badge/website-ring.ar7al.dev-0A84FF?style=flat-square" alt="Website" /></a>
     <a href="https://github.com/AbdelilahOu/RuneRing/releases/latest"><img src="https://img.shields.io/github/v/release/AbdelilahOu/RuneRing?style=flat-square&amp;color=0A84FF" alt="Latest Release" /></a>
     <a href="https://github.com/AbdelilahOu/RuneRing/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/AbdelilahOu/RuneRing/ci.yml?style=flat-square&amp;label=CI" alt="CI Status" /></a>
     <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-2C2C2E?style=flat-square" alt="Platforms" />
@@ -18,21 +19,25 @@
 
 ## Highlights
 
-- **3 GPU-rendered styles:** `Ring`, `Glass`, and `Mono`, paired with `Clear`, `Frosted`, and `Solid` materials, native OS compositor blur (`WindowBackdrop::Blur` on Linux/Wayland, `SystemMaterial::Glass` on macOS, `WindowBackdrop::Acrylic` on Windows), `White` / `Ice` (or custom `#RRGGBBAA`) accents, and spring animations (`rune-motion`).
-- **Nested sub-rings:** Clicking a parameterized action (`Compress`, `Convert`, `Resize`, `Trim`, `Speed`, `Extract Audio`) turns the wheel itself into that tool's options instead of opening a dialog.
-  - Hover an option to preview it underneath the ring, including off-thread size and savings estimates for image compression (for example `75% · ~142 KB (-68%)`).
-  - Click an option or press `1`–`5` to run it right away.
-- **Stepped back navigation:** Pressing `Esc` or `Backspace`, or clicking the center hub, steps back one level at a time: `Settings/Panel → Tool Sub-Ring → File Context Ring → Starter Ring → Hide`.
+- **Customizable GPU-rendered wheel:** 3 visual styles (`Ring`, `Glass`, `Mono`), `Clear` / `Frosted` / `Solid` materials with native OS compositor blur, and 5 screen anchor positions (`Center`, `Top Left`, `Top Right`, `Bottom Left`, `Bottom Right`).
+- **Nested sub-rings:** Parameterized actions (`Compress`, `Convert`, `Resize`, `Speed`, `Extract Audio`, `Transcribe`) open their options right inside the wheel, with live output size and savings estimates for image compression (for example `75% · ~142 KB (-68%)`) and `1`–`5` keyboard shortcuts.
+- **Built-in mini studios:**
+  - **Image Crop Studio:** Preview an image, drag the crop region, and export a new file.
+  - **Video & Audio Trim Studios:** Preview frames, drag start and end markers on a timeline, and export the trimmed clip.
+  - **PDF Redaction Studio:** Multi-page PDF preview with offline AI PII auto-detection, manual drag-to-redact boxes, click-to-unredact/re-redact, `Solid` or `Blur` styles, `Ctrl+Z` undo, and irreversible rasterized PDF export.
+- **Offline speech transcription & live dictation:** Powered by local **TinyASR** (`en-ru-uk`) and **Silero VAD** with no cloud calls.
+  - **Live Dictation** from the Starter Ring records from your microphone and transcribes speech straight to your clipboard.
+  - **File Transcription** on Audio and Video files exports to clipboard (`Copy`), plain text (`.txt`), or subtitles (`.srt`).
 - **6 context-aware rings:** Dropped or summoned files open the matching wheel automatically:
-  - **Images:** Convert (`PNG`/`JPG`/`WebP`), Compress (`60%`/`75%`/`85%`/`95%` with live size estimate), Lanczos3 Resize (`640px`–`2560px`), Crop, Regional Redact/Blur, Add Background, Collage, QR Decode, Remove BG, Share Safely.
-  - **Video:** Compress (`Small`/`Balanced`/`High`/`Best`), Trim (`5s`–`60s`), Video-to-GIF, Extract Audio (`MP3`/`M4A`/`WAV`/`FLAC`), Change Speed (`0.5×`–`2.0×`), Remove Audio, Save Frames, Join Clips via external `ffmpeg`.
-  - **Audio:** Convert (`MP3`/`M4A`/`WAV`/`FLAC`), Trim (`5s`–`60s`), Change Speed (`0.5×`–`2.0×`) via external `ffmpeg`.
-  - **PDF:** Merge, Split, Compress, Extract Text (pure-Rust `lopdf`), Pages-to-Images (`pdftoppm`), Password Protect (`qpdf`), OCR.
+  - **Images:** Supports PNG, JPEG, WebP, GIF, BMP, TIFF, plus **HEIC/HEIF**, **AVIF**, and **JXL**. Convert (`PNG`/`JPG`/`WebP`), Compress (`60%`/`75%`/`85%`/`95%`), Resize (`640px`–`2560px`), **Crop Studio**, Regional Redact/Blur, Add Background, Collage, QR Decode, Remove Background, Share Safely.
+  - **Video:** Compress (`Small`/`Balanced`/`High`/`Best`), **Trim Studio**, **Transcribe** (`Copy`/`.txt`/`.srt`), Video-to-GIF, Extract Audio (`MP3`/`M4A`/`WAV`/`FLAC`), Change Speed (`0.5×`–`2.0×`), Remove Audio, Save Frames, Join Clips via `ffmpeg`.
+  - **Audio:** Convert (`MP3`/`M4A`/`WAV`/`FLAC`), **Trim Studio**, **Transcribe** (`Copy`/`.txt`/`.srt`), Change Speed (`0.5×`–`2.0×`) via `ffmpeg`.
+  - **PDF:** **Redact Studio** (AI PII auto-detect + manual draw + un-redact), OCR, Merge, Split, Compress, Pages-to-Images (`pdftoppm`), Password Protect (`qpdf`).
   - **Files:** Move/Copy with native folder picker and Undo, Zip, Copy Path, inline Rename, File Info, Organize Folder, Pin to Floating File Shelf (`El::drag_out`), and custom shell/app/URL/folder actions.
-  - **Starter:** Clipboard History (auto-watcher, pin, capture), Screenshot and Color Picker (auto-cancelled when switching tools), Ring Settings, visual Slice Editor, and Local AI Packs Manager.
-- **Keycap shortcut recorder:** Record your summon shortcut in Ring Settings by pressing the keys. On Hyprland and Omarchy, RuneRing checks live bindings (`hyprctl binds -j`) first, keeps your previous shortcut if the key is already taken, and updates `~/.config/hypr/bindings.lua` plus reloads Hyprland when it is free.
-- **Verified self-updater and AI pack downloads:** Checks GitHub Releases, verifies archives against `SHA256SUMS.txt`, swaps the binary atomically (or defers to your package manager), and downloads optional ONNX packs (`Background Removal`, `PDF & Image OCR`, `Share Safely`) with live progress bars.
-- **Off the UI thread:** File I/O, HTTP requests, image decoding, and subprocesses all run on background workers. Active jobs show a loading arc inside the ring while hover and navigation stay responsive, and file-creating or file-moving tools write collision-safe sibling outputs backed by SQLite Undo.
+  - **Starter:** **Dictate** (offline live speech-to-text), Screenshot, Color Picker, Clipboard History (auto-watcher, pin, capture), and Settings.
+- **Keycap shortcut recorder:** Record your global summon shortcut in Settings by pressing the keys. On Hyprland and Omarchy, RuneRing checks for live binding conflicts (`hyprctl binds -j`), updates `~/.config/hypr/bindings.lua`, and reloads Hyprland automatically.
+- **Local AI pack manager & verified self-updater:** Download optional offline packs (`Background Removal`, `PDF & Image OCR`, `Share Safely`, `TinyASR Speech + Silero VAD`) with progress bars, and update RuneRing from GitHub Releases with `SHA256SUMS.txt` verification.
+- **Non-destructive with SQLite Undo:** Every file-creating or file-moving tool writes collision-safe sibling outputs and logs history to SQLite so actions can be undone.
 
 ---
 
@@ -61,14 +66,15 @@ cargo run --release -p runering-app -- --summon /path/to/photo.png
 
 ### Optional Runtime Sidecars
 Detected automatically on `PATH`:
-- `ffmpeg` (Video & Audio rings)
-- `pdftoppm` (`poppler` — PDF Pages-to-Images)
+- `ffmpeg` (Video & Audio rings, Trim Studio previews, HEIF/AVIF fallback)
+- `pdftoppm` (`poppler` — PDF Redaction Studio previews & Pages-to-Images)
 - `qpdf` (PDF Password Protect)
 - `tesseract` (offline OCR fallback)
+- `magick` / `heif-convert` / `sips` (HEIC/HEIF/AVIF/JXL decoding)
 - Linux Wayland/Hyprland extras: `hyprctl`, `hyprshot` or `grim`+`slurp`, `hyprpicker`
 
 ### Hyprland / Omarchy Setup
-On **Omarchy**, recording a shortcut in **Ring Settings → SHORTCUT** automatically updates `~/.config/hypr/bindings.lua` and reloads Hyprland:
+On **Omarchy**, recording a shortcut in **Settings -> General -> Global Shortcut** automatically updates `~/.config/hypr/bindings.lua` and reloads Hyprland:
 ```lua
 -- ~/.config/hypr/bindings.lua
 o.bind("SUPER + R", "RuneRing", "/home/<user>/.local/bin/runering-app --summon")
@@ -95,7 +101,7 @@ RuneRing loads user configuration from:
 - **macOS:** `~/Library/Application Support/RuneRing/rings.toml`
 - **Windows:** `%APPDATA%\RuneRing\rings.toml`
 
-Changes made in **Ring Settings** and the **Slice Editor** persist automatically off the UI thread. Custom shell slices support `{path}`, `{dir}`, `{stem}`, and `{ext}`:
+Changes made in **Settings** and the **Slices** tab persist automatically. Custom shell slices support `{path}`, `{dir}`, `{stem}`, and `{ext}`:
 
 ```toml
 [[rings]]
@@ -118,11 +124,18 @@ ShellCommand = { cmd = "code", args = ["{path}"] }
 RuneRing/
 ├── crates/
 │   ├── runering-core/      # Pure domain types, Context Router, LookConfig, rings.toml, ClipboardHistory, radial atan2 math
-│   ├── runering-bridge/    # Cross-platform shell_bridge (Linux Wayland/Hyprland, macOS, Windows), SummonIpc, live shortcut conflict/re-bind
-│   ├── runering-workers/   # Off-UI-thread WorkerPool, SQLite UndoStore, Image/PDF/FFmpeg/Files/AI tools, AI pack manager, verified auto-updater
-│   └── runering-app/       # Rune GPU overlay binary, 3-style Apple look engine, nested sub-rings, File Shelf, Settings/Clipboard/Slice Editor/AI Packs sheets
+│   ├── runering-bridge/    # Cross-platform shell_bridge (Linux Wayland/Hyprland, macOS, Windows), SummonIpc, shortcut conflict/re-bind
+│   ├── runering-workers/   # Off-UI-thread WorkerPool, SQLite UndoStore, Image/HEIC/PDF/FFmpeg/Files/AI/TinyASR tools, AI pack manager, verified auto-updater
+│   └── runering-app/       # Feature-sliced Rune GPU overlay:
+│       └── src/
+│           ├── app/        # Overlay lifecycle, input & worker dispatch
+│           ├── ui/         # Shared UI primitives, icons, toasts
+│           ├── ring/       # Wheel geometry, 3-style renderer, nested sub-rings
+│           └── features/   # Vertical slices: studios, pdf, dictation, images, video, audio, clipboard, files, settings
+├── vendor/tinyasr/         # Vendored pure-Rust Telegram TinyASR inference engine (Apache-2.0)
+├── site/                   # SolidJS marketing site deployed to https://ring.ar7al.dev
 ├── packaging/              # Arch PKGBUILD, FreeDesktop .desktop, systemd service, macOS Info.plist, Windows startup script
-├── .github/workflows/      # Multi-OS CI (Linux/macOS/Windows) & tagged release matrix
+├── .github/workflows/      # Multi-OS CI (Linux/macOS/Windows), tagged release matrix & site deploy
 └── docs/                   # Research blueprint, design spec, phase plans & engineering progress
 ```
 
@@ -141,8 +154,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p runering-app -- --snap target/ring.png --scene ring --settle --size 384x384 --scale 2
 cargo run -p runering-app -- --snap target/glass.png --scene glass --settle --size 384x384 --scale 2
 cargo run -p runering-app -- --snap target/mono.png --scene mono --settle --size 384x384 --scale 2
-cargo run -p runering-app -- --snap target/settings.png --scene settings --settle --size 456x560 --scale 2
-cargo run -p runering-app -- --snap target/slice-editor.png --scene slice-editor --settle --size 492x560 --scale 2
+cargo run -p runering-app -- --snap target/settings.png --scene settings --settle --size 640x448 --scale 2
 ```
 
 ---
