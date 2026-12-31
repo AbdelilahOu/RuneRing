@@ -3217,7 +3217,8 @@ kbd.kbd-dark {
   }
 
   .stage-dock .segmented-track[role="tablist"],
-  .rings-tab-bar .segmented-track {
+  .rings-tab-bar .segmented-track,
+  .playground-tabs {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     width: 100%;
@@ -3227,7 +3228,8 @@ kbd.kbd-dark {
   }
 
   .stage-dock .segmented-track[role="tablist"] .seg-btn,
-  .rings-tab-bar .segmented-track .seg-btn {
+  .rings-tab-bar .segmented-track .seg-btn,
+  .playground-tabs .seg-btn {
     border-radius: 12px;
     padding: 8px 6px;
     text-align: center;
