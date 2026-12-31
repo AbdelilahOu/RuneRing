@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
@@ -5,6 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use flate2::read::GzDecoder;
 
@@ -455,10 +457,32 @@ pub fn transcribe_media_with_ffmpeg(
     }
 }
 
+const WAVEFORM_HISTORY: usize = 64;
+/// Exact 125 ms of 16 kHz mono s16le PCM per waveform bar (8 bars/sec — matching iOS WhatsApp & Hex).
+const WAVEFORM_BAR_SECS: f32 = 0.125;
+const WAVEFORM_CHUNK_BYTES: usize = 4000;
+
+fn compute_pcm_chunk_level(chunk: &[u8]) -> f32 {
+    let sample_count = chunk.len() / 2;
+    if sample_count == 0 {
+        return 0.0;
+    }
+    let mut sum_sq = 0.0_f64;
+    for pair in chunk.chunks_exact(2) {
+        let s = f64::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0;
+        sum_sq += s * s;
+    }
+    let rms = (sum_sq / sample_count as f64).sqrt() as f32;
+    // Gentle perceptual curve: silence stays near 0, natural speech rises smoothly into 0.25..0.92.
+    (rms * 4.4).sqrt().clamp(0.0, 1.0)
+}
+
 /// Non-blocking, cross-platform microphone recorder capturing 16 kHz mono `s16le` PCM off the UI thread.
 pub struct DictationRecorder {
     child: Mutex<Option<Child>>,
     buffer: Arc<Mutex<Vec<u8>>>,
+    levels: Arc<Mutex<VecDeque<f32>>>,
+    last_bar_at: Arc<Mutex<Instant>>,
     stopped: Arc<AtomicBool>,
     reader_thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -481,24 +505,48 @@ impl DictationRecorder {
             })?;
 
         let buffer = Arc::new(Mutex::new(Vec::with_capacity(16_000 * 2 * 10)));
+        let levels = Arc::new(Mutex::new(VecDeque::with_capacity(WAVEFORM_HISTORY)));
+        let last_bar_at = Arc::new(Mutex::new(Instant::now()));
         let stopped = Arc::new(AtomicBool::new(false));
         let buf_bg = Arc::clone(&buffer);
+        let levels_bg = Arc::clone(&levels);
+        let last_bar_bg = Arc::clone(&last_bar_at);
         let stopped_bg = Arc::clone(&stopped);
 
         let reader_thread = std::thread::spawn(move || {
             let mut reader = stdout;
-            let mut chunk = [0u8; 4096];
+            let mut chunk = [0u8; 2048];
+            let mut level_acc = Vec::with_capacity(WAVEFORM_CHUNK_BYTES * 2);
+            let mut smoothed = 0.0_f32;
             while !stopped_bg.load(Ordering::Acquire) {
                 match reader.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(n) => {
+                        let slice = &chunk[..n];
                         if let Ok(mut guard) = buf_bg.lock() {
                             if guard.len() >= MAX_DICTATION_BYTES {
                                 stopped_bg.store(true, Ordering::Release);
                                 break;
                             }
                             let remaining = MAX_DICTATION_BYTES.saturating_sub(guard.len());
-                            guard.extend_from_slice(&chunk[..n.min(remaining)]);
+                            guard.extend_from_slice(&slice[..n.min(remaining)]);
+                        }
+                        level_acc.extend_from_slice(slice);
+                        while level_acc.len() >= WAVEFORM_CHUNK_BYTES {
+                            let raw = compute_pcm_chunk_level(&level_acc[..WAVEFORM_CHUNK_BYTES]);
+                            level_acc.drain(..WAVEFORM_CHUNK_BYTES);
+                            // Smooth attack/release contour so bars form calm, fluid voice shapes.
+                            let alpha = if raw > smoothed { 0.62 } else { 0.36 };
+                            smoothed = smoothed * (1.0 - alpha) + raw * alpha;
+                            if let Ok(mut lguard) = levels_bg.lock() {
+                                if lguard.len() >= WAVEFORM_HISTORY {
+                                    lguard.pop_front();
+                                }
+                                lguard.push_back(smoothed);
+                            }
+                            if let Ok(mut tguard) = last_bar_bg.lock() {
+                                *tguard = Instant::now();
+                            }
                         }
                     }
                     Err(_) => break,
@@ -509,9 +557,41 @@ impl DictationRecorder {
         Ok(Self {
             child: Mutex::new(Some(child)),
             buffer,
+            levels,
+            last_bar_at,
             stopped,
             reader_thread: Mutex::new(Some(reader_thread)),
         })
+    }
+
+    /// Returns the most recent `count` normalized audio levels (`0.0..=1.0`),
+    /// right-aligned so newly spoken bars scroll in from the right edge, along with
+    /// the smooth `0.0..=1.0` sub-bar scroll phase for fluid 60 fps gliding.
+    pub fn recent_levels_with_phase(&self, count: usize) -> (Vec<f32>, f32) {
+        let mut out = vec![0.0_f32; count];
+        if count == 0 {
+            return (out, 0.0);
+        }
+        let has_data = if let Ok(guard) = self.levels.lock() {
+            let take = guard.len().min(count);
+            let dst_start = count - take;
+            let src_start = guard.len() - take;
+            for i in 0..take {
+                out[dst_start + i] = guard[src_start + i];
+            }
+            !guard.is_empty()
+        } else {
+            false
+        };
+        let phase = if has_data {
+            self.last_bar_at
+                .lock()
+                .map(|t| (t.elapsed().as_secs_f32() / WAVEFORM_BAR_SECS).clamp(0.0, 1.0))
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        (out, phase)
     }
 
     /// Returns `true` if the recorder hit the max duration cap or ended on its own.

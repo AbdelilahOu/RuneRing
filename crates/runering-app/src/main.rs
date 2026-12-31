@@ -889,7 +889,7 @@ impl AppState {
         match self.active_panel {
             ActivePanel::None => {
                 if self.dictation.is_some() {
-                    (396.0, 62.0)
+                    (324.0, 56.0)
                 } else if self.toast_only_mode && self.has_visible_toast() {
                     (STANDALONE_TOAST_WIDTH, STANDALONE_TOAST_HEIGHT)
                 } else if self.has_visible_toast() || self.active_sub_ring.is_some() {
@@ -2977,8 +2977,9 @@ fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         if !transcribing && finished {
             s.finish_dictation(Some(tx));
             changed = true;
-        } else if !transcribing {
-            tx.wake_at(now + 0.25);
+        } else {
+            // Smooth 60 fps ticks for silky sub-pixel waveform gliding & calm recording pulse.
+            tx.wake_at(now + 0.016);
             changed = true;
         }
     }
@@ -3264,8 +3265,12 @@ fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
 
     if let Some(d) = &s.dictation {
         let elapsed = (s.now - d.started_at).max(0.0) as u64;
+        let (levels, scroll_phase) = d.recorder.recent_levels_with_phase(32);
         let pill = render_dictation_pill(
             elapsed,
+            s.now,
+            &levels,
+            scroll_phase,
             d.transcribing,
             s.look,
             |state: &mut AppState, action, tx| match action {
