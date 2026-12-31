@@ -468,8 +468,8 @@ fn compute_pcm_chunk_level(chunk: &[u8]) -> f32 {
         return 0.0;
     }
     let mut sum_sq = 0.0_f64;
-    for pair in chunk.chunks_exact(2) {
-        let s = f64::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0;
+    for &[lo, hi] in chunk.as_chunks::<2>().0 {
+        let s = f64::from(i16::from_le_bytes([lo, hi])) / 32768.0;
         sum_sq += s * s;
     }
     let rms = (sum_sq / sample_count as f64).sqrt() as f32;

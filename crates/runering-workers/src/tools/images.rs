@@ -122,6 +122,51 @@ pub fn open_image(input: &Path) -> Result<DynamicImage, WorkerError> {
     )))
 }
 
+/// Decodes `input` (supporting native formats plus `.heic`/`.heif`/`.avif` via [`open_image`])
+/// and produces a crisp downscaled RGBA8 preview fitting within `max_w x max_h` without upscaling.
+///
+/// Returns `(orig_w, orig_h, preview_w, preview_h, rgba_bytes)`.
+pub fn decode_image_preview_rgba(
+    input: &Path,
+    max_w: u32,
+    max_h: u32,
+) -> Result<(u32, u32, u32, u32, Vec<u8>), WorkerError> {
+    if max_w == 0 || max_h == 0 {
+        return Err(WorkerError::InvalidInput(format!(
+            "preview bounds must be non-zero (got {max_w}x{max_h})"
+        )));
+    }
+    let img = open_image(input)?;
+    let (orig_w, orig_h) = (img.width(), img.height());
+    if orig_w == 0 || orig_h == 0 {
+        return Err(WorkerError::Image(
+            "decoded image has zero dimensions".into(),
+        ));
+    }
+
+    let scale = (max_w as f64 / orig_w as f64)
+        .min(max_h as f64 / orig_h as f64)
+        .min(1.0);
+    let preview_w = ((orig_w as f64 * scale).round() as u32).clamp(1, max_w);
+    let preview_h = ((orig_h as f64 * scale).round() as u32).clamp(1, max_h);
+
+    let rgba = img.to_rgba8();
+    if preview_w == orig_w && preview_h == orig_h {
+        return Ok((orig_w, orig_h, preview_w, preview_h, rgba.into_raw()));
+    }
+
+    let src_image = FirImage::from_vec_u8(orig_w, orig_h, rgba.into_raw(), PixelType::U8x4)
+        .map_err(|e| WorkerError::Image(e.to_string()))?;
+    let mut dst_image = FirImage::new(preview_w, preview_h, PixelType::U8x4);
+    let mut resizer = Resizer::new();
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    resizer
+        .resize(&src_image, &mut dst_image, Some(&options))
+        .map_err(|e| WorkerError::Image(e.to_string()))?;
+
+    Ok((orig_w, orig_h, preview_w, preview_h, dst_image.into_vec()))
+}
+
 /// Target output format for [`convert_image`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageFormatTarget {
