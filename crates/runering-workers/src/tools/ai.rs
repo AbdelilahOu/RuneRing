@@ -36,7 +36,7 @@ pub struct PiiMatch {
 /// distance `38.0`, applies a soft 2-pixel feathered alpha ramp along foreground boundaries,
 /// writes a non-destructive `_nobg.png` sibling, and records an undo entry.
 pub fn remove_background(input: &Path, undo: &UndoStore) -> Result<JobOutcome, WorkerError> {
-    let img = image::open(input)?;
+    let img = crate::tools::images::open_image(input)?;
     let mut rgba = img.to_rgba8();
     let (w, h) = (rgba.width(), rgba.height());
     if w == 0 || h == 0 {
@@ -478,7 +478,7 @@ struct Rect {
 ///   fill-density, and minimum-area filtering) and blurs detected face/skin regions.
 /// - Saves a non-destructive sibling `_safe.png` and records an undo entry.
 pub fn share_safely(input: &Path, undo: &UndoStore) -> Result<JobOutcome, WorkerError> {
-    let img = image::open(input)?;
+    let img = crate::tools::images::open_image(input)?;
     let mut rgba = img.to_rgba8();
     let (img_w, img_h) = (rgba.width(), rgba.height());
     if img_w == 0 || img_h == 0 {

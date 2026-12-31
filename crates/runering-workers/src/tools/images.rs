@@ -1,16 +1,123 @@
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use fast_image_resize::images::Image as FirImage;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageEncoder, ImageFormat, RgbaImage};
+use image::{DynamicImage, ImageEncoder, ImageFormat, ImageReader, RgbaImage};
 
 use crate::error::WorkerError;
 use crate::runner::JobOutcome;
 use crate::save::unique_sibling_path;
 use crate::undo::{UndoEntry, UndoStore};
+
+static TEMP_DECODE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Decodes any image file into a [`DynamicImage`], supporting standard formats natively
+/// via the `image` crate (including magic-byte sniffing for misnamed extensions) and
+/// transparently falling back to system decoders (`sips` on macOS, `heif-convert`,
+/// `magick`, or `ffmpeg`) for container formats such as `.heic`, `.heif`, `.hif`,
+/// `.avif`, and `.jxl`.
+pub fn open_image(input: &Path) -> Result<DynamicImage, WorkerError> {
+    let first_err = match image::open(input) {
+        Ok(img) => return Ok(img),
+        Err(err) => err,
+    };
+
+    // Retry with magic-byte format sniffing in case the extension doesn't match the payload.
+    if let Ok(reader) = ImageReader::open(input).and_then(|r| r.with_guessed_format()) {
+        if let Ok(img) = reader.decode() {
+            return Ok(img);
+        }
+    }
+
+    // External decoder fallback into a unique temporary PNG (cleaned up on drop).
+    let seq = TEMP_DECODE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_png = std::env::temp_dir().join(format!(
+        "runering-decode-{}-{seq}.png",
+        std::process::id()
+    ));
+    let _guard = TempFileGuard(tmp_png.clone());
+
+    let ext = input
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_heif = matches!(ext.as_str(), "heic" | "heif" | "hif");
+
+    let mut attempts: Vec<(&str, Vec<String>)> = Vec::new();
+    let input_str = input.to_string_lossy().into_owned();
+    let out_str = tmp_png.to_string_lossy().into_owned();
+
+    #[cfg(target_os = "macos")]
+    attempts.push((
+        "sips",
+        vec![
+            "-s".into(),
+            "format".into(),
+            "png".into(),
+            input_str.clone(),
+            "--out".into(),
+            out_str.clone(),
+        ],
+    ));
+
+    // ImageMagick 7 (`magick`) selects primary frame `[0]` cleanly for multi-image HEIC/HEIF/AVIF.
+    attempts.push(("magick", vec![format!("{input_str}[0]"), out_str.clone()]));
+
+    if is_heif {
+        attempts.push((
+            "heif-convert",
+            vec!["-q".into(), "100".into(), input_str.clone(), out_str.clone()],
+        ));
+    }
+
+    attempts.push((
+        "ffmpeg",
+        vec![
+            "-y".into(),
+            "-v".into(),
+            "error".into(),
+            "-i".into(),
+            input_str,
+            "-frames:v".into(),
+            "1".into(),
+            out_str,
+        ],
+    ));
+
+    for (bin, args) in attempts {
+        let Ok(output) = Command::new(bin).args(&args).output() else {
+            continue;
+        };
+        if output.status.success() && tmp_png.exists() {
+            if let Ok(img) = image::open(&tmp_png) {
+                return Ok(img);
+            }
+        }
+        let _ = fs::remove_file(&tmp_png);
+    }
+
+    Err(WorkerError::Image(format!(
+        "failed to decode {}: {first_err}",
+        input
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("image")
+    )))
+}
 
 /// Target output format for [`convert_image`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +153,7 @@ pub fn convert_image(
     target: ImageFormatTarget,
     undo: &UndoStore,
 ) -> Result<JobOutcome, WorkerError> {
-    let img = image::open(input)?;
+    let img = open_image(input)?;
     let bytes = encode_target(&img, target, 90)?;
     let out_path = unique_sibling_path(input, "", target.extension());
     fs::write(&out_path, &bytes)?;
@@ -106,7 +213,7 @@ pub fn resize_image(
         )));
     }
 
-    let img = image::open(input)?;
+    let img = open_image(input)?;
     let rgba = img.to_rgba8();
     let src_image = FirImage::from_vec_u8(
         rgba.width(),
@@ -161,7 +268,7 @@ pub fn crop_image(
         )));
     }
 
-    let img = image::open(input)?;
+    let img = open_image(input)?;
     let (img_w, img_h) = (img.width(), img.height());
     let right = x.saturating_add(width);
     let bottom = y.saturating_add(height);
@@ -191,9 +298,14 @@ pub fn crop_image(
     })
 }
 
-/// Returns the `(width, height)` in pixels of `input` without decoding the full pixel buffer.
+/// Returns the `(width, height)` in pixels of `input`, falling back to full decode
+/// for container formats like HEIC/HEIF/AVIF.
 pub fn image_dimensions(input: &Path) -> Result<(u32, u32), WorkerError> {
-    Ok(image::image_dimensions(input)?)
+    if let Ok(dims) = image::image_dimensions(input) {
+        return Ok(dims);
+    }
+    let img = open_image(input)?;
+    Ok((img.width(), img.height()))
 }
 
 /// Blurs a rectangular region `(x, y, width, height)` in `input` with Gaussian `blur_sigma`,
@@ -218,7 +330,7 @@ pub fn redact_image(
         )));
     }
 
-    let img = image::open(input)?;
+    let img = open_image(input)?;
     let (img_w, img_h) = (img.width(), img.height());
     let right = x.saturating_add(width);
     let bottom = y.saturating_add(height);
@@ -261,7 +373,7 @@ pub fn add_background(
     padding: u32,
     undo: &UndoStore,
 ) -> Result<JobOutcome, WorkerError> {
-    let img = image::open(input)?;
+    let img = open_image(input)?;
     let fg = img.to_rgba8();
     let pad2 = padding.checked_mul(2).ok_or_else(|| {
         WorkerError::InvalidInput(format!("padding {padding} overflows image dimensions"))
@@ -296,7 +408,7 @@ pub fn add_background(
 
 /// Decodes all QR code payloads found in `input` using `rqrr`.
 pub fn decode_qr(input: &Path) -> Result<Vec<String>, WorkerError> {
-    let img = image::open(input)?;
+    let img = open_image(input)?;
     let luma = img.to_luma8();
     let mut prepared = rqrr::PreparedImage::prepare(luma);
     let grids = prepared.detect_grids();
@@ -332,7 +444,7 @@ pub fn create_collage(
 
     let mut images = Vec::with_capacity(inputs.len());
     for path in inputs {
-        images.push(image::open(path)?);
+        images.push(open_image(path)?);
     }
 
     let cell_w = images
@@ -490,7 +602,7 @@ fn encode_compressed_bytes(
         .unwrap_or(false);
 
     if is_png {
-        let img = image::open(input)?;
+        let img = open_image(input)?;
         let raw_png = encode_target(&img, ImageFormatTarget::Png, quality)?;
         let preset = if quality <= 50 { 3 } else { 2 };
         let opts = oxipng::Options::from_preset(preset);
@@ -498,7 +610,7 @@ fn encode_compressed_bytes(
             .map_err(|e| WorkerError::Image(e.to_string()))?;
         Ok((optimized, "png"))
     } else {
-        let img = image::open(input)?;
+        let img = open_image(input)?;
         let bytes = encode_target(&img, ImageFormatTarget::Jpg, quality)?;
         Ok((bytes, "jpg"))
     }

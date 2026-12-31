@@ -11,9 +11,8 @@ pub fn classify_path(path: &Path) -> RingCategory {
     };
 
     match ext.to_ascii_lowercase().as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "avif" | "gif" | "bmp" | "tiff" | "heic" => {
-            RingCategory::Images
-        }
+        "png" | "jpg" | "jpeg" | "webp" | "avif" | "gif" | "bmp" | "tiff" | "heic" | "heif"
+        | "hif" | "jxl" => RingCategory::Images,
         "mp4" | "mkv" | "mov" | "webm" | "avi" => RingCategory::Video,
         "mp3" | "wav" | "m4a" | "flac" | "ogg" | "aac" | "aiff" => RingCategory::Audio,
         "pdf" => RingCategory::Pdf,
