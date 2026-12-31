@@ -134,10 +134,7 @@ pub fn studio_footer<S: 'static>(
 }
 
 pub fn filename_label(path: &std::path::Path) -> String {
-    let raw = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let raw = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     const MAX_CHARS: usize = 26;
     if raw.chars().count() <= MAX_CHARS {
         raw.to_owned()

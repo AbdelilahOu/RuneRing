@@ -10,9 +10,8 @@ use crate::features::studios::chrome::{
 use crate::features::studios::{StudioAction, IMAGE_STUDIO_SIZE};
 use crate::ring::accent_to_color;
 use crate::ui::theme::{
-    active_segment_fill, badge, sheet_bg,
-    subtitle, with_sheet_material, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY,
-    RADIUS_CONTROL, RADIUS_SHEET, SEGMENT_TRACK_BG, SPECULAR_RIM, SYSTEM_BLUE,
+    active_segment_fill, badge, sheet_bg, subtitle, with_sheet_material, HAIRLINE, LABEL_PRIMARY,
+    LABEL_SECONDARY, RADIUS_CONTROL, RADIUS_SHEET, SEGMENT_TRACK_BG, SPECULAR_RIM, SYSTEM_BLUE,
     SYSTEM_RED,
 };
 

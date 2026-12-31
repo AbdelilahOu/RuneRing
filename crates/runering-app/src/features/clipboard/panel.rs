@@ -4,10 +4,9 @@ use runering_core::{ClipboardHistory, LookConfig};
 use crate::ring::accent_to_color;
 use crate::ui::components::truncate_preview;
 use crate::ui::theme::{
-    badge, body, caption, on_accent_label, sheet_bg, subtitle, title,
-    with_sheet_material, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY,
-    LABEL_TERTIARY, RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM,
-    SYSTEM_GREEN,
+    badge, body, caption, on_accent_label, sheet_bg, subtitle, title, with_sheet_material, CARD_BG,
+    CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
+    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM, SYSTEM_GREEN,
 };
 
 /// Interactive actions emitted by the Clipboard History panel.

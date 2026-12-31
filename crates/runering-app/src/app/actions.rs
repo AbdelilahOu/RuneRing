@@ -2,12 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rune::{ClipboardContent, Drag, FileDialogOptions, Pixels, TextEdit, Tx};
-use runering_bridge::{
-    apply_system_shortcut, ShortcutApplyResult, ShortcutError, SummonRequest,
-};
+use runering_bridge::{apply_system_shortcut, ShortcutApplyResult, ShortcutError, SummonRequest};
 use runering_core::{
-    route_files, save_rings_config, step_overlay_phase, ClipboardKind,
-    OverlayEvent, OverlayPhase, RingCategory, SliceAction, SliceKind, ToolId,
+    route_files, save_rings_config, step_overlay_phase, ClipboardKind, OverlayEvent, OverlayPhase,
+    RingCategory, SliceAction, SliceKind, ToolId,
 };
 use runering_workers::{
     check_for_update, download_and_apply_update_with_progress, transcribe_pcm_with_registry,
@@ -16,8 +14,8 @@ use runering_workers::{
 };
 
 use crate::app::state::{
-    default_clipboard_path, default_rings_config_path, unix_now_secs,
-    ActiveDictation, ActiveJob, ActiveToast, AppState,
+    default_clipboard_path, default_rings_config_path, unix_now_secs, ActiveDictation, ActiveJob,
+    ActiveToast, AppState,
 };
 use crate::dispatch::{self, ToolParams};
 use crate::features::audio::trim_studio::AudioTrimState;
@@ -405,7 +403,12 @@ impl AppState {
         self.sync_overlay_size();
     }
 
-    pub(crate) fn open_image_crop_studio(&mut self, idx: usize, slice: SliceAction, tx: Option<&mut Tx>) {
+    pub(crate) fn open_image_crop_studio(
+        &mut self,
+        idx: usize,
+        slice: SliceAction,
+        tx: Option<&mut Tx>,
+    ) {
         let Some(input) = self.files.first().cloned() else {
             self.toast_message = "Drop an image to crop".to_owned();
             return;
@@ -447,7 +450,12 @@ impl AppState {
         );
     }
 
-    pub(crate) fn open_video_trim_studio(&mut self, idx: usize, slice: SliceAction, tx: Option<&mut Tx>) {
+    pub(crate) fn open_video_trim_studio(
+        &mut self,
+        idx: usize,
+        slice: SliceAction,
+        tx: Option<&mut Tx>,
+    ) {
         let Some(input) = self.files.first().cloned() else {
             self.toast_message = "Drop a video to trim".to_owned();
             return;
@@ -507,7 +515,12 @@ impl AppState {
         );
     }
 
-    pub(crate) fn open_audio_trim_studio(&mut self, idx: usize, slice: SliceAction, tx: Option<&mut Tx>) {
+    pub(crate) fn open_audio_trim_studio(
+        &mut self,
+        idx: usize,
+        slice: SliceAction,
+        tx: Option<&mut Tx>,
+    ) {
         let Some(input) = self.files.first().cloned() else {
             self.toast_message = "Drop an audio file to trim".to_owned();
             return;
@@ -1348,7 +1361,11 @@ impl AppState {
         }
     }
 
-    pub(crate) fn handle_clipboard_action(&mut self, action: ClipboardPanelAction, tx: Option<&mut Tx>) {
+    pub(crate) fn handle_clipboard_action(
+        &mut self,
+        action: ClipboardPanelAction,
+        tx: Option<&mut Tx>,
+    ) {
         match action {
             ClipboardPanelAction::TogglePin(id) => {
                 self.clipboard.toggle_pin(id);
@@ -1389,7 +1406,11 @@ impl AppState {
         }
     }
 
-    pub(crate) fn handle_settings_action(&mut self, action: SettingsPanelAction, tx: Option<&mut Tx>) {
+    pub(crate) fn handle_settings_action(
+        &mut self,
+        action: SettingsPanelAction,
+        tx: Option<&mut Tx>,
+    ) {
         match action {
             SettingsPanelAction::SelectTab(tab) => {
                 self.shortcut_capture = ShortcutCaptureState::Idle;
@@ -1903,7 +1924,11 @@ impl AppState {
         }
     }
 
-    pub(crate) fn handle_tool_params_action(&mut self, action: ToolParamsAction, tx: Option<&mut Tx>) {
+    pub(crate) fn handle_tool_params_action(
+        &mut self,
+        action: ToolParamsAction,
+        tx: Option<&mut Tx>,
+    ) {
         match action {
             ToolParamsAction::SetQuality(quality) => {
                 if let Some(tp) = &mut self.tool_params {

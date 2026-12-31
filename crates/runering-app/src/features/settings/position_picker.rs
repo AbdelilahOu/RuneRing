@@ -7,8 +7,8 @@ use runering_core::ScreenPosition;
 use crate::features::settings::SettingsPanelAction;
 use crate::ui::components::{push_arc, push_closed_poly};
 use crate::ui::theme::{
-    active_segment_fill, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_SECONDARY,
-    LABEL_TERTIARY, SEGMENT_TRACK_BG, SPECULAR_RIM,
+    active_segment_fill, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_SECONDARY, LABEL_TERTIARY,
+    SEGMENT_TRACK_BG, SPECULAR_RIM,
 };
 
 const POS_SELECTOR_W: f32 = 176.0;

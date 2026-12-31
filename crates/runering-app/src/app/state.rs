@@ -315,7 +315,9 @@ pub(crate) fn default_rings_config_path() -> PathBuf {
     default_config_dir().join("rings.toml")
 }
 
-pub(crate) fn initial_ai_pack_statuses(registry: &AiPackRegistry) -> HashMap<AiPackId, AiPackUiStatus> {
+pub(crate) fn initial_ai_pack_statuses(
+    registry: &AiPackRegistry,
+) -> HashMap<AiPackId, AiPackUiStatus> {
     let mut map = HashMap::new();
     for spec in AiPackRegistry::catalog() {
         let status = match registry.status(spec.id) {
@@ -396,7 +398,6 @@ impl AppState {
         }
     }
 
-
     pub(crate) fn geometry(&self) -> RadialGeometry {
         self.look.geometry()
     }
@@ -408,7 +409,6 @@ impl AppState {
             self.config.slices_for(self.category)
         }
     }
-
 
     pub(crate) fn current_bloom(&self) -> f32 {
         self.bloom.sample(self.now).clamp(0.0, 1.25)

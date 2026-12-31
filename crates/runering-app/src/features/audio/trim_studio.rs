@@ -11,8 +11,8 @@ use crate::features::studios::timeline::{
 };
 use crate::features::studios::{StudioAction, AUDIO_STUDIO_SIZE};
 use crate::ui::theme::{
-    sheet_bg, subtitle, with_sheet_material, HAIRLINE, LABEL_PRIMARY,
-    LABEL_SECONDARY, RADIUS_SHEET, SPECULAR_RIM, SYSTEM_BLUE, SYSTEM_RED,
+    sheet_bg, subtitle, with_sheet_material, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY,
+    RADIUS_SHEET, SPECULAR_RIM, SYSTEM_BLUE, SYSTEM_RED,
 };
 
 pub const AUDIO_TIMELINE_W: f32 = 500.0;
@@ -76,7 +76,6 @@ pub fn build_waveform_shape(peaks: &[f32], range: &TimelineRange, w: f32, h: f32
 
     shape
 }
-
 
 pub fn render_audio_trim_studio<S: 'static>(
     s: &AudioTrimState,

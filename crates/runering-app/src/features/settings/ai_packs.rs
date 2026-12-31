@@ -10,10 +10,9 @@ use crate::ui::components::{
 };
 use crate::ui::icons::slice_icon_el;
 use crate::ui::theme::{
-    badge, body_semibold, caption, on_accent_label, sheet_bg, subtitle, title,
-    with_sheet_material, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY,
-    LABEL_TERTIARY, RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM,
-    SYSTEM_GREEN, SYSTEM_RED,
+    badge, body_semibold, caption, on_accent_label, sheet_bg, subtitle, title, with_sheet_material,
+    CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
+    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM, SYSTEM_GREEN, SYSTEM_RED,
 };
 
 /// UI status for an individual local AI model pack.

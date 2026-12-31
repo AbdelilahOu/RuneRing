@@ -5,10 +5,10 @@ use crate::ring::accent_to_color;
 use crate::ui::components::truncate_preview;
 use crate::ui::icons::slice_icon_el;
 use crate::ui::theme::{
-    active_segment_fill, badge, body, caption, on_accent_label, section_label,
-    sheet_bg, subtitle, title, with_sheet_material, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY,
-    LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL,
-    RADIUS_SEGMENT_THUMB, RADIUS_SHEET, RADIUS_TRACK, SEGMENT_TRACK_BG, SPECULAR_RIM, SYSTEM_RED,
+    active_segment_fill, badge, body, caption, on_accent_label, section_label, sheet_bg, subtitle,
+    title, with_sheet_material, CARD_BG, CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY,
+    LABEL_TERTIARY, RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL, RADIUS_SEGMENT_THUMB, RADIUS_SHEET,
+    RADIUS_TRACK, SEGMENT_TRACK_BG, SPECULAR_RIM, SYSTEM_RED,
 };
 
 /// Selectable icon presets in the visual Slice Editor icon picker.

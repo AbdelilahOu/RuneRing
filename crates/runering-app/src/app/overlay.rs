@@ -88,7 +88,12 @@ pub(crate) fn overlay_placement_for(
     }
 }
 
-pub(crate) fn on_displays(s: &mut AppState, _ev: &DisplayEvent, displays: &[Display], _tx: &mut Tx) {
+pub(crate) fn on_displays(
+    s: &mut AppState,
+    _ev: &DisplayEvent,
+    displays: &[Display],
+    _tx: &mut Tx,
+) {
     let target = displays
         .iter()
         .find(|d| d.primary)
@@ -289,7 +294,11 @@ impl AppState {
         }
     }
 
-    pub(crate) fn apply_effects(&mut self, effects: Effects<MachineEffect>, mut tx: Option<&mut Tx>) {
+    pub(crate) fn apply_effects(
+        &mut self,
+        effects: Effects<MachineEffect>,
+        mut tx: Option<&mut Tx>,
+    ) {
         for eff in effects {
             match eff {
                 MachineEffect::ShowOverlay => {

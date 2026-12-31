@@ -10,7 +10,9 @@ use rune::{Drag, El, Tx};
 use runering_core::LookConfig;
 
 use crate::features::audio::trim_studio::{render_audio_trim_studio, AudioTrimState};
-use crate::features::images::crop_studio::{render_image_crop_studio, AspectPreset, ImageCropState};
+use crate::features::images::crop_studio::{
+    render_image_crop_studio, AspectPreset, ImageCropState,
+};
 use crate::features::video::trim_studio::{render_video_trim_studio, VideoTrimState};
 
 pub const IMAGE_STUDIO_SIZE: (f32, f32) = (640.0, 480.0);

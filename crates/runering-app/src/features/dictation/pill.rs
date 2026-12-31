@@ -4,8 +4,8 @@ use runering_core::LookConfig;
 
 use crate::ring::accent_to_color;
 use crate::ui::theme::{
-    badge, body_semibold, on_accent_label, sheet_bg, with_sheet_material, CONTROL_BG,
-    HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, RADIUS_PILL, SPECULAR_RIM, SYSTEM_RED,
+    badge, body_semibold, on_accent_label, sheet_bg, with_sheet_material, CONTROL_BG, HAIRLINE,
+    LABEL_PRIMARY, LABEL_SECONDARY, RADIUS_PILL, SPECULAR_RIM, SYSTEM_RED,
 };
 
 /// Interactive actions emitted by the compact Live Dictation pill.

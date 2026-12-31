@@ -1,10 +1,7 @@
 use rune::shape::{FillRule, LineCap, Path, Shape};
 use rune::{canvas, el, row, text, Color, Drag, El, Phase};
 
-use crate::ui::theme::{
-    badge, caption, section_label, LABEL_PRIMARY, LABEL_TERTIARY,
-    SYSTEM_BLUE,
-};
+use crate::ui::theme::{badge, caption, section_label, LABEL_PRIMARY, LABEL_TERTIARY, SYSTEM_BLUE};
 
 pub const RULER_H: f32 = 20.0;
 pub const MIN_TIMELINE_SPAN_SECS: f64 = 0.2;
@@ -296,19 +293,16 @@ fn format_ruler_label(secs: f64) -> String {
 
 /// Renders Cap's precision time ruler with hanging ticks and evenly spaced timestamp labels.
 pub fn render_cap_ruler(range: &TimelineRange, w: f32) -> El {
-    let mut ruler = el()
-        .size(w, RULER_H)
-        .clip_x()
-        .child(
-            canvas(build_ruler_shape(
-                range.duration_secs,
-                range.playhead_frac(),
-                w,
-                RULER_H,
-            ))
-            .absolute(0.0, 0.0)
-            .size(w, RULER_H),
-        );
+    let mut ruler = el().size(w, RULER_H).clip_x().child(
+        canvas(build_ruler_shape(
+            range.duration_secs,
+            range.playhead_frac(),
+            w,
+            RULER_H,
+        ))
+        .absolute(0.0, 0.0)
+        .size(w, RULER_H),
+    );
 
     if range.duration_secs > 0.0 {
         let major = ruler_major_step(range.duration_secs);
@@ -329,14 +323,7 @@ pub fn render_cap_ruler(range: &TimelineRange, w: f32) -> El {
     ruler
 }
 
-fn push_rounded_rect_contour(
-    mut path: Path,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radius: f32,
-) -> Path {
+fn push_rounded_rect_contour(mut path: Path, x: f32, y: f32, w: f32, h: f32, radius: f32) -> Path {
     if w <= 0.0 || h <= 0.0 {
         return path;
     }
@@ -421,14 +408,8 @@ pub fn build_timeline_overlay_shape(range: &TimelineRange, w: f32, h: f32) -> Sh
     // ONE seamless molded blue frame (outer rounded rect minus inner rounded window cutout).
     let mut frame_path = push_rounded_rect_contour(Path::new(), bar_x, 0.0, span_w, h, 10.0);
     if inner_w > 2.0 && inner_h > 2.0 {
-        frame_path = push_rounded_rect_contour(
-            frame_path,
-            inner_x,
-            border_v,
-            inner_w,
-            inner_h,
-            6.0,
-        );
+        frame_path =
+            push_rounded_rect_contour(frame_path, inner_x, border_v, inner_w, inner_h, 6.0);
     }
     shape = shape.fill_path_with(&frame_path, FillRule::EvenOdd, blue);
     if is_dragging_range {
@@ -486,7 +467,6 @@ pub fn render_timestamp_row(range: &TimelineRange) -> El {
                 .child(text(dur).font(badge()).color(LABEL_PRIMARY)),
         )
 }
-
 
 #[cfg(test)]
 mod tests {

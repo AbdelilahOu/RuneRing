@@ -1393,7 +1393,11 @@ pub fn build_radial_wheel_el<S: 'static>(
                     .absolute(ax - 12.0, ay - 12.0)
                     .size(24.0, 24.0)
                     .center()
-                    .child(crate::ui::icons::slice_icon_el(&slice.icon, 18.0, icon_color))
+                    .child(crate::ui::icons::slice_icon_el(
+                        &slice.icon,
+                        18.0,
+                        icon_color,
+                    ))
             };
             root = root.child(badge_el);
         }

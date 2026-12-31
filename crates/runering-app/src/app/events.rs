@@ -2,9 +2,7 @@ use std::path::PathBuf;
 
 use rune::{el, ClipboardContent, Color, Cx, El, Key, KeyEvent, TextEdit, Tx};
 use runering_bridge::{HyprlandCursorProvider, SummonRequest};
-use runering_core::{
-    normalize_shortcut, OverlayEvent, OverlayPhase, RingCategory, ToolId,
-};
+use runering_core::{normalize_shortcut, OverlayEvent, OverlayPhase, RingCategory, ToolId};
 
 use crate::app::state::AppState;
 use crate::features::clipboard::panel::render_clipboard_panel;
@@ -16,9 +14,7 @@ use crate::features::settings::slices::render_slice_editor_panel;
 use crate::features::settings::{render_settings_panel, ShortcutCaptureState};
 use crate::features::studios::{render_studio_panel, StudioAction, StudioState};
 use crate::features::ActivePanel;
-use crate::ring::{
-    render_ring_style, render_standalone_toast, RadialRenderParams, ToastViewData,
-};
+use crate::ring::{render_ring_style, render_standalone_toast, RadialRenderParams, ToastViewData};
 
 pub(crate) fn held_mod_keycaps(mods: rune::Mods) -> Vec<String> {
     let mut caps = Vec::new();
@@ -58,7 +54,9 @@ pub(crate) fn held_mod_keycaps(mods: rune::Mods) -> Vec<String> {
     caps
 }
 
-pub(crate) fn recorded_shortcut_from_key_event(ev: &KeyEvent) -> Option<Result<String, &'static str>> {
+pub(crate) fn recorded_shortcut_from_key_event(
+    ev: &KeyEvent,
+) -> Option<Result<String, &'static str>> {
     if matches!(ev.key, Key::Modifier { .. }) {
         return None;
     }

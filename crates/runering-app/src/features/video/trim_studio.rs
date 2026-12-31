@@ -3,17 +3,15 @@ use std::path::PathBuf;
 use rune::{canvas, col, el, row, text, Color, Drag, El, Pixels, SurfaceFit, Tx};
 use runering_core::{LookConfig, SliceAction};
 
-use crate::features::studios::chrome::{
-    filename_label, studio_footer, studio_header,
-};
+use crate::features::studios::chrome::{filename_label, studio_footer, studio_header};
 use crate::features::studios::timeline::{
     build_timeline_overlay_shape, format_clip_duration, render_cap_ruler, render_timestamp_row,
     TimelineRange,
 };
 use crate::features::studios::{StudioAction, VIDEO_STUDIO_SIZE};
 use crate::ui::theme::{
-    sheet_bg, subtitle, with_sheet_material, HAIRLINE, LABEL_SECONDARY,
-    LABEL_TERTIARY, RADIUS_SHEET, SPECULAR_RIM, SYSTEM_BLUE, SYSTEM_RED,
+    sheet_bg, subtitle, with_sheet_material, HAIRLINE, LABEL_SECONDARY, LABEL_TERTIARY,
+    RADIUS_SHEET, SPECULAR_RIM, SYSTEM_BLUE, SYSTEM_RED,
 };
 
 pub const VIDEO_STAGE_W: f32 = 600.0;
