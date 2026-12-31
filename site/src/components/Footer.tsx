@@ -31,7 +31,7 @@ export default function Footer(props: {
               A native, GPU-rendered radial file &amp; action menu built in Rust
               with Anomaly’s Rune framework.
             </p>
-            <span class="footer-license-pill">MIT / Apache-2.0 · 100% Offline</span>
+            <span class="footer-license-pill">MIT / Apache-2.0 · Offline</span>
           </div>
 
           <div class="footer-col">

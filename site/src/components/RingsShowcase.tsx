@@ -231,7 +231,7 @@ function RingMicroDemos(props: {
               <h3>Offline Transcription &amp; two-pass GIFs</h3>
               <p>
                 Transcribe speech locally with TinyASR to clipboard,{" "}
-                <code>.txt</code>, or <code>.srt</code> subtitles — or export
+                <code>.txt</code>, or <code>.srt</code> subtitles, or export
                 palettegen GIFs and audio tracks.
               </p>
             </div>
@@ -261,7 +261,7 @@ function RingMicroDemos(props: {
               <p>
                 Turn voice memos and interviews into clipboard text,{" "}
                 <code>.txt</code>, or timecoded <code>.srt</code> subtitles with
-                local TinyASR + Silero VAD.
+                local TinyASR and Silero VAD.
               </p>
             </div>
           </div>
@@ -319,8 +319,8 @@ function RingMicroDemos(props: {
             <div class="mini-demo-copy">
               <h3>Visual Audio Trim Studio</h3>
               <p>
-                Drag start and end markers on a waveform timeline to snip clean
-                audio clips without opening a heavy DAW.
+                Drag start and end markers on a waveform timeline to cut audio
+                clips without opening a full DAW.
               </p>
             </div>
           </div>
@@ -348,7 +348,7 @@ function RingMicroDemos(props: {
             <div class="mini-demo-copy">
               <h3>PDF Redaction Studio</h3>
               <p>
-                Multi-page preview with offline AI PII auto-detect, manual drag
+                Multi-page preview with offline AI PII detection, manual drag
                 boxes, Solid/Blur styles, click-to-unredact, and irreversible
                 rasterized export.
               </p>
@@ -397,7 +397,7 @@ function RingMicroDemos(props: {
               <h3>Pure-Rust merge, split &amp; compress</h3>
               <p>
                 Combine dropped PDFs, stream-compress with lopdf, lock with qpdf
-                passwords, or render every page to crisp PNGs.
+                passwords, or render every page to PNGs.
               </p>
             </div>
           </div>
@@ -420,8 +420,8 @@ function RingMicroDemos(props: {
             <div class="mini-demo-copy">
               <h3>Move, rename &amp; organize with Undo</h3>
               <p>
-                Native folder picker and instant folder sorting by type, every
-                step logged to SQLite so Undo puts files right back.
+                Native folder picker and folder sorting by type, with every step
+                logged to SQLite so Undo puts files right back.
               </p>
             </div>
           </div>
@@ -441,8 +441,8 @@ function RingMicroDemos(props: {
             <div class="mini-demo-copy">
               <h3>Floating File Shelf</h3>
               <p>
-                Park files on a lightweight floating shelf and drag them out
-                into Slack, email, or a browser tab whenever ready.
+                Park files on a floating shelf and drag them out into Slack,
+                email, or a browser tab whenever ready.
               </p>
             </div>
           </div>
@@ -491,8 +491,8 @@ function RingMicroDemos(props: {
             <div class="mini-demo-copy">
               <h3>Live Offline Dictation</h3>
               <p>
-                Record from your mic with a smooth gliding waveform pill and
-                transcribe speech straight to your clipboard — zero cloud calls.
+                Record from your mic with a gliding waveform pill and transcribe
+                speech straight to your clipboard with no cloud calls.
               </p>
             </div>
           </div>

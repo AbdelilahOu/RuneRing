@@ -40,12 +40,12 @@ function LandingPage(props: { onOpenDocs: () => void }) {
             <div class="metric-cell">
               <span class="metric-value">6 Rings · 4 Studios</span>
               <span class="metric-desc">
-                Context rings for Images, Video, Audio, PDF, Files, and Starter
-                — plus visual Crop, Trim, and PDF Redaction studios.
+                Context rings for Images, Video, Audio, PDF, Files, and Starter,
+                plus visual Crop, Trim, and PDF Redaction studios.
               </span>
             </div>
             <div class="metric-cell">
-              <span class="metric-value">100% Local AI</span>
+              <span class="metric-value">Local Only</span>
               <span class="metric-desc">
                 FFmpeg jobs, PDF redaction, ONNX cutouts, OCR, and TinyASR
                 speech dictation all run offline on your machine.
@@ -76,7 +76,7 @@ function LandingPage(props: { onOpenDocs: () => void }) {
             <h2>
               Built to stay out of your way.
               <br />
-              <span class="tone-muted">Everything stays on disk.</span>
+              <span class="tone-muted">Your files never leave disk.</span>
             </h2>
           </div>
 

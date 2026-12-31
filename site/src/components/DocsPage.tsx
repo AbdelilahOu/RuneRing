@@ -186,10 +186,9 @@ cd RuneRing
         <section id="studios-doc" class="docs-section">
           <h2>Built-in Mini Visual Studios</h2>
           <p>
-            For tasks that benefit from direct visual control, RuneRing launches
-            a compact GPU-rendered studio overlay directly inside the app —
-            supporting fractional-DPI centering and non-destructive sibling
-            exports backed by SQLite Undo:
+            For tasks that need direct visual control, RuneRing opens a compact
+            GPU-rendered studio overlay with fractional-DPI centering and
+            non-destructive sibling exports backed by SQLite Undo:
           </p>
           <ul class="docs-list">
             <li>
@@ -209,12 +208,12 @@ cd RuneRing
             <li>
               <strong>PDF Redaction Studio:</strong> Open from the{" "}
               <code>PDF</code> ring (requires <code>pdftoppm</code> for page
-              previews). Features multi-page navigation, offline{" "}
-              <strong>AI PII auto-detection</strong>, manual drag-to-redact
-              boxes, click-to-unredact/re-redact, <code>Solid</code> or{" "}
+              previews). It includes multi-page navigation, offline{" "}
+              <strong>AI PII detection</strong>, manual drag-to-redact boxes,
+              click-to-unredact/re-redact, <code>Solid</code> or{" "}
               <code>Blur</code> styles, <kbd>Ctrl+Z</kbd> undo, and{" "}
               <strong>irreversible rasterized PDF export</strong> so hidden
-              text is genuinely burned out.
+              text is removed from the exported file.
             </li>
           </ul>
         </section>
@@ -222,16 +221,15 @@ cd RuneRing
         <section id="speech" class="docs-section">
           <h2>Offline Speech Transcription &amp; Live Dictation</h2>
           <p>
-            Powered by vendored pure-Rust <strong>Telegram TinyASR</strong> (
-            <code>en-ru-uk</code>) and <strong>Silero VAD</strong> — 100%
-            offline with zero cloud calls or API keys:
+            Runs locally on vendored pure-Rust <strong>Telegram TinyASR</strong>{" "}
+            (<code>en-ru-uk</code>) and <strong>Silero VAD</strong>, with no
+            cloud calls or API keys:
           </p>
           <ul class="docs-list">
             <li>
               <strong>Live Dictation (Starter Ring → Dictate):</strong> Opens a
-              smooth gliding audio waveform pill, records from your microphone,
-              and transcribes speech straight to your system clipboard when you
-              stop.
+              gliding audio waveform pill, records from your microphone, and
+              transcribes speech to your system clipboard when you stop.
             </li>
             <li>
               <strong>File Transcription (Video &amp; Audio → Transcribe):</strong>{" "}
@@ -336,12 +334,12 @@ runering-app --daemon`}
         <section id="ai-updates" class="docs-section">
           <h2>Local AI Packs &amp; Verified Auto-Updater</h2>
           <p>
-            All tools run 100% offline with zero uploads. Optional local packs (
+            All tools run offline with no uploads. Optional local packs (
             <strong>Background Removal</strong>,{" "}
             <strong>PDF &amp; Image OCR</strong>, <strong>Share Safely</strong>,
-            and <strong>TinyASR Speech + Silero VAD</strong>) can be downloaded
-            on demand in <strong>Ring Settings → Local AI Packs</strong> with
-            live streaming progress bars.
+            and <strong>TinyASR Speech + Silero VAD</strong>) download on demand
+            in <strong>Ring Settings → Local AI Packs</strong> with live
+            progress bars.
           </p>
           <p>
             The built-in updater checks GitHub Releases, verifies every archive

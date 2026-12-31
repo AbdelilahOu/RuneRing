@@ -302,7 +302,7 @@ export default function HighlightsSection() {
                 <div class="onnx-pack-bar">
                   <div class="onnx-pack-head">
                     <span>Local Packs · TinyASR, OCR &amp; Cutout</span>
-                    <span style={{ color: "var(--green)" }}>100% Local</span>
+                    <span style={{ color: "var(--green)" }}>Offline</span>
                   </div>
                   <div class="onnx-track">
                     <div class="onnx-fill" />

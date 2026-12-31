@@ -183,23 +183,22 @@ function PdfRedactStudioDemo() {
         <h3>
           Hide sensitive data.
           <br />
-          <span class="tone-muted">Burned out for real.</span>
+          <span class="tone-muted">Removed from the file.</span>
         </h3>
         <p>
-          Open multi-page PDF previews straight from the wheel. Offline AI
-          detects emails, cards, and IDs automatically, or drag custom boxes
-          yourself — then click any region to un-redact or re-redact before
-          export.
+          Open multi-page PDF previews straight from the wheel. Offline AI flags
+          emails, cards, and IDs automatically, or you can draw boxes yourself.
+          Click any region to un-redact or re-redact it before exporting.
         </p>
         <ul class="studio-points">
-          <li>Offline AI PII auto-detect + manual drag-to-redact boxes</li>
+          <li>Offline AI PII detection plus manual drag-to-redact boxes</li>
           <li>
             Switch between <strong>Solid</strong> ink bars and{" "}
             <strong>Blur</strong>, with <kbd>Ctrl+Z</kbd> undo
           </li>
           <li>
-            Irreversible rasterized PDF export — original file kept safe with
-            SQLite Undo
+            Rasterized PDF export strips the underlying text while leaving your
+            original file untouched
           </li>
         </ul>
       </div>
@@ -293,12 +292,12 @@ function ImageCropStudioDemo() {
         <h3>
           Frame clean crops.
           <br />
-          <span class="tone-muted">Skip the heavy editor.</span>
+          <span class="tone-muted">Skip the full image editor.</span>
         </h3>
         <p>
-          Drop a PNG, JPEG, WebP, HEIC, AVIF, or JXL onto the wheel and launch
-          the visual Crop Studio. Drag handles over the live image preview and
-          export a crisp sibling file in one click.
+          Drop a PNG, JPEG, WebP, HEIC, AVIF, or JXL onto the wheel to open the
+          Crop Studio. Drag handles over the preview and save a new cropped copy
+          beside the original.
         </p>
         <ul class="studio-points">
           <li>Interactive corner handles with rule-of-thirds guides</li>
@@ -477,12 +476,12 @@ function TrimStudioDemo() {
         </h3>
         <p>
           Preview video frames or audio waveforms inside a compact timeline
-          studio. Drag start and end markers to isolate the exact segment you
-          need without waiting for a full NLE to boot.
+          studio. Drag start and end markers to cut the segment you need without
+          waiting for a full NLE to boot.
         </p>
         <ul class="studio-points">
-          <li>Frame-strip previews for video &amp; waveform view for audio</li>
-          <li>Draggable start &amp; end markers with live duration readout</li>
+          <li>Frame-strip previews for video and waveform view for audio</li>
+          <li>Draggable start and end markers with live duration readout</li>
           <li>Off-thread FFmpeg export with collision-safe sibling output</li>
         </ul>
       </div>
@@ -567,12 +566,12 @@ function SpeechDictationStudioDemo() {
                     ? "podcast_clip.txt"
                     : "product_demo.srt"}
               </span>
-              <span class="transcript-local-tag">100% Local · Zero Cloud</span>
+              <span class="transcript-local-tag">Offline · Local only</span>
             </div>
             <pre class="transcript-pre">
               {format() === "srt"
-                ? `1\n00:00:00,400 --> 00:00:03,120\nDrop any video or voice memo onto the ring.\n\n2\n00:00:03,240 --> 00:00:06,050\nTinyASR transcribes locally with zero uploads.`
-                : `Drop any video or voice memo onto the ring. TinyASR transcribes locally with zero uploads — ready to paste or save as subtitles.`}
+                ? `1\n00:00:00,400 --> 00:00:03,120\nDrop any video or voice memo onto the ring.\n\n2\n00:00:03,240 --> 00:00:06,050\nTinyASR transcribes locally with no uploads.`
+                : `Drop any video or voice memo onto the ring. TinyASR transcribes it locally with no uploads, ready to paste or save as subtitles.`}
             </pre>
           </div>
         </div>
@@ -591,23 +590,22 @@ function SpeechDictationStudioDemo() {
         <h3>
           Speak or transcribe.
           <br />
-          <span class="tone-muted">Not a byte leaves disk.</span>
+          <span class="tone-muted">Nothing leaves your machine.</span>
         </h3>
         <p>
-          Trigger <strong>Dictate</strong> from the Starter Ring to record with
-          a smooth gliding waveform pill and copy speech straight to your
-          clipboard — or run <strong>Transcribe</strong> on any Audio or Video
-          file to export Copy, <code>.txt</code>, or <code>.srt</code>{" "}
-          subtitles.
+          Run <strong>Dictate</strong> from the Starter Ring to record from your
+          mic and copy speech to your clipboard, or run{" "}
+          <strong>Transcribe</strong> on any Audio or Video file to export
+          clipboard text, <code>.txt</code>, or <code>.srt</code> subtitles.
         </p>
         <ul class="studio-points">
           <li>Gliding waveform pill for live microphone dictation</li>
           <li>
-            Audio &amp; Video file transcription to <strong>Clipboard</strong>,{" "}
+            Audio and Video transcription to <strong>Clipboard</strong>,{" "}
             <code>.txt</code>, or <code>.srt</code>
           </li>
           <li>
-            Powered by local <strong>Telegram TinyASR</strong> &amp;{" "}
+            Runs locally on <strong>Telegram TinyASR</strong> and{" "}
             <strong>Silero VAD</strong>
           </li>
         </ul>
@@ -630,9 +628,9 @@ export default function StudiosSection() {
             <span class="tone-muted">Crop, trim, redact &amp; dictate.</span>
           </h2>
           <p>
-            When a single click isn’t enough, RuneRing opens a focused mini
-            studio right on your desktop — with live previews, AI PII detection,
-            and offline speech transcription.
+            For tasks that need visual control, RuneRing opens a compact studio
+            right on your desktop with live previews, PII detection, and offline
+            speech transcription.
           </p>
         </div>
 

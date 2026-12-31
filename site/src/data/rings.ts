@@ -69,7 +69,7 @@ export const RINGS: RingDefinition[] = [
     sampleSize: "446 KB",
     triggerHint: "While dragging a photo",
     tagline:
-      "Convert, compress with live off-thread size estimates, crop in the Crop Studio, or run local AI — including HEIC, AVIF & JXL.",
+      "Convert, compress with live off-thread size estimates, crop in the Crop Studio, or run local AI, with HEIC, AVIF, and JXL support.",
     defaultEstimate: {
       label: "Live Estimate",
       badge: "-68%",
@@ -1364,15 +1364,15 @@ export const FAQ_ITEMS = [
   },
   {
     q: "How do the built-in Mini Studios work?",
-    a: "When you pick Crop on an image, Trim on a video or audio file, or Redact on a PDF, RuneRing opens a compact visual studio overlay right on your desktop. You can drag crop handles, slide timeline start/end markers, or review AI-detected PII redaction boxes (with Solid/Blur styles and click-to-unredact) before exporting a collision-safe output.",
+    a: "When you pick Crop on an image, Trim on a video or audio file, or Redact on a PDF, RuneRing opens a compact visual studio overlay on your desktop. You can drag crop handles, slide timeline start and end markers, or review AI-flagged PII boxes (with Solid or Blur styles and click-to-unredact) before exporting a collision-safe copy.",
   },
   {
     q: "Does offline dictation & transcription send audio to the cloud?",
-    a: "Never. Live Dictation (Starter Ring) and Audio/Video file transcription (Copy, .txt, or .srt) run 100% locally on your machine using pure-Rust Telegram TinyASR and Silero VAD after a one-time AI pack download in Settings.",
+    a: "No. Live Dictation from the Starter Ring and Audio/Video file transcription (Copy, .txt, or .srt) run locally on your machine using pure-Rust Telegram TinyASR and Silero VAD after a one-time AI pack download in Settings.",
   },
   {
     q: "Is PDF redaction actually permanent or just a black box on top?",
-    a: "PDF Redaction Studio exports an irreversible rasterized PDF so the underlying text and metadata inside redacted areas are genuinely burned out — while keeping your original source PDF untouched beside it with SQLite Undo.",
+    a: "PDF Redaction Studio exports an irreversible rasterized PDF so the underlying text and metadata inside redacted areas are removed from the output. Your original source PDF stays untouched beside it, with SQLite Undo.",
   },
   {
     q: "Which operating systems and desktop environments work?",

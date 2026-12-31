@@ -132,8 +132,8 @@ export default function LooksSection() {
             <div class="look-copy">
               <h3>Three GPU styles</h3>
               <p>
-                Switch cleanly between crisp <strong>Ring</strong>, translucent{" "}
-                <strong>Glass</strong>, and ultra-minimal <strong>Mono</strong>.
+                Switch between <strong>Ring</strong>, translucent{" "}
+                <strong>Glass</strong>, and minimal <strong>Mono</strong>.
               </p>
             </div>
 
