@@ -1850,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "runering-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rune",
  "rune-fx",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "runering-bridge"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1872,7 +1872,7 @@ dependencies = [
 
 [[package]]
 name = "runering-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "toml",
@@ -1880,7 +1880,7 @@ dependencies = [
 
 [[package]]
 name = "runering-workers"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fast_image_resize",
  "flate2",
