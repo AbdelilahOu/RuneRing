@@ -161,9 +161,9 @@ export default function HeroSection(props: { onOpenDocs: () => void }) {
           <AppIcon uid="hero" size={68} class="hero-app-icon" />
 
           <h1 class="hero-title">
-            One ring for every file.
+            Your desktop’s Swiss Army ring.
             <br />
-            <span class="tone-muted">No dialogs. No uploads.</span>
+            <span class="tone-muted">Fast, local, and reversible.</span>
           </h1>
 
           <p class="hero-lede">
