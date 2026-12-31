@@ -27,8 +27,8 @@ pub use shortcuts::{
     ShortcutError,
 };
 pub use wayland::{
-    default_runtime_socket_path, parse_hyprctl_cursorpos, HyprlandCursorProvider, WaylandBridge,
-    WaylandDragPeekMonitor,
+    default_runtime_socket_path, hyprland_logical_monitor_height, parse_hyprctl_cursorpos,
+    HyprlandCursorProvider, WaylandBridge, WaylandDragPeekMonitor,
 };
 pub use windows::{WindowsBridge, WindowsDragPeekMonitor};
 

@@ -20,6 +20,52 @@ pub fn default_runtime_socket_path() -> PathBuf {
 }
 
 #[derive(Deserialize)]
+struct HyprctlMonitorJson {
+    height: f64,
+    #[serde(default)]
+    scale: f64,
+    #[serde(default)]
+    focused: bool,
+    #[serde(default)]
+    reserved: [f64; 4],
+}
+
+/// Queries Hyprland's exact fractional-DPI usable monitor height (`height / scale - reserved_y`).
+///
+/// Wayland's `wl_output` often reports integer scale (`1` or `2`) instead of fractional scales
+/// such as `1.6`, causing `d.size.1 / d.scale` to overestimate logical height and push centered
+/// overlays toward the bottom of the display.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn hyprland_logical_monitor_height() -> Option<f32> {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    let out = Command::new("hyprctl")
+        .args(["monitors", "-j"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let list: Vec<HyprctlMonitorJson> = serde_json::from_slice(&out.stdout).ok()?;
+    let mon = list.iter().find(|m| m.focused).or_else(|| list.first())?;
+    let scale = if mon.scale.is_finite() && mon.scale > 0.0 {
+        mon.scale
+    } else {
+        1.0
+    };
+    let logical_h = ((mon.height / scale) - mon.reserved[1] - mon.reserved[3]) as f32;
+    if logical_h.is_finite() && logical_h > 100.0 {
+        Some(logical_h)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+pub fn hyprland_logical_monitor_height() -> Option<f32> {
+    None
+}
+
+#[derive(Deserialize)]
 struct HyprctlCursorJson {
     x: f32,
     y: f32,

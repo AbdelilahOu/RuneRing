@@ -3,6 +3,7 @@ pub mod clipboard;
 pub mod dictation;
 pub mod files;
 pub mod images;
+pub mod pdf;
 pub mod settings;
 pub mod studios;
 pub mod video;

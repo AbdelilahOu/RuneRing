@@ -34,6 +34,7 @@ pub enum ToolId {
     PdfExtractText,
     PdfProtect,
     PdfOcr,
+    PdfRedact,
     // Video Ring
     VideoCompress,
     VideoTrim,
@@ -278,6 +279,7 @@ impl RingsConfig {
                         4,
                     ),
                     builtin_slice("pdf-ocr", "OCR", "ocr", ToolId::PdfOcr, 5),
+                    builtin_slice("pdf-redact", "Redact", "shield", ToolId::PdfRedact, 6),
                 ],
             },
             RingDefinition {

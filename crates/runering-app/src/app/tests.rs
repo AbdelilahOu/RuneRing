@@ -1375,4 +1375,37 @@ fn mini_studios_open_dead_center_with_exact_sizes_and_escape_returns_to_ring() {
         state.desired_overlay_placement(),
         overlay_placement_for(ScreenPosition::Center, (560.0, 260.0), None)
     );
+
+    state.navigate_back_or_dismiss(None);
+    assert_eq!(state.active_panel, ActivePanel::None);
+
+    // 4. PDF Ring -> Redact opens PdfRedact studio (680x540) centered.
+    let pdf_path = PathBuf::from("/tmp/sample.pdf");
+    state.summon_with(
+        SummonRequest {
+            paths: vec![pdf_path],
+            cursor: None,
+        },
+        None,
+    );
+    assert_eq!(state.category, RingCategory::Pdf);
+    let redact_idx = state
+        .active_slices()
+        .iter()
+        .position(|s| s.kind == SliceKind::BuiltIn(ToolId::PdfRedact))
+        .expect("PDF Ring should include Redact");
+    state.trigger_slice(redact_idx, None);
+    assert_eq!(state.active_panel, ActivePanel::Studio);
+    assert!(matches!(state.studio, Some(StudioState::PdfRedact(_))));
+    assert_eq!(state.desired_overlay_size(), (740.0, 600.0));
+    assert_eq!(
+        state.desired_overlay_placement(),
+        overlay_placement_for(ScreenPosition::Center, (740.0, 600.0), None)
+    );
+    state.display_logical_height = Some(675.0);
+    assert_eq!(state.desired_overlay_size(), (740.0, 627.0));
+    assert_eq!(
+        state.desired_overlay_placement(),
+        overlay_placement_for(ScreenPosition::Center, (740.0, 627.0), Some(675.0))
+    );
 }

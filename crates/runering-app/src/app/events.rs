@@ -200,6 +200,36 @@ pub(crate) fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             false
         }
+        Key::Left
+            if s.active_panel == ActivePanel::Studio
+                && matches!(s.studio, Some(StudioState::PdfRedact(_))) =>
+        {
+            s.handle_studio_action(StudioAction::PdfPrevPage, Some(tx));
+            true
+        }
+        Key::Right
+            if s.active_panel == ActivePanel::Studio
+                && matches!(s.studio, Some(StudioState::PdfRedact(_))) =>
+        {
+            s.handle_studio_action(StudioAction::PdfNextPage, Some(tx));
+            true
+        }
+        Key::Command('z' | 'Z')
+            if s.active_panel == ActivePanel::Studio
+                && matches!(s.studio, Some(StudioState::PdfRedact(_))) =>
+        {
+            s.handle_studio_action(StudioAction::PdfUndo, Some(tx));
+            true
+        }
+        Key::Text(ch)
+            if ev.mods.ctrl
+                && ch.eq_ignore_ascii_case("z")
+                && s.active_panel == ActivePanel::Studio
+                && matches!(s.studio, Some(StudioState::PdfRedact(_))) =>
+        {
+            s.handle_studio_action(StudioAction::PdfUndo, Some(tx));
+            true
+        }
         Key::Enter if s.active_panel == ActivePanel::ToolParams => {
             let is_rename = s
                 .tool_params
@@ -516,6 +546,7 @@ pub(crate) fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             if let Some(st) = &s.studio {
                 let panel = render_studio_panel(
                     st,
+                    s.display_logical_height,
                     s.look,
                     |state: &mut AppState, act, tx| {
                         state.handle_studio_action(act, Some(tx));
@@ -525,6 +556,9 @@ pub(crate) fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                     },
                     |state: &mut AppState, drag, _tx| {
                         state.handle_studio_timeline_drag(drag);
+                    },
+                    |state: &mut AppState, drag, _tx| {
+                        state.handle_studio_pdf_drag(drag);
                     },
                 );
                 return el()

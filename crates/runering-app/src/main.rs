@@ -58,6 +58,7 @@ fn main() {
     let shortcut = normalize_shortcut(&overlay_state.config.summon_shortcut)
         .unwrap_or_else(|| "alt+space".to_owned());
     overlay_state.handles = handles.clone();
+    overlay_state.display_logical_height = app::overlay::hyprland_logical_monitor_height();
     overlay_state.phase = OverlayPhase::Hidden;
     overlay_state.hovered_slice = None;
     overlay_state.bloom.set(0.0);
