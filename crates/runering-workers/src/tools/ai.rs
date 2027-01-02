@@ -401,7 +401,7 @@ fn luhn_valid(digits: &str) -> bool {
         }
         sum += d;
     }
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 fn scan_numeric_spans(text: &str, allowed: impl Fn(u8) -> bool) -> Vec<(usize, usize, &str)> {

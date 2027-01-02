@@ -237,6 +237,9 @@ pub fn is_package_managed_install(exe_path: &Path) -> bool {
 
     #[cfg(unix)]
     {
+        if std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()) {
+            return true;
+        }
         const SYSTEM_PREFIXES: &[&str] = &[
             "/usr/bin",
             "/usr/local/bin",

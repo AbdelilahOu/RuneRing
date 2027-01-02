@@ -1066,6 +1066,7 @@ impl AppState {
         self.cancel_interactive_tool();
 
         let interactive = dispatch::is_interactive_screen_tool(&slice.kind);
+        let interactive_generation = interactive.then(|| self.interactive_slot.begin_operation());
         self.toast_message = format!("Running {}…", slice.label);
 
         let inputs = self.files.clone();
@@ -1086,6 +1087,7 @@ impl AppState {
                     &params,
                     &undo,
                     &interactive_slot,
+                    interactive_generation,
                     &ai_packs,
                 )?;
                 if let Some(copy_text) = explicit_clipboard
@@ -1945,6 +1947,11 @@ impl AppState {
                     cmd.args(["/C", "start", "", &url]);
                 } else {
                     cmd.arg(&url);
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
                 }
                 let _ = cmd.spawn();
                 Ok(JobOutcome {

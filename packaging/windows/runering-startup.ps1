@@ -33,8 +33,8 @@ if ($Action -eq 'Install') {
     if (-not (Test-Path -Path $RunKeyPath)) {
         New-Item -Path $RunKeyPath -Force | Out-Null
     }
-    Set-ItemProperty -Path $RunKeyPath -Name $RunValueName -Value "`"$ResolvedExe`""
-    Write-Host "Registered HKCU Run entry '$RunValueName' -> $ResolvedExe"
+    Set-ItemProperty -Path $RunKeyPath -Name $RunValueName -Value "`"$ResolvedExe`" --daemon"
+    Write-Host "Registered HKCU Run entry '$RunValueName' -> $ResolvedExe --daemon"
 
     if (-not (Test-Path -Path $StartMenuDir)) {
         New-Item -Path $StartMenuDir -ItemType Directory -Force | Out-Null

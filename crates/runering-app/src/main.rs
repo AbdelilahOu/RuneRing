@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod app;
 mod dispatch;
@@ -13,12 +14,12 @@ use rune::{
     OverlaySpec, ShortcutModifier, Tray, TrayEvent, TraySpec,
 };
 use runering_bridge::{default_bridge, SummonIpc, SummonRequest};
-use runering_core::{normalize_shortcut, OverlayPhase};
+use runering_core::{normalize_shortcut, route_files, OverlayPhase};
 
 use crate::app::events::{on_global_summon, on_key, poll, view};
 use crate::app::overlay::{desired_window_backdrop, on_displays};
 use crate::app::scenes::{app_spec, parse_launch_mode, tray_icon, tray_menu, LaunchMode};
-use crate::app::state::{AppState, OverlayHandles};
+use crate::app::state::{set_live_overlay_handle, AppState, OverlayHandles};
 use crate::ring::{RadialCompositor, CANVAS_SIZE};
 
 fn main() {
@@ -26,6 +27,23 @@ fn main() {
     let bridge = default_bridge();
 
     let initial_summon = match parse_launch_mode(&args) {
+        LaunchMode::PrintVersion => {
+            println!("runering-app {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        LaunchMode::PrintHelp => {
+            println!(
+                "RuneRing {} — Native radial file & action menu\n\n\
+                 Usage:\n  \
+                   runering-app [FILES...]        Open the ring immediately (default)\n  \
+                   runering-app --summon [FILES]  Summon the ring (reuses running daemon)\n  \
+                   runering-app --daemon          Start quietly in the system tray\n  \
+                   runering-app --version         Print version and exit\n  \
+                   runering-app --help            Print this help message",
+                env!("CARGO_PKG_VERSION")
+            );
+            return;
+        }
         // Headless mode (--snap / --tree / --strip / ...): no daemon socket, no tray, no compositor required.
         LaunchMode::Headless => {
             App::new(app_spec())
@@ -35,8 +53,8 @@ fn main() {
         }
         // Background daemon mode (`--daemon` / `--background`): start hidden in the tray.
         LaunchMode::Daemon => None,
-        // Interactive launch or `--summon`: forward to an existing daemon if one is running;
-        // otherwise start the daemon and immediately open the ring.
+        // Interactive launch (no args / launcher click) or `--summon`: forward to an existing
+        // daemon if one is running; otherwise start the daemon and immediately open the ring.
         LaunchMode::Interactive { paths } => {
             let cursor = bridge.query_cursor().ok().flatten();
             let req = SummonRequest { paths, cursor };
@@ -49,7 +67,7 @@ fn main() {
         }
     };
 
-    // Live desktop mode: windowless tray daemon + transparent radial overlay + global shortcuts + Unix IPC.
+    // Live desktop mode: windowless tray daemon + transparent radial overlay + global shortcuts + IPC.
     let handles = Arc::new(Mutex::new(OverlayHandles::default()));
     let mut overlay_state = AppState::default();
     if let Some(warn) = &overlay_state.config_warning {
@@ -62,6 +80,11 @@ fn main() {
     overlay_state.phase = OverlayPhase::Hidden;
     overlay_state.hovered_slice = None;
     overlay_state.bloom.set(0.0);
+    if let Some(req) = &initial_summon {
+        overlay_state.files = req.paths.clone();
+        overlay_state.last_cursor = req.cursor;
+        overlay_state.category = route_files(&req.paths);
+    }
 
     let mut app = App::new(app_spec())
         .app_id("dev.runering.app")
@@ -99,6 +122,11 @@ fn main() {
     );
 
     handles.lock().unwrap().ring = Some(overlay.clone());
+    set_live_overlay_handle(overlay.clone());
+    let handles_for_app = handles.clone();
+    app.handle().update(move |state, _| {
+        state.handles = handles_for_app;
+    });
 
     // Trigger one background update check on live startup if enabled in rings.toml.
     overlay.update(|state, _tx| {
@@ -107,11 +135,14 @@ fn main() {
         }
     });
 
-    // Interactive launches (app launcher click or `--summon` cold start) open the ring immediately.
+    // Interactive launches (double-clicking the app, Start Menu, or `--summon` cold start)
+    // open the ring immediately on the very first frame without requiring CLI arguments.
     if let Some(req) = initial_summon {
         overlay.update(move |state, tx| {
             state.summon_with(req, Some(tx));
         });
+        overlay.show();
+        overlay.request_keys();
     }
 
     // System tray icon & menu (live mode only).

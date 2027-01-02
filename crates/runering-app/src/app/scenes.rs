@@ -425,12 +425,28 @@ pub(crate) fn parse_summon_args(args: &[String]) -> Option<Vec<PathBuf>> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LaunchMode {
+    PrintVersion,
+    PrintHelp,
     Headless,
     Daemon,
     Interactive { paths: Vec<PathBuf> },
 }
 
 pub(crate) fn parse_launch_mode(args: &[String]) -> LaunchMode {
+    if args
+        .iter()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "--version" | "-V"))
+    {
+        return LaunchMode::PrintVersion;
+    }
+    if args
+        .iter()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "--help" | "-h"))
+    {
+        return LaunchMode::PrintHelp;
+    }
     if is_headless_invocation(args) {
         return LaunchMode::Headless;
     }

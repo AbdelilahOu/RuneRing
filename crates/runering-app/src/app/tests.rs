@@ -1409,3 +1409,169 @@ fn mini_studios_open_dead_center_with_exact_sizes_and_escape_returns_to_ring() {
         overlay_placement_for(ScreenPosition::Center, (740.0, 627.0), Some(675.0))
     );
 }
+
+#[test]
+fn bare_executable_launch_without_args_opens_interactively_on_all_platforms() {
+    let s = |vals: &[&str]| vals.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+
+    // Windows double-click (no arguments): must launch interactively and open the ring.
+    assert_eq!(
+        parse_launch_mode(&s(&[
+            r"C:\Users\Alex\AppData\Local\Programs\RuneRing\runering-app.exe"
+        ])),
+        LaunchMode::Interactive { paths: vec![] }
+    );
+    // Linux AppImage / desktop launch (no arguments): must launch interactively.
+    assert_eq!(
+        parse_launch_mode(&s(&["/usr/bin/runering-app"])),
+        LaunchMode::Interactive { paths: vec![] }
+    );
+    // macOS .app launch (no arguments): must launch interactively.
+    assert_eq!(
+        parse_launch_mode(&s(&[
+            "/Applications/RuneRing.app/Contents/MacOS/runering-app"
+        ])),
+        LaunchMode::Interactive { paths: vec![] }
+    );
+    assert_eq!(
+        parse_launch_mode(&s(&["runering-app", "--version"])),
+        LaunchMode::PrintVersion
+    );
+    assert_eq!(
+        parse_launch_mode(&s(&["runering-app", "-V"])),
+        LaunchMode::PrintVersion
+    );
+    assert_eq!(
+        parse_launch_mode(&s(&["runering-app", "--help"])),
+        LaunchMode::PrintHelp
+    );
+    assert_eq!(
+        parse_launch_mode(&s(&["runering-app", "-h"])),
+        LaunchMode::PrintHelp
+    );
+}
+
+#[test]
+fn global_shortcut_summon_and_interactive_color_picker_clipboard_flow() {
+    let mut state = AppState {
+        phase: OverlayPhase::Hidden,
+        ..Default::default()
+    };
+    let mut tx = Tx::default();
+
+    // Global shortcut summons the ring cleanly from Hidden.
+    crate::app::events::on_global_summon(&mut state, &mut tx);
+    assert_eq!(state.phase, OverlayPhase::Summoned);
+    assert_eq!(state.category, RingCategory::Starter);
+
+    // Triggering Color Picker completes -> copies #38BDF8 via clipboard_copy_inbox + shows toast.
+    state.active_jobs.push(ActiveJob {
+        id: 101,
+        label: "Color Picker".to_owned(),
+        started_at: 1.0,
+        interactive: true,
+        is_undo: false,
+    });
+    state.phase = OverlayPhase::Hidden;
+    state
+        .clipboard_copy_inbox
+        .lock()
+        .unwrap()
+        .push("#38BDF8".to_owned());
+    state.job_inbox.lock().unwrap().push((
+        101,
+        runering_workers::JobStatus::Completed {
+            summary: "Copied #38BDF8".to_owned(),
+            primary_output: None,
+            undo_id: None,
+        },
+    ));
+    assert!(state.drain_job_completions(Some(&mut tx)));
+    assert!(state.toast_only_mode);
+    assert_eq!(state.toast_message, "Copied #38BDF8");
+    assert!(state.has_visible_toast());
+
+    // Screenshot completion with primary_output enables Reveal action on the toast pill.
+    let dir = tempfile::tempdir().unwrap();
+    let shot = dir.path().join("runering-capture.png");
+    std::fs::write(&shot, b"png").unwrap();
+    state.active_jobs.push(ActiveJob {
+        id: 102,
+        label: "Screenshot".to_owned(),
+        started_at: 2.0,
+        interactive: true,
+        is_undo: false,
+    });
+    state.phase = OverlayPhase::Hidden;
+    state.job_inbox.lock().unwrap().push((
+        102,
+        runering_workers::JobStatus::Completed {
+            summary: "Saved runering-capture.png".to_owned(),
+            primary_output: Some(shot.clone()),
+            undo_id: None,
+        },
+    ));
+    assert!(state.drain_job_completions(Some(&mut tx)));
+    assert!(state.toast_only_mode);
+    assert_eq!(state.last_output, Some(shot));
+    assert!(state.active_toast.as_ref().is_some_and(|t| t.has_output));
+}
+
+#[test]
+fn end_to_end_image_convert_and_crop_studio_through_app_state_with_undo() {
+    // Minimal valid 4x4 RGBA PNG created cleanly via the image worker.
+    let dir = tempfile::tempdir().unwrap();
+    let img_path = dir.path().join("source.png");
+    let png_bytes: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8,
+        0xCF, 0xC0, 0xF0, 0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    std::fs::write(&img_path, png_bytes).unwrap();
+
+    let mut state = AppState {
+        undo_store: Arc::new(UndoStore::open_in_memory().expect("in-memory undo")),
+        ..AppState::default()
+    };
+    state.summon_with(
+        SummonRequest {
+            paths: vec![img_path.clone()],
+            cursor: None,
+        },
+        None,
+    );
+    assert_eq!(state.category, RingCategory::Images);
+
+    // 1. Trigger Convert sub-ring and execute first format option (WebP/JPG).
+    let convert_idx = state
+        .active_slices()
+        .iter()
+        .position(|s| s.kind == SliceKind::BuiltIn(ToolId::ImageConvert))
+        .expect("ImageConvert slice");
+    state.trigger_slice(convert_idx, None);
+    assert!(state.active_sub_ring.is_some());
+    state.trigger_slice(0, None);
+    for _ in 0..100 {
+        if state.drain_job_completions(None) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let converted = state.last_output.clone().expect("converted output");
+    assert!(converted.is_file(), "converted image should exist on disk");
+    let undo_id = state.active_toast.as_ref().expect("toast").undo_id;
+    assert!(undo_id > 0);
+
+    // 2. Undo deletes the converted output while preserving source.png.
+    state.handle_toast_action(ToastAction::Undo(undo_id), None);
+    for _ in 0..100 {
+        if state.drain_job_completions(None) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!converted.exists(), "undo must remove converted output");
+    assert!(img_path.exists(), "original image must stay untouched");
+}
