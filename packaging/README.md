@@ -1,115 +1,82 @@
 # RuneRing Packaging & Installation
 
-Build, install, autostart, and desktop integration files for `runering-app` across **Linux (Arch/Omarchy/Wayland)**, **macOS (Apple Silicon / Intel)**, and **Windows 10/11**.
+Native installers, packaging scripts, autostart, and desktop integration files for `runering-app` across **Linux (Ubuntu/Debian `.deb`, Fedora/openSUSE `.rpm`, Universal `.AppImage`, Arch `PKGBUILD`)**, **macOS (`.dmg`)**, and **Windows 10/11 (`Setup .exe`)**.
 
 ---
 
-## Linux (Arch / Omarchy / Wayland)
+## Linux (Ubuntu / Debian / Fedora / Arch / AppImage)
 
-### Build from Source
+### End-User Installation & Uninstall
+
+- **Ubuntu / Debian (`.deb`):** Double-click `runering-<version>-linux-x64.deb` in Ubuntu App Center, or install from terminal:
+  ```bash
+  sudo apt install ./runering-*-linux-x64.deb
+  ```
+  Uninstall: `sudo apt remove runering` (or remove from Ubuntu App Center).
+- **Fedora / openSUSE (`.rpm`):**
+  ```bash
+  sudo dnf install ./runering-*-linux-x64.rpm
+  ```
+  Uninstall: `sudo dnf remove runering`.
+- **Universal AppImage (`.AppImage`):**
+  Download `RuneRing-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x RuneRing-*.AppImage`), and double-click (or drop it into `~/Applications` / Gear Lever). Uninstall by deleting the `.AppImage` file.
+
+### Building Linux Packages Locally
 
 ```bash
 cargo build --release -p runering-app
-```
-
-Install the binary, desktop entry, and user service locally:
-
-```bash
-sudo install -Dm755 target/release/runering-app /usr/bin/runering-app
-sudo install -Dm644 packaging/linux/dev.runering.app.desktop /usr/share/applications/dev.runering.app.desktop
-sudo install -Dm644 packaging/linux/runering.service /usr/lib/systemd/user/runering.service
+./scripts/package-linux.sh target/release/runering-app 0.4.0 x64 dist
+./scripts/package-appimage.sh target/release/runering-app 0.4.0 dist
+./scripts/test-linux-packages.sh 0.4.0 dist
 ```
 
 ### Arch Linux / Omarchy Package
-
-Build and install from the repository checkout using the provided `PKGBUILD`:
 
 ```bash
 cd packaging/arch
 makepkg -si
 ```
 
-#### Optional Runtime Dependencies
+#### Runtime Dependencies
 
-- `ffmpeg` — video & audio transcoding actions
-- `poppler` (`pdftoppm`) — PDF page rasterization
-- `hyprpicker` / `kcolorchooser` — Wayland / X11 screen color picker
-- `hyprshot`, `grim` + `slurp`, `gnome-screenshot`, or `spectacle` — interactive region screenshot capture
+- **Screenshots & Color Picker:** Works out of the box via the native XDG Desktop Portal (`org.freedesktop.portal.Screenshot`) on Ubuntu GNOME, KDE Plasma, Fedora, and Wayland; also supports `hyprshot`, `hyprpicker`, `slurp`+`grim`, `gnome-screenshot`, `spectacle`, `flameshot`, `kcolorchooser`, `xcolor`, `gpick`, and `zenity`.
+- **Optional media/PDF tools:** `ffmpeg`, `poppler-utils` (`pdftoppm`), `qpdf`, `tesseract`.
 
 ### Autostart (`systemd --user`)
-
-Enable and start the background RuneRing daemon with your graphical session:
 
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now runering.service
 ```
 
-Check status or logs:
-
-```bash
-systemctl --user status runering.service
-journalctl --user -u runering.service -f
-```
-
 ### Hyprland Keybind & Native Liquid Glass Blur
-
-Add a summon binding to `~/.config/hypr/bindings.conf` (Omarchy) or `~/.config/hypr/hyprland.conf`:
 
 ```ini
 bind = ALT, SPACE, exec, runering-app --summon
-```
 
-Enable native Hyprland Dual Kawase GPU blur behind RuneRing's `"runering"` layer-shell overlay (used by `Clear` and `Frosted` materials):
-
-```ini
 # Enable native Hyprland Dual Kawase GPU blur behind RuneRing's glass overlay
 layerrule = blur, runering
 layerrule = ignorealpha 0.12, runering
 ```
 
-### File Manager Custom Actions
-
-Pass selected files directly to RuneRing so the matching file ring opens under your pointer:
-
-- **Dolphin (KDE):** Create `~/.local/share/kio/servicemenus/runering.desktop` with `Exec=runering-app --summon %F`.
-- **Thunar (XFCE):** *Edit → Configure custom actions → Add* with command `runering-app --summon %F` (enable for all file types and directories).
-- **Nautilus (GNOME):** Create an executable script at `~/.local/share/nautilus/scripts/Open in RuneRing` that runs:
-  ```bash
-  #!/usr/bin/env bash
-  exec runering-app --summon "$@"
-  ```
-  (or invoke `runering-app --summon %F` from a Nautilus custom action extension).
-
 ---
 
-## macOS (Apple Silicon / Intel)
+## macOS (Apple Silicon)
 
-### Build from Source
+### End-User Installation & Uninstall
+
+1. Download `RuneRing-<version>-macos-arm64.dmg` from GitHub Releases.
+2. Open the DMG and drag **RuneRing** into the **Applications** folder.
+3. Launch **RuneRing** from Applications or Spotlight (no CLI arguments required).
+4. **Uninstall:** Drag `/Applications/RuneRing.app` to the Trash.
+
+### Building & Verifying the macOS DMG Locally
 
 ```bash
 cargo build --release -p runering-app
+./scripts/package-macos.sh target/release/runering-app 0.4.0 arm64 dist
+./scripts/test-macos-dmg.sh dist/RuneRing-0.4.0-macos-arm64.dmg 0.4.0
 ```
-
-For a universal binary on macOS, build both `aarch64-apple-darwin` and `x86_64-apple-darwin` targets and combine them with `lipo`.
-
-### Assemble `RuneRing.app` Bundle
-
-Create a macOS `.app` bundle using `packaging/macos/Info.plist` (`LSUIElement = true` so RuneRing runs as a menu-bar/overlay utility without a Dock icon):
-
-```bash
-mkdir -p RuneRing.app/Contents/MacOS
-cp target/release/runering-app RuneRing.app/Contents/MacOS/runering-app
-cp packaging/macos/Info.plist RuneRing.app/Contents/Info.plist
-chmod +x RuneRing.app/Contents/MacOS/runering-app
-codesign --force --deep --sign - RuneRing.app
-mv RuneRing.app /Applications/RuneRing.app
-```
-
-### Autostart & Summoning
-
-- **Login Items:** Add `/Applications/RuneRing.app` under *System Settings → General → Login Items*.
-- **CLI Summon:** Invoke `/Applications/RuneRing.app/Contents/MacOS/runering-app --summon <files...>` from Raycast, Alfred, Shortcuts, or a Finder Quick Action (Automator *Run Shell Script* receiving files/folders as arguments).
 
 ### Optional Runtime Dependencies (Homebrew)
 
@@ -117,45 +84,29 @@ mv RuneRing.app /Applications/RuneRing.app
 brew install ffmpeg poppler
 ```
 
-Built-in macOS utilities (`screencapture -i` for region screenshots and `osascript -e 'choose color'` for the color picker) are discovered automatically with no extra packages required.
+Built-in macOS utilities (`screencapture -i` for screenshots and `osascript -e 'choose color'` for the color picker) work automatically with no extra packages.
 
 ---
 
 ## Windows 10 / 11
 
-### Build from Source
+### End-User Installation & Uninstall
 
-From a Developer PowerShell or standard PowerShell with the Rust MSVC toolchain:
+1. Download and double-click `RuneRing-Setup-<version>-windows-x64.exe` from GitHub Releases (installs per-user to `%LOCALAPPDATA%\Programs\RuneRing` — no administrator prompt needed).
+2. The installer creates a **Start Menu** shortcut, adds **Send To → RuneRing** in File Explorer, optionally enables silent system-tray startup (`--daemon`), and opens the Ring immediately.
+3. Clicking **RuneRing** in the Start Menu or double-clicking `runering-app.exe` opens the Ring directly with zero CLI arguments and no console window.
+4. **Uninstall:** Open **Windows Settings → Apps → Installed Apps → RuneRing → Uninstall**.
+
+### Building & Testing the Windows Installer Locally (Inno Setup 6)
 
 ```powershell
 cargo build --release -p runering-app
+$installer = .\scripts\build-windows-installer.ps1 -Executable target\release\runering-app.exe -Version 0.4.0 -Arch x64 -OutputDir dist
+.\scripts\test-windows-installer.ps1 -Installer $installer -Executable target\release\runering-app.exe -Version 0.4.0
 ```
 
-Copy the compiled binary to a stable user install location (for example `%LOCALAPPDATA%\Programs\RuneRing\runering-app.exe`):
+### Built-In & Optional Runtime Tools
 
-```powershell
-$InstallDir = "$env:LOCALAPPDATA\Programs\RuneRing"
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-Copy-Item target\release\runering-app.exe "$InstallDir\runering-app.exe" -Force
-```
+- **Screenshots & Color Picker:** Work out of the box with zero extra downloads (Windows Snipping Tool + built-in DPI-aware WinForms eyedropper & region capture fallback).
+- **Media / PDF Actions:** Optionally install `ffmpeg` and `poppler` (e.g. via `winget install Gyan.FFmpeg` / `scoop install poppler`).
 
-### Autostart & Start Menu Shortcut
-
-Use `packaging/windows/runering-startup.ps1` to register `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and create a Start Menu shortcut:
-
-```powershell
-.\packaging\windows\runering-startup.ps1 -Action Install -ExePath "$env:LOCALAPPDATA\Programs\RuneRing\runering-app.exe"
-```
-
-To remove the startup entry and Start Menu shortcut:
-
-```powershell
-.\packaging\windows\runering-startup.ps1 -Action Uninstall
-```
-
-### Explorer Integration & Optional Runtime Dependencies
-
-- **Send To Menu:** Place a shortcut to `runering-app.exe --summon` in `shell:sendto` (`%APPDATA%\Microsoft\Windows\SendTo`) to summon RuneRing on selected Explorer files.
-- **Screenshots:** Uses Windows Snipping Tool (`explorer ms-screenclip:`) out of the box.
-- **Color Picker:** Optionally install [Microsoft PowerToys](https://learn.microsoft.com/windows/powertoys/) (`PowerToys.ColorPickerUI.exe`).
-- **Media / PDF Actions:** Install `ffmpeg` and `poppler` (e.g. via `winget install Gyan.FFmpeg` / `scoop install poppler`) and ensure they are on `PATH`.

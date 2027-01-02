@@ -121,7 +121,7 @@ export default function DocsPage(props: { onNavigateHome: () => void }) {
         <section id="install" class="docs-section">
           <h2>Installation</h2>
           <p>
-            Download prebuilt binaries from{" "}
+            Download the native installer for your OS from{" "}
             <a
               href="https://github.com/AbdelilahOu/RuneRing/releases/latest"
               target="_blank"
@@ -129,9 +129,15 @@ export default function DocsPage(props: { onNavigateHome: () => void }) {
             >
               GitHub Releases
             </a>{" "}
-            (Linux <code>.tar.gz</code>, macOS <code>RuneRing.app.zip</code>,
-            Windows <code>.zip</code>) and verify with <code>SHA256SUMS.txt</code>,
-            or build from source with the included installer:
+            (Windows <code>Setup .exe</code>, macOS drag-to-Applications{" "}
+            <code>.dmg</code>, or Linux <code>.AppImage</code> /{" "}
+            <code>.deb</code> / <code>.rpm</code>), verified with{" "}
+            <code>SHA256SUMS.txt</code>. Double-clicking RuneRing opens the
+            ring immediately with no arguments needed. To uninstall, use{" "}
+            <strong>Windows Settings → Apps</strong>, drag{" "}
+            <code>RuneRing.app</code> to Trash on macOS, run{" "}
+            <code>sudo apt remove runering</code>, or delete the{" "}
+            <code>.AppImage</code>. You can also build from source:
           </p>
           <CodeBlock
             label="bash"

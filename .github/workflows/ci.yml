@@ -21,7 +21,7 @@ env:
 
 jobs:
   check:
-    name: Test, Clippy & Headless Snap (${{ matrix.os }})
+    name: OS Tests, Clippy & Installer Verification (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -43,7 +43,7 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux system dependencies
+      - name: Install Linux system & packaging dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -52,37 +52,88 @@ jobs:
             libxkbcommon-dev \
             libwayland-dev \
             libdbus-1-dev \
+            dbus \
             libvulkan1 \
             mesa-vulkan-drivers \
             ffmpeg \
-            poppler-utils
+            poppler-utils \
+            file
 
       - name: Install macOS system dependencies
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        run: brew install ffmpeg poppler
 
       - name: Install Windows system dependencies
         if: runner.os == 'Windows'
         shell: pwsh
         run: choco install ffmpeg --no-progress
 
-      - name: Run workspace tests
-        run: cargo test --workspace
+      - name: Run full workspace & OS-specific E2E tests
+        run: cargo test --workspace -- --nocapture
 
       - name: Run workspace clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Run headless ring snapshot
-        run: cargo run -p runering-app -- --snap target/ci-snap.png --scene ring --settle --size 360x360
+      - name: Build runering-app binary
+        run: cargo build -p runering-app
 
-      - name: Verify snapshot artifact (Unix)
+      - name: Verify bare CLI version & multi-scene headless UI snapshots (Unix)
         if: runner.os != 'Windows'
-        run: test -s target/ci-snap.png
+        run: |
+          ./target/debug/runering-app --version
+          for scene in ring starter settings clipboard; do
+            ./target/debug/runering-app --snap "target/ci-${scene}.png" --scene "${scene}" --settle --size 360x360
+            test -s "target/ci-${scene}.png"
+          done
 
-      - name: Verify snapshot artifact (Windows)
+      - name: Verify Windows GUI subsystem & multi-scene headless snapshots
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (-not (Test-Path target/ci-snap.png) -or ((Get-Item target/ci-snap.png).Length -eq 0)) {
-            throw "Expected non-empty target/ci-snap.png"
+          $exe = "target\debug\runering-app.exe"
+          $dumpbin = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          if ($dumpbin) {
+            $headers = & $dumpbin.FullName /headers $exe
+            if (-not ($headers | Select-String -SimpleMatch 'subsystem (Windows GUI)')) {
+              throw "runering-app.exe must be a Windows GUI subsystem executable (no console popup)"
+            }
           }
+          foreach ($scene in @('ring', 'starter', 'settings', 'clipboard')) {
+            $out = "target\ci-$scene.png"
+            $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @(
+              '--snap', $out, '--scene', $scene, '--settle', '--size', '360x360'
+            )
+            if ($p.ExitCode -ne 0) { throw "Headless snap for scene '$scene' failed with $($p.ExitCode)" }
+            if (-not (Test-Path $out) -or ((Get-Item $out).Length -eq 0)) {
+              throw "Expected non-empty $out"
+            }
+          }
+
+      - name: Build & verify Linux .deb, .rpm, and AppImage packages
+        if: runner.os == 'Linux'
+        run: |
+          VERSION="$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)"
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.41.2/nfpm_2.41.2_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin nfpm
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o /tmp/appimagetool
+          chmod +x /tmp/appimagetool
+          cp target/debug/runering-app target/ci-runering-app
+          strip target/ci-runering-app
+          ./scripts/package-linux.sh target/ci-runering-app "$VERSION" x64 target/ci-dist
+          APPIMAGETOOL=/tmp/appimagetool ./scripts/package-appimage.sh target/ci-runering-app "$VERSION" target/ci-dist
+          ./scripts/test-linux-packages.sh "$VERSION" target/ci-dist
+
+      - name: Build & verify macOS drag-to-Applications DMG
+        if: runner.os == 'macOS'
+        run: |
+          VERSION="$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)"
+          ./scripts/package-macos.sh target/debug/runering-app "$VERSION" arm64 target/ci-dist
+          ./scripts/test-macos-dmg.sh "target/ci-dist/RuneRing-${VERSION}-macos-arm64.dmg" "$VERSION"
+
+      - name: Build & verify Windows Inno Setup installer (install + smoke + uninstall)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $installer = .\scripts\build-windows-installer.ps1 -Executable target\debug\runering-app.exe -Version $version -Arch x64 -OutputDir target\ci-dist
+          .\scripts\test-windows-installer.ps1 -Installer $installer -Executable target\debug\runering-app.exe -Version $version

@@ -37,6 +37,21 @@ pub(crate) struct OverlayHandles {
     pub(crate) ring: Option<OverlayHandle<AppState>>,
 }
 
+static LIVE_OVERLAY_HANDLE: Mutex<Option<OverlayHandle<AppState>>> = Mutex::new(None);
+
+pub(crate) fn set_live_overlay_handle(handle: OverlayHandle<AppState>) {
+    if let Ok(mut slot) = LIVE_OVERLAY_HANDLE.lock() {
+        *slot = Some(handle);
+    }
+}
+
+pub(crate) fn live_overlay_handle() -> Option<OverlayHandle<AppState>> {
+    LIVE_OVERLAY_HANDLE
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
+
 /// Side effects emitted by the `rune::machine` overlay transition step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum MachineEffect {

@@ -2,9 +2,11 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use runering_bridge::{
-    color_picker_command_candidates, config_dir, data_dir, default_bridge,
-    screenshot_command_candidates, CommandSpec, MacOsBridge, PlatformCapabilities, ShellBridge,
-    WaylandBridge, WindowsBridge,
+    color_picker_command_candidates, config_dir, data_dir, default_bridge, default_screenshot_path,
+    format_rgb_f64_hex, parse_color_output, parse_file_uri_to_path, pictures_dir,
+    screenshot_command_candidates, windows_color_picker_powershell_script,
+    windows_screenshot_powershell_script, CommandSpec, MacOsBridge, PlatformCapabilities,
+    ShellBridge, WaylandBridge, WindowsBridge,
 };
 
 #[test]
@@ -118,12 +120,16 @@ fn default_bridge_selects_active_platform_adapter() {
 }
 
 #[test]
-fn config_dir_and_data_dir_resolve_non_empty_runering_paths() {
+fn config_data_and_pictures_dirs_resolve_non_empty_paths() {
     let cfg = config_dir();
     let data = data_dir();
+    let pics = pictures_dir();
+    let shot = default_screenshot_path();
 
     assert!(!cfg.as_os_str().is_empty());
     assert!(!data.as_os_str().is_empty());
+    assert!(!pics.as_os_str().is_empty());
+    assert_eq!(shot.extension(), Some(OsStr::new("png")));
 
     let cfg_str = cfg.to_string_lossy().to_ascii_lowercase();
     let data_str = data.to_string_lossy().to_ascii_lowercase();
@@ -149,9 +155,18 @@ fn screenshot_command_candidates_cover_linux_macos_and_windows() {
                 "hyprshot",
                 ["-m", "region", "-o", "/tmp/captures", "-f", "shot.png"]
             ),
-            CommandSpec::new("grim", ["/tmp/captures/shot.png"]),
             CommandSpec::new("gnome-screenshot", ["-a", "-f", "/tmp/captures/shot.png"]),
-            CommandSpec::new("spectacle", ["-r", "-b", "-o", "/tmp/captures/shot.png"]),
+            CommandSpec::new(
+                "spectacle",
+                ["-r", "-b", "-n", "-o", "/tmp/captures/shot.png"]
+            ),
+            CommandSpec::new("flameshot", ["gui", "--raw"]),
+            CommandSpec::new(
+                "xfce4-screenshooter",
+                ["-r", "-s", "/tmp/captures/shot.png"]
+            ),
+            CommandSpec::new("scrot", ["-s", "/tmp/captures/shot.png"]),
+            CommandSpec::new("grim", ["/tmp/captures/shot.png"]),
         ]
     );
 
@@ -165,10 +180,13 @@ fn screenshot_command_candidates_cover_linux_macos_and_windows() {
     );
 
     let windows = screenshot_command_candidates("windows", out);
-    assert_eq!(
-        windows,
-        vec![CommandSpec::new("explorer", ["ms-screenclip:"])]
-    );
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].program, "powershell.exe");
+    assert!(windows[0].args.contains(&"-STA".to_owned()));
+    assert!(windows[0]
+        .args
+        .last()
+        .is_some_and(|script| script.contains("ms-screenclip:") && script.contains("shot.png")));
 
     assert!(screenshot_command_candidates("unknown-os", out).is_empty());
 }
@@ -179,8 +197,12 @@ fn color_picker_command_candidates_cover_linux_macos_and_windows() {
     assert_eq!(
         linux,
         vec![
-            CommandSpec::new("hyprpicker", ["-a"]),
+            CommandSpec::new("hyprpicker", Vec::<String>::new()),
             CommandSpec::new("kcolorchooser", ["--print"]),
+            CommandSpec::new("xcolor", Vec::<String>::new()),
+            CommandSpec::new("grabc", Vec::<String>::new()),
+            CommandSpec::new("gpick", ["-o", "-s"]),
+            CommandSpec::new("zenity", ["--color-selection"]),
         ]
     );
 
@@ -191,13 +213,56 @@ fn color_picker_command_candidates_cover_linux_macos_and_windows() {
     );
 
     let windows = color_picker_command_candidates("windows");
-    assert_eq!(
-        windows,
-        vec![CommandSpec::new(
-            "PowerToys.ColorPickerUI.exe",
-            Vec::<String>::new()
-        )]
-    );
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].program, "powershell.exe");
+    assert!(windows[0].args.contains(&"-STA".to_owned()));
+    assert!(windows[0].args.last().is_some_and(
+        |script| script.contains("SetProcessDPIAware") && script.contains("CopyFromScreen")
+    ));
 
     assert!(color_picker_command_candidates("unknown-os").is_empty());
+}
+
+#[test]
+fn color_and_uri_parsers_normalize_all_os_formats() {
+    assert_eq!(format_rgb_f64_hex(0.0, 0.5, 1.0), "#0080FF");
+    assert_eq!(format_rgb_f64_hex(1.2, -0.3, f64::NAN), "#FF0000");
+
+    assert_eq!(parse_color_output("#38bdf8\n"), Some("#38BDF8".to_owned()));
+    assert_eq!(parse_color_output("38bdf8"), Some("#38BDF8".to_owned()));
+    assert_eq!(parse_color_output("#38bdf8ff"), Some("#38BDF8".to_owned()));
+    assert_eq!(parse_color_output("#f0a"), Some("#FF00AA".to_owned()));
+    assert_eq!(
+        parse_color_output("{65535, 32768, 0}"),
+        Some("#FF8000".to_owned())
+    );
+    assert_eq!(
+        parse_color_output("rgb(56, 189, 248)"),
+        Some("#38BDF8".to_owned())
+    );
+    assert_eq!(
+        parse_color_output("rgba(100%, 0%, 50%, 1.0)"),
+        Some("#FF0080".to_owned())
+    );
+    assert_eq!(
+        parse_color_output("Gtk-WARNING: theme missing\n#0a84ff\n"),
+        Some("#0A84FF".to_owned())
+    );
+    assert_eq!(parse_color_output(""), None);
+    assert_eq!(parse_color_output("not a color"), None);
+
+    assert_eq!(
+        parse_file_uri_to_path("file:///home/user/Pictures/Shot%20from%20Ubuntu.png"),
+        Some(PathBuf::from("/home/user/Pictures/Shot from Ubuntu.png"))
+    );
+    assert_eq!(
+        parse_file_uri_to_path("file://localhost/tmp/caf%C3%A9.png"),
+        Some(PathBuf::from("/tmp/café.png"))
+    );
+    assert_eq!(parse_file_uri_to_path("https://example.com/a.png"), None);
+
+    // Ensure Windows script properly escapes single quotes in output paths.
+    let quoted = windows_screenshot_powershell_script(Path::new(r"C:\Users\O'Connor\shot.png"));
+    assert!(quoted.contains(r"C:\Users\O''Connor\shot.png"));
+    assert!(windows_color_picker_powershell_script().contains("GetPixel"));
 }

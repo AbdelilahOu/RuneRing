@@ -363,25 +363,44 @@ pub(crate) fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn on_global_summon(s: &mut AppState, tx: &mut Tx) {
-    if s.cursor_ipc_enabled {
-        let handles = s.handles.clone();
-        let files = s.files.clone();
-        HyprlandCursorProvider::new().query_cursor_async(move |cursor| {
-            if let Ok(guard) = handles.lock() {
-                if let Some(ring) = &guard.ring {
-                    ring.update(move |state, tx| {
-                        state.summon_with(
-                            SummonRequest {
-                                paths: files,
-                                cursor,
-                            },
-                            Some(tx),
-                        );
-                    });
-                }
-            }
+    let ring = s
+        .handles
+        .lock()
+        .ok()
+        .and_then(|g| g.ring.clone())
+        .or_else(crate::app::state::live_overlay_handle);
+
+    if let Some(ring) = ring {
+        if s.cursor_ipc_enabled {
+            let ring_for_cursor = ring.clone();
+            HyprlandCursorProvider::new().query_cursor_async(move |cursor| {
+                ring_for_cursor.update(move |state, tx| {
+                    state.summon_with(
+                        SummonRequest {
+                            paths: Vec::new(),
+                            cursor,
+                        },
+                        Some(tx),
+                    );
+                });
+            });
+        }
+        ring.update(|state, tx| {
+            let cursor = state.last_cursor;
+            state.summon_with(
+                SummonRequest {
+                    paths: Vec::new(),
+                    cursor,
+                },
+                Some(tx),
+            );
         });
+        ring.show();
+        ring.request_keys();
+        return;
     }
+
+    // Fallback for direct unit-test invocation without a live OverlayHandle.
     s.summon_with(
         SummonRequest {
             paths: s.files.clone(),

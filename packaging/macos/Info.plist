@@ -8,6 +8,8 @@
     <string>RuneRing</string>
     <key>CFBundleExecutable</key>
     <string>runering-app</string>
+    <key>CFBundleIconFile</key>
+    <string>RuneRing</string>
     <key>CFBundleIdentifier</key>
     <string>dev.runering.app</string>
     <key>CFBundleInfoDictionaryVersion</key>

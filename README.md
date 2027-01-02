@@ -43,8 +43,14 @@
 
 ## Quick Start
 
-### Install from GitHub Releases
-Download the latest release archive for your platform from [GitHub Releases](https://github.com/AbdelilahOu/RuneRing/releases/latest) (`runering-linux-x86_64.tar.gz`, `runering-macos-arm64.zip`, or `runering-windows-x86_64.zip`) and verify with `SHA256SUMS.txt`.
+### Install from GitHub Releases (Recommended)
+Download the native installer for your operating system from [GitHub Releases](https://github.com/AbdelilahOu/RuneRing/releases/latest) (all artifacts are verified in `SHA256SUMS.txt`):
+
+- **Windows 10 / 11:** Download and double-click `RuneRing-Setup-<version>-windows-x64.exe` (no admin prompt required). Opening **RuneRing** from the Start Menu launches the ring immediately with no terminal window or arguments needed. Uninstall anytime from **Settings → Apps → Installed Apps → RuneRing**.
+- **macOS (Apple Silicon):** Download `RuneRing-<version>-macos-arm64.dmg`, open it, and drag **RuneRing** into your **Applications** folder. Uninstall by dragging `RuneRing.app` to the Trash.
+- **Linux (Ubuntu / Debian):** Download `runering-<version>-linux-x64.deb` and double-click it (or run `sudo apt install ./runering-*-linux-x64.deb`). Uninstall with `sudo apt remove runering` or Ubuntu App Center.
+- **Linux (Fedora / openSUSE):** Download `runering-<version>-linux-x64.rpm` and install with `sudo dnf install ./runering-*-linux-x64.rpm` (uninstall with `sudo dnf remove runering`).
+- **Linux (Universal AppImage):** Download `RuneRing-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x RuneRing-*.AppImage`), and double-click or move it into `~/Applications`. Uninstall by deleting the file.
 
 ### Build & Install from Source
 ```bash
@@ -64,14 +70,14 @@ cargo run --release -p runering-app -- --daemon
 cargo run --release -p runering-app -- --summon /path/to/photo.png
 ```
 
-### Optional Runtime Sidecars
-Detected automatically on `PATH`:
-- `ffmpeg` (Video & Audio rings, Trim Studio previews, HEIF/AVIF fallback)
-- `pdftoppm` (`poppler` — PDF Redaction Studio previews & Pages-to-Images)
-- `qpdf` (PDF Password Protect)
-- `tesseract` (offline OCR fallback)
-- `magick` / `heif-convert` / `sips` (HEIC/HEIF/AVIF/JXL decoding)
-- Linux Wayland/Hyprland extras: `hyprctl`, `hyprshot` or `grim`+`slurp`, `hyprpicker`
+### Built-In & Optional Runtime Tools
+- **Screenshots & Color Picker work out of the box** on **Windows 10/11** (native Snipping Tool + built-in DPI-aware screen eyedropper), **Ubuntu / GNOME / KDE / Wayland** (native XDG Desktop Portal `org.freedesktop.portal.Screenshot`, plus `hyprshot`/`hyprpicker`/`slurp`+`grim`/`gnome-screenshot`/`spectacle`/`flameshot`/`zenity` fallbacks), and **macOS** (`screencapture` + `osascript`).
+- Optional media/PDF sidecars detected automatically on `PATH`:
+  - `ffmpeg` (Video & Audio rings, Trim Studio previews, HEIF/AVIF fallback)
+  - `pdftoppm` (`poppler` — PDF Redaction Studio previews & Pages-to-Images)
+  - `qpdf` (PDF Password Protect)
+  - `tesseract` (offline OCR fallback)
+  - `magick` / `heif-convert` / `sips` (HEIC/HEIF/AVIF/JXL decoding)
 
 ### Hyprland / Omarchy Setup
 On **Omarchy**, recording a shortcut in **Settings -> General -> Global Shortcut** automatically updates `~/.config/hypr/bindings.lua` and reloads Hyprland:

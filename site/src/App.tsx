@@ -138,9 +138,9 @@ function LandingPage(props: { onOpenDocs: () => void }) {
                   </Show>
                 </div>
                 <span class="platform-sub">
-                  Wayland · Hyprland · Omarchy · Arch PKGBUILD
+                  Ubuntu .deb · Fedora .rpm · AppImage · Hyprland
                 </span>
-                <span class="platform-asset">runering-linux-x86_64.tar.gz</span>
+                <span class="platform-asset">.AppImage · .deb · .rpm</span>
               </a>
 
               <a
@@ -157,9 +157,9 @@ function LandingPage(props: { onOpenDocs: () => void }) {
                   </Show>
                 </div>
                 <span class="platform-sub">
-                  Native NSGlassEffectView · Drag-Peek
+                  Drag into Applications · Native Glass
                 </span>
-                <span class="platform-asset">runering-macos-arm64.zip</span>
+                <span class="platform-asset">RuneRing-macos-arm64.dmg</span>
               </a>
 
               <a
@@ -176,9 +176,9 @@ function LandingPage(props: { onOpenDocs: () => void }) {
                   </Show>
                 </div>
                 <span class="platform-sub">
-                  Desktop Acrylic · Startup Script
+                  One-Click Installer · Easy Uninstall · Acrylic
                 </span>
-                <span class="platform-asset">runering-windows-x86_64.zip</span>
+                <span class="platform-asset">RuneRing-Setup-windows-x64.exe</span>
               </a>
             </div>
 

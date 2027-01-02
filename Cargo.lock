@@ -1866,8 +1866,10 @@ dependencies = [
 name = "runering-bridge"
 version = "0.4.0"
 dependencies = [
+ "rune-dbus",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

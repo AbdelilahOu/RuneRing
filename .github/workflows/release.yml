@@ -14,22 +14,34 @@ env:
 
 jobs:
   build:
-    name: Build & Package (${{ matrix.os }})
+    name: Build, Package & Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
-            artifact_name: runering-linux-x86_64.tar.gz
+            artifact_group: linux-x64
           - os: macos-latest
-            artifact_name: runering-macos-arm64.zip
+            artifact_group: macos-arm64
           - os: windows-latest
-            artifact_name: runering-windows-x86_64.zip
+            artifact_group: windows-x64
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION="$(awk -F'"' '/^version =/{print $2; exit}' Cargo.toml)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Release version: $VERSION"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -37,7 +49,7 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux build dependencies
+      - name: Install Linux build & packaging dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -45,15 +57,24 @@ jobs:
             pkg-config \
             libxkbcommon-dev \
             libwayland-dev \
-            libdbus-1-dev
+            libdbus-1-dev \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            file
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.41.2/nfpm_2.41.2_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin nfpm
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o /tmp/appimagetool
+          chmod +x /tmp/appimagetool
 
       - name: Build release binary
         run: cargo build --release -p runering-app
 
-      - name: Package Linux archive
+      - name: Package & verify Linux installers (AppImage, .deb, .rpm, .tar.gz)
         if: runner.os == 'Linux'
         run: |
+          VERSION="${{ steps.meta.outputs.version }}"
           mkdir -p dist staging/packaging/linux staging/packaging/arch staging/assets/icons
+
+          # Portable tarball for CLI users and in-app self-updater.
           cp target/release/runering-app staging/runering-app
           chmod +x staging/runering-app
           cp packaging/linux/* staging/packaging/linux/
@@ -61,31 +82,50 @@ jobs:
           cp assets/icons/runering.svg assets/icons/runering.png staging/assets/icons/
           tar -C staging -czf dist/runering-linux-x86_64.tar.gz .
 
-      - name: Package macOS RuneRing.app archive
+          # Native Ubuntu/Debian .deb, Fedora/openSUSE .rpm, and universal .AppImage.
+          ./scripts/package-linux.sh target/release/runering-app "$VERSION" x64 dist
+          APPIMAGETOOL=/tmp/appimagetool ./scripts/package-appimage.sh target/release/runering-app "$VERSION" dist
+          ./scripts/test-linux-packages.sh "$VERSION" dist
+
+      - name: Package & verify macOS installers (.dmg + auto-updater .zip)
         if: runner.os == 'macOS'
         run: |
-          mkdir -p dist staging/RuneRing.app/Contents/MacOS staging/RuneRing.app/Contents/Resources
-          cp target/release/runering-app staging/RuneRing.app/Contents/MacOS/runering-app
-          chmod +x staging/RuneRing.app/Contents/MacOS/runering-app
-          cp packaging/macos/Info.plist staging/RuneRing.app/Contents/Info.plist
-          cp assets/icons/runering.png staging/RuneRing.app/Contents/Resources/runering.png
-          codesign --force --deep --sign - staging/RuneRing.app
-          ditto -c -k --sequesterRsrc --keepParent staging/RuneRing.app dist/runering-macos-arm64.zip
+          VERSION="${{ steps.meta.outputs.version }}"
+          mkdir -p dist
+          ./scripts/package-macos.sh target/release/runering-app "$VERSION" arm64 dist
+          ./scripts/test-macos-dmg.sh "dist/RuneRing-${VERSION}-macos-arm64.dmg" "$VERSION"
 
-      - name: Package Windows archive
+      - name: Package & verify Windows installer (.exe setup + portable .zip)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist, staging/packaging/windows | Out-Null
-          Copy-Item target/release/runering-app.exe staging/runering-app.exe -Force
-          Copy-Item packaging/windows/runering-startup.ps1 staging/packaging/windows/runering-startup.ps1 -Force
-          Compress-Archive -Path staging/* -DestinationPath dist/runering-windows-x86_64.zip -Force
+          $version = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist, staging\packaging\windows | Out-Null
 
-      - name: Upload build artifact
+          # Verify GUI subsystem (no black console window on double-click).
+          $dumpbin = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          if ($dumpbin) {
+            $headers = & $dumpbin.FullName /headers target\release\runering-app.exe
+            if (-not ($headers | Select-String -SimpleMatch 'subsystem (Windows GUI)')) {
+              throw "runering-app.exe must be a Windows GUI subsystem executable"
+            }
+          }
+
+          # Portable zip for in-app self-updater and advanced users.
+          Copy-Item target\release\runering-app.exe staging\runering-app.exe -Force
+          Copy-Item packaging\windows\runering-startup.ps1 staging\packaging\windows\runering-startup.ps1 -Force
+          Compress-Archive -Path staging\* -DestinationPath dist\runering-windows-x86_64.zip -Force
+
+          # Native Windows Inno Setup installer (per-user, Apps & Features uninstaller).
+          $installer = .\scripts\build-windows-installer.ps1 -Executable target\release\runering-app.exe -Version $version -Arch x64 -OutputDir dist
+          .\scripts\test-windows-installer.ps1 -Installer $installer -Executable target\release\runering-app.exe -Version $version
+
+      - name: Upload packaged release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: dist/${{ matrix.artifact_name }}
+          name: runering-${{ matrix.artifact_group }}
+          path: dist/*
 
   release:
     name: Publish GitHub Release
@@ -104,6 +144,11 @@ jobs:
         run: |
           cd dist
           sha256sum \
+            RuneRing-Setup-*-windows-x64.exe \
+            RuneRing-*-macos-arm64.dmg \
+            RuneRing-*-linux-x86_64.AppImage \
+            runering-*-linux-x64.deb \
+            runering-*-linux-x64.rpm \
             runering-linux-x86_64.tar.gz \
             runering-macos-arm64.zip \
             runering-windows-x86_64.zip > SHA256SUMS.txt
@@ -114,6 +159,11 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            dist/RuneRing-Setup-*-windows-x64.exe
+            dist/RuneRing-*-macos-arm64.dmg
+            dist/RuneRing-*-linux-x86_64.AppImage
+            dist/runering-*-linux-x64.deb
+            dist/runering-*-linux-x64.rpm
             dist/runering-linux-x86_64.tar.gz
             dist/runering-macos-arm64.zip
             dist/runering-windows-x86_64.zip

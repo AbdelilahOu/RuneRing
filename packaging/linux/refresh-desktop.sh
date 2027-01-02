@@ -1,0 +1,11 @@
+#!/bin/sh
+# Refresh desktop application database and hicolor icon cache after install/uninstall.
+set -eu
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor 2>/dev/null || true
+fi

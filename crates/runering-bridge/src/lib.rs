@@ -2,6 +2,7 @@ pub mod drag_peek;
 pub mod ipc;
 pub mod macos;
 pub mod platform_tools;
+pub mod portal;
 pub mod shortcuts;
 pub mod wayland;
 pub mod windows;
@@ -18,9 +19,16 @@ pub use drag_peek::{
 pub use ipc::SummonIpc;
 pub use macos::{MacOsBridge, MacOsDragPeekMonitor};
 pub use platform_tools::{
-    color_picker_command_candidates, config_dir, data_dir, screenshot_command_candidates,
-    CommandSpec,
+    color_picker_command_candidates, config_dir, data_dir, default_screenshot_path, pictures_dir,
+    screenshot_command_candidates, windows_color_picker_powershell_script,
+    windows_screenshot_powershell_script, CommandSpec,
 };
+pub use portal::{
+    format_rgb_f64_hex, parse_color_output, parse_file_uri_to_path, pick_color_portal,
+    screenshot_portal, PortalOutcome,
+};
+#[cfg(all(unix, not(target_os = "macos")))]
+pub use portal::{pick_color_portal_on_address, screenshot_portal_on_address};
 pub use shortcuts::{
     apply_system_shortcut, format_omarchy_lua_shortcut, parse_hyprland_binds_conflict,
     shortcut_to_hyprland_modmask_key, update_omarchy_bindings_lua, ShortcutApplyResult,
