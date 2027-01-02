@@ -208,6 +208,7 @@ impl RingsConfig {
                         ToolId::ImageShareSafely,
                         8,
                     ),
+                    builtin_slice("img-pin", "Pin", "pin", ToolId::FilePinToShelf, 9),
                 ],
             },
             RingDefinition {
@@ -233,6 +234,7 @@ impl RingsConfig {
                         ToolId::AudioTranscribe,
                         7,
                     ),
+                    builtin_slice("vid-pin", "Pin", "pin", ToolId::FilePinToShelf, 8),
                 ],
             },
             RingDefinition {
@@ -256,6 +258,7 @@ impl RingsConfig {
                         ToolId::AudioTranscribe,
                         5,
                     ),
+                    builtin_slice("aud-pin", "Pin", "pin", ToolId::FilePinToShelf, 6),
                 ],
             },
             RingDefinition {
@@ -280,6 +283,7 @@ impl RingsConfig {
                     ),
                     builtin_slice("pdf-ocr", "OCR", "ocr", ToolId::PdfOcr, 5),
                     builtin_slice("pdf-redact", "Redact", "shield", ToolId::PdfRedact, 6),
+                    builtin_slice("pdf-pin", "Pin", "pin", ToolId::FilePinToShelf, 7),
                 ],
             },
             RingDefinition {

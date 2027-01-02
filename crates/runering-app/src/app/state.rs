@@ -17,7 +17,7 @@ use runering_workers::{
 
 use crate::app::scenes::is_headless_invocation;
 use crate::dispatch;
-use crate::features::files::shelf::FileShelfState;
+use crate::features::files::shelf::{FileShelfState, PinDockState, ThumbnailInbox};
 use crate::features::files::tool_params::ToolParamsState;
 use crate::features::settings::ai_packs::AiPackUiStatus;
 use crate::features::settings::slices::SliceEditorState;
@@ -35,6 +35,7 @@ pub(crate) type StudioInbox = Arc<Mutex<Vec<StudioEvent>>>;
 #[derive(Default)]
 pub(crate) struct OverlayHandles {
     pub(crate) ring: Option<OverlayHandle<AppState>>,
+    pub(crate) pin_dock: Option<OverlayHandle<PinDockState>>,
 }
 
 static LIVE_OVERLAY_HANDLE: Mutex<Option<OverlayHandle<AppState>>> = Mutex::new(None);
@@ -127,6 +128,7 @@ pub(crate) struct AppState {
     pub(crate) clipboard_watch_enabled: bool,
     pub(crate) next_clipboard_poll: f64,
     pub(crate) shelf: FileShelfState,
+    pub(crate) shelf_thumb_inbox: ThumbnailInbox,
     pub(crate) files: Vec<PathBuf>,
     pub(crate) last_cursor: Option<CursorPos>,
     pub(crate) hovered_slice: Option<usize>,
@@ -312,6 +314,7 @@ impl Default for AppState {
             clipboard_watch_enabled: !headless,
             next_clipboard_poll: 0.0,
             shelf: FileShelfState::default(),
+            shelf_thumb_inbox: Arc::default(),
             files: Vec::new(),
             last_cursor: None,
             hovered_slice: Some(1),

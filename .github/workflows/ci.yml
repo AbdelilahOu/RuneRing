@@ -82,8 +82,8 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           ./target/debug/runering-app --version
-          for scene in ring starter settings clipboard; do
-            ./target/debug/runering-app --snap "target/ci-${scene}.png" --scene "${scene}" --settle --size 360x360
+          for scene in ring starter settings clipboard pin-box pin-box-expanded; do
+            ./target/debug/runering-app --snap "target/ci-${scene}.png" --scene "${scene}" --settle --size 420x480
             test -s "target/ci-${scene}.png"
           done
 
@@ -100,10 +100,10 @@ jobs:
               throw "runering-app.exe must be a Windows GUI subsystem executable (no console popup)"
             }
           }
-          foreach ($scene in @('ring', 'starter', 'settings', 'clipboard')) {
+          foreach ($scene in @('ring', 'starter', 'settings', 'clipboard', 'pin-box', 'pin-box-expanded')) {
             $out = "target\ci-$scene.png"
             $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @(
-              '--snap', $out, '--scene', $scene, '--settle', '--size', '360x360'
+              '--snap', $out, '--scene', $scene, '--settle', '--size', '420x480'
             )
             if ($p.ExitCode -ne 0) { throw "Headless snap for scene '$scene' failed with $($p.ExitCode)" }
             if (-not (Test-Path $out) -or ((Get-Item $out).Length -eq 0)) {

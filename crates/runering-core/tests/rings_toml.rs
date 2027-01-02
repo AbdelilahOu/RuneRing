@@ -158,6 +158,15 @@ fn builtin_defaults_populate_all_six_rings() {
         .slices
         .iter()
         .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FileOrganizeFolder)));
+    for ring in [images, video, audio, pdf, files] {
+        assert!(
+            ring.slices
+                .iter()
+                .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FilePinToShelf)),
+            "{} ring should include Pin (FilePinToShelf)",
+            ring.name
+        );
+    }
 
     assert!(starter
         .slices

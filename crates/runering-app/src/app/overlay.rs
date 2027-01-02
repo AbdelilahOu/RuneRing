@@ -139,11 +139,8 @@ impl AppState {
                     .clamp(260.0, 480.0);
                 (456.0, h)
             }
-            ActivePanel::Shelf => {
-                let h = (175.0 + self.shelf.pinned_files.len().min(6) as f32 * 56.0)
-                    .clamp(240.0, 460.0);
-                (456.0, h)
-            }
+            ActivePanel::Shelf => self.shelf.desired_panel_size(),
+            ActivePanel::PinBox => self.shelf.desired_dock_size(),
             ActivePanel::ToolParams => (436.0, 410.0),
             ActivePanel::AiPacks => (472.0, 440.0),
             ActivePanel::Studio => self.studio.as_ref().map_or(IMAGE_STUDIO_SIZE, |st| {
@@ -188,9 +185,17 @@ impl AppState {
     }
 
     pub(crate) fn sync_overlay_backdrop(&self) {
+        let backdrop = desired_window_backdrop(self.look.material);
+        let look = self.look;
         if let Ok(guard) = self.handles.lock() {
             if let Some(ring) = &guard.ring {
-                ring.set_window_backdrop(desired_window_backdrop(self.look.material));
+                ring.set_window_backdrop(backdrop);
+            }
+            if let Some(pin_dock) = &guard.pin_dock {
+                pin_dock.set_window_backdrop(backdrop);
+                pin_dock.update(move |dock, _| {
+                    dock.look = look;
+                });
             }
         }
     }

@@ -100,6 +100,10 @@ fn main() {
 
     let initial_backdrop = desired_window_backdrop(overlay_state.look.material);
     let initial_placement = overlay_state.desired_overlay_placement();
+    let pin_dock_state = crate::features::files::shelf::PinDockState::new(
+        overlay_state.look,
+        overlay_state.workers.clone(),
+    );
     let overlay = app.overlay(
         OverlaySpec::new("runering", (CANVAS_SIZE, CANVAS_SIZE), view)
             .options(OverlayOptions {
@@ -121,7 +125,41 @@ fn main() {
         overlay_state,
     );
 
-    handles.lock().unwrap().ring = Some(overlay.clone());
+    let pin_dock = app.overlay(
+        OverlaySpec::new(
+            "runering-pins",
+            crate::features::files::shelf::PIN_BOX_COLLAPSED_SIZE,
+            crate::features::files::shelf::pin_dock_view,
+        )
+        .options(OverlayOptions {
+            display: DisplayTarget::Primary,
+            placement: Some(rune::OverlayPlacement::Edge {
+                edge: rune::ScreenEdge::Right,
+                margin: 16.0,
+                align: rune::Align::Center,
+                inset: 0.0,
+            }),
+            follow_pointer: false,
+            input: OverlayInput::All,
+            level: OverlayLevel::AboveOverlays,
+            keys: KeyPolicy::None,
+            prewarm: true,
+            ..Default::default()
+        })
+        .window_backdrop(initial_backdrop)
+        .poll(crate::features::files::shelf::pin_dock_poll),
+        pin_dock_state,
+    );
+    let pin_dock_self = pin_dock.clone();
+    pin_dock.update(move |dock, _| {
+        dock.dock_handle = Some(pin_dock_self);
+    });
+
+    {
+        let mut guard = handles.lock().unwrap();
+        guard.ring = Some(overlay.clone());
+        guard.pin_dock = Some(pin_dock.clone());
+    }
     set_live_overlay_handle(overlay.clone());
     let handles_for_app = handles.clone();
     app.handle().update(move |state, _| {
@@ -148,6 +186,7 @@ fn main() {
     // System tray icon & menu (live mode only).
     let app_handle = app.handle();
     let overlay_for_tray = overlay.clone();
+    let pin_dock_for_tray = pin_dock.clone();
     let tray = match Tray::new(
         TraySpec::new("dev.runering.app", "RuneRing", tray_icon())
             .tooltip("RuneRing — Radial File & Action Menu")
@@ -174,6 +213,11 @@ fn main() {
                             },
                             Some(tx),
                         );
+                    });
+                }
+                "pin-box" => {
+                    pin_dock_for_tray.update(|dock, _| {
+                        dock.show_drop_box();
                     });
                 }
                 "cycle-style" => {

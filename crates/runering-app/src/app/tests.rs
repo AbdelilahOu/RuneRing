@@ -699,7 +699,7 @@ fn desired_overlay_size_scales_responsively_across_all_panels() {
     }
     assert_eq!(state.desired_overlay_size(), (456.0, 480.0));
 
-    // ActivePanel::Shelf -> scales with pinned file count and clamps to [240, 460].
+    // ActivePanel::Shelf -> scales with pinned file count (including batch drag bar) and clamps to [240, 560].
     state.active_panel = ActivePanel::Shelf;
     state.shelf.clear();
     assert_eq!(state.desired_overlay_size(), (456.0, 240.0));
@@ -708,14 +708,27 @@ fn desired_overlay_size_scales_responsively_across_all_panels() {
         PathBuf::from("/tmp/b.pdf"),
         PathBuf::from("/tmp/c.txt"),
     ]);
-    assert_eq!(state.desired_overlay_size(), (456.0, 343.0));
+    assert_eq!(state.desired_overlay_size(), (456.0, 384.0));
     state.shelf.pin_files(&[
         PathBuf::from("/tmp/d.txt"),
         PathBuf::from("/tmp/e.txt"),
         PathBuf::from("/tmp/f.txt"),
         PathBuf::from("/tmp/g.txt"),
     ]);
-    assert_eq!(state.desired_overlay_size(), (456.0, 460.0));
+    assert_eq!(state.desired_overlay_size(), (456.0, 560.0));
+
+    // ActivePanel::PinBox -> compact collapsed box vs hover-expanded drawer.
+    state.active_panel = ActivePanel::PinBox;
+    state.shelf.expanded = false;
+    assert_eq!(
+        state.desired_overlay_size(),
+        crate::features::files::shelf::PIN_BOX_COLLAPSED_SIZE
+    );
+    state.shelf.expanded = true;
+    assert_eq!(
+        state.desired_overlay_size(),
+        state.shelf.desired_dock_size()
+    );
 
     // ActivePanel::SliceEditor -> scales with active category slice count and clamps to [440, 620].
     state.active_panel = ActivePanel::SliceEditor;
@@ -1574,4 +1587,247 @@ fn end_to_end_image_convert_and_crop_studio_through_app_state_with_undo() {
     }
     assert!(!converted.exists(), "undo must remove converted output");
     assert!(img_path.exists(), "original image must stay untouched");
+}
+
+#[test]
+fn pin_available_from_images_pdf_video_audio_and_decodes_real_thumbnails() {
+    const ONE_BY_ONE_PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8,
+        0xCF, 0xC0, 0xF0, 0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let dir = tempfile::tempdir().expect("tempdir");
+    let img_a = dir.path().join("photo_a.png");
+    let img_b = dir.path().join("photo_b.png");
+    let pdf = dir.path().join("deck.pdf");
+    let vid = dir.path().join("demo.mp4");
+    let aud = dir.path().join("voice.mp3");
+    std::fs::write(&img_a, ONE_BY_ONE_PNG).unwrap();
+    std::fs::write(&img_b, ONE_BY_ONE_PNG).unwrap();
+    std::fs::write(&pdf, b"%PDF-1.4").unwrap();
+    std::fs::write(&vid, b"mp4").unwrap();
+    std::fs::write(&aud, b"mp3").unwrap();
+
+    let mut state = AppState::default();
+
+    // 1. Dragging multiple images -> Images ring -> Pin action pins both & decodes real thumbnails.
+    state.summon_with(
+        SummonRequest {
+            paths: vec![img_a.clone(), img_b.clone()],
+            cursor: None,
+        },
+        None,
+    );
+    assert_eq!(state.category, RingCategory::Images);
+    let img_pin_idx = state
+        .active_slices()
+        .iter()
+        .position(|s| s.kind == SliceKind::BuiltIn(ToolId::FilePinToShelf))
+        .expect("Images ring must include Pin");
+    state.trigger_slice(img_pin_idx, None);
+    assert_eq!(state.shelf.pinned_files, vec![img_a.clone(), img_b.clone()]);
+
+    for _ in 0..100 {
+        state.drain_shelf_thumbnails();
+        if state.shelf.thumbnails.len() == 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        state.shelf.thumbnails.contains_key(&img_a) && state.shelf.thumbnails.contains_key(&img_b),
+        "real PNG thumbnails should decode asynchronously off the UI thread"
+    );
+
+    // 2. Dragging a PDF -> PDF ring -> Pin appends PDF alongside the pinned images.
+    state.summon_with(
+        SummonRequest {
+            paths: vec![pdf.clone()],
+            cursor: None,
+        },
+        None,
+    );
+    assert_eq!(state.category, RingCategory::Pdf);
+    let pdf_pin_idx = state
+        .active_slices()
+        .iter()
+        .position(|s| s.kind == SliceKind::BuiltIn(ToolId::FilePinToShelf))
+        .expect("PDF ring must include Pin");
+    state.trigger_slice(pdf_pin_idx, None);
+    assert_eq!(
+        state.shelf.pinned_files,
+        vec![img_a.clone(), img_b.clone(), pdf.clone()]
+    );
+
+    // 3. Video & Audio rings also expose Pin.
+    for (path, expected_cat) in [(vid, RingCategory::Video), (aud, RingCategory::Audio)] {
+        state.summon_with(
+            SummonRequest {
+                paths: vec![path],
+                cursor: None,
+            },
+            None,
+        );
+        assert_eq!(state.category, expected_cat);
+        assert!(
+            state
+                .active_slices()
+                .iter()
+                .any(|s| s.kind == SliceKind::BuiltIn(ToolId::FilePinToShelf)),
+            "{expected_cat:?} ring must include Pin"
+        );
+    }
+}
+
+#[test]
+fn floating_pin_box_hover_expands_multi_selects_drags_batch_and_single_and_collapses() {
+    use crate::features::files::shelf::{
+        pin_dock_poll, pin_dock_view, PinDockState, PIN_BOX_COLLAPSED_SIZE,
+        PIN_BOX_COLLAPSE_DELAY_SECS,
+    };
+
+    let workers = Arc::new(runering_workers::WorkerPool::default_pool());
+    let mut dock = PinDockState::new(runering_core::LookConfig::default(), workers);
+
+    let a = PathBuf::from("/tmp/pin-a.png");
+    let b = PathBuf::from("/tmp/pin-b.jpg");
+    let c = PathBuf::from("/tmp/pin-c.pdf");
+    let d = PathBuf::from("/tmp/pin-d.zip");
+
+    dock.pin_and_show(&[a.clone(), b.clone(), c.clone()]);
+    assert!(dock.visible);
+    assert!(!dock.shelf.expanded, "starts collapsed as a compact box");
+    assert_eq!(dock.shelf.desired_dock_size(), PIN_BOX_COLLAPSED_SIZE);
+
+    let mut rt = Runtime::new(
+        dock,
+        pin_dock_view,
+        (420.0, 480.0),
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.frame(0.0);
+
+    // 1. Collapsed box renders count badge & collage; hovering expands it immediately.
+    assert!(rt.find("pin-dock-box").is_some());
+    assert!(rt.find("pin-dock-count-badge").is_some());
+
+    let (bx, by) = rt.find("pin-dock-box").expect("pin-dock-box");
+    rt.pointer_move(bx, by);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.shelf.expanded, "hovering Pin Box should expand it");
+    assert!(rt.find("pin-dock-drag-batch").is_some());
+    assert!(rt.find("pin-dock-select-all").is_some());
+    assert!(rt.find("pin-dock-chip-0").is_some());
+    assert!(rt.find("pin-dock-chip-2").is_some());
+
+    // 2. Dropping another file directly onto the Pin Box appends without duplicates.
+    let root = rt.find("pin-dock-root").expect("pin-dock-root");
+    rt.drop_files(vec![b.clone(), d.clone()], Some(root));
+    rt.frame(2.0 / 60.0);
+    assert_eq!(
+        rt.state.shelf.pinned_files,
+        vec![a.clone(), b.clone(), c.clone(), d.clone()]
+    );
+
+    // 3. With zero explicit selections, batch drag includes ALL 4 pinned files.
+    assert_eq!(rt.state.shelf.selected_count(), 0);
+    assert_eq!(
+        rt.state.shelf.batch_drag_paths(),
+        vec![a.clone(), b.clone(), c.clone(), d.clone()]
+    );
+
+    // 4. Selecting specific items narrows batch drag to only those selected files.
+    let (s0x, s0y) = rt.find("pin-dock-select-0").expect("pin-dock-select-0");
+    rt.pointer_down(s0x, s0y);
+    rt.pointer_up(s0x, s0y);
+    rt.frame(3.0 / 60.0);
+    let (s2x, s2y) = rt.find("pin-dock-select-2").expect("pin-dock-select-2");
+    rt.pointer_down(s2x, s2y);
+    rt.pointer_up(s2x, s2y);
+    rt.frame(4.0 / 60.0);
+    assert_eq!(rt.state.shelf.selected_count(), 2);
+    assert_eq!(
+        rt.state.shelf.batch_drag_paths(),
+        vec![a.clone(), c.clone()]
+    );
+
+    // 5. Clicking Select All selects all 4 files; dragging batch bar initiates multi-file drag-out.
+    let (sax, say) = rt.find("pin-dock-select-all").expect("pin-dock-select-all");
+    rt.pointer_down(sax, say);
+    rt.pointer_up(sax, say);
+    rt.frame(5.0 / 60.0);
+    assert!(rt.state.shelf.all_selected());
+    assert_eq!(rt.state.shelf.batch_drag_paths().len(), 4);
+
+    let (dx, dy) = rt.find("pin-dock-drag-batch").expect("pin-dock-drag-batch");
+    rt.pointer_move(dx, dy);
+    rt.pointer_down(dx, dy);
+    rt.pointer_move(dx + 28.0, dy);
+    assert!(
+        rt.events
+            .iter()
+            .any(|e| e.starts_with("drag-out ") && e.ends_with("pin-dock-drag-batch")),
+        "expected batch drag-out event, got {:?}",
+        rt.events
+    );
+    rt.frame(6.0 / 60.0);
+
+    // 6. Dragging an individual chip drags just that 1 file separately.
+    let (cx, cy) = rt.find("pin-dock-chip-1").expect("pin-dock-chip-1");
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_move(cx + 28.0, cy);
+    assert!(
+        rt.events
+            .iter()
+            .any(|e| e.starts_with("drag-out ") && e.ends_with("pin-dock-chip-1")),
+        "expected individual chip drag-out event, got {:?}",
+        rt.events
+    );
+    rt.frame(7.0 / 60.0);
+
+    // 7. Copied outcome keeps files pinned; Moved outcome auto-unpins only the moved subset.
+    rt.state.shelf.clear_selection();
+    rt.state.shelf.toggle_select(0); // a
+    rt.state.shelf.toggle_select(2); // c
+    rt.state.shelf.start_batch_drag();
+    rt.state.shelf.finish_drag(rune::DragOutcome::Copied);
+    assert_eq!(rt.state.shelf.pinned_files.len(), 4);
+
+    rt.state.shelf.start_batch_drag();
+    rt.state.shelf.finish_drag(rune::DragOutcome::Moved);
+    assert_eq!(rt.state.shelf.pinned_files, vec![b.clone(), d.clone()]);
+
+    // 8. Leaving hover waits for the debounce delay before collapsing back into the compact box.
+    let mut tx = Tx::default();
+    rt.state.now = 10.0;
+    rt.state.set_hovered(false, Some(&mut tx));
+    assert!(
+        rt.state.shelf.expanded,
+        "should not collapse instantaneously"
+    );
+    pin_dock_poll(
+        &mut rt.state,
+        10.0 + PIN_BOX_COLLAPSE_DELAY_SECS * 0.5,
+        &mut tx,
+    );
+    assert!(
+        rt.state.shelf.expanded,
+        "should stay open during debounce window"
+    );
+    pin_dock_poll(
+        &mut rt.state,
+        10.0 + PIN_BOX_COLLAPSE_DELAY_SECS + 0.05,
+        &mut tx,
+    );
+    assert!(
+        !rt.state.shelf.expanded,
+        "should collapse back into compact box after hover-leave delay"
+    );
+    assert_eq!(rt.state.shelf.desired_dock_size(), PIN_BOX_COLLAPSED_SIZE);
 }

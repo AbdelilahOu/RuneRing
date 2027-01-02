@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rune::{AppSpec, TextEdit, TrayIcon, TrayItem};
+use rune::{AppSpec, Pixels, TextEdit, TrayIcon, TrayItem};
 use rune_motion::Spring;
 use runering_core::{
     AccentColor, OverlayPhase, RadialGeometry, RingCategory, RingMaterial, RingStyle, ToolId,
@@ -16,6 +16,25 @@ use crate::features::settings::slices::SliceEditorState;
 use crate::features::settings::UpdateUiState;
 use crate::features::ActivePanel;
 use crate::ring::CANVAS_SIZE;
+
+fn sample_gradient_thumb(top_rgb: [u8; 3], bot_rgb: [u8; 3]) -> Pixels {
+    const W: u32 = 48;
+    const H: u32 = 48;
+    let mut rgba = vec![0u8; (W * H * 4) as usize];
+    for y in 0..H {
+        let ty = y as f32 / (H - 1) as f32;
+        for x in 0..W {
+            let tx = x as f32 / (W - 1) as f32;
+            let t = (ty * 0.72 + tx * 0.28).clamp(0.0, 1.0);
+            let r = (top_rgb[0] as f32 * (1.0 - t) + bot_rgb[0] as f32 * t).round() as u8;
+            let g = (top_rgb[1] as f32 * (1.0 - t) + bot_rgb[1] as f32 * t).round() as u8;
+            let b = (top_rgb[2] as f32 * (1.0 - t) + bot_rgb[2] as f32 * t).round() as u8;
+            let idx = ((y * W + x) * 4) as usize;
+            rgba[idx..idx + 4].copy_from_slice(&[r, g, b, 255]);
+        }
+    }
+    Pixels::from_rgba(W, H, rgba)
+}
 
 fn configure_scene(
     s: &mut AppState,
@@ -284,12 +303,76 @@ pub(crate) fn app_spec() -> AppSpec<AppState> {
                     None,
                 );
                 s.shelf.clear();
-                s.shelf.pin_files(&[
-                    PathBuf::from("/home/abdelilah/Pictures/hero_banner.png"),
-                    PathBuf::from("/home/abdelilah/Documents/quarterly_report.pdf"),
-                    PathBuf::from("/home/abdelilah/Downloads/release_notes.md"),
-                ]);
+                let img_a = PathBuf::from("/home/abdelilah/Pictures/hero_banner.png");
+                let img_b = PathBuf::from("/home/abdelilah/Pictures/product_shot.webp");
+                let pdf = PathBuf::from("/home/abdelilah/Documents/quarterly_report.pdf");
+                let md = PathBuf::from("/home/abdelilah/Downloads/release_notes.md");
+                s.shelf.pin_files(&[img_a.clone(), img_b.clone(), pdf, md]);
+                s.shelf
+                    .set_thumbnail(img_a, sample_gradient_thumb([56, 189, 248], [99, 102, 241]));
+                s.shelf.set_thumbnail(
+                    img_b,
+                    sample_gradient_thumb([244, 114, 182], [251, 146, 60]),
+                );
+                s.shelf.toggle_select(0);
+                s.shelf.toggle_select(2);
                 s.active_panel = ActivePanel::Shelf;
+            }),
+            ("pin-box", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Images,
+                    None,
+                );
+                s.shelf.clear();
+                let img_a = PathBuf::from("/home/abdelilah/Pictures/hero_banner.png");
+                let img_b = PathBuf::from("/home/abdelilah/Pictures/product_shot.webp");
+                let img_c = PathBuf::from("/home/abdelilah/Pictures/sunset_coast.jpg");
+                let pdf = PathBuf::from("/home/abdelilah/Documents/quarterly_report.pdf");
+                s.shelf
+                    .pin_files(&[img_a.clone(), img_b.clone(), img_c.clone(), pdf]);
+                s.shelf
+                    .set_thumbnail(img_a, sample_gradient_thumb([56, 189, 248], [99, 102, 241]));
+                s.shelf.set_thumbnail(
+                    img_b,
+                    sample_gradient_thumb([244, 114, 182], [251, 146, 60]),
+                );
+                s.shelf
+                    .set_thumbnail(img_c, sample_gradient_thumb([16, 185, 129], [20, 184, 166]));
+                s.shelf.expanded = false;
+                s.active_panel = ActivePanel::PinBox;
+            }),
+            ("pin-box-expanded", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Images,
+                    None,
+                );
+                s.shelf.clear();
+                let img_a = PathBuf::from("/home/abdelilah/Pictures/hero_banner.png");
+                let img_b = PathBuf::from("/home/abdelilah/Pictures/product_shot.webp");
+                let img_c = PathBuf::from("/home/abdelilah/Pictures/sunset_coast.jpg");
+                let pdf = PathBuf::from("/home/abdelilah/Documents/quarterly_report.pdf");
+                s.shelf
+                    .pin_files(&[img_a.clone(), img_b.clone(), img_c.clone(), pdf]);
+                s.shelf
+                    .set_thumbnail(img_a, sample_gradient_thumb([56, 189, 248], [99, 102, 241]));
+                s.shelf.set_thumbnail(
+                    img_b,
+                    sample_gradient_thumb([244, 114, 182], [251, 146, 60]),
+                );
+                s.shelf
+                    .set_thumbnail(img_c, sample_gradient_thumb([16, 185, 129], [20, 184, 166]));
+                s.shelf.toggle_select(0);
+                s.shelf.toggle_select(1);
+                s.shelf.expanded = true;
+                s.active_panel = ActivePanel::PinBox;
             }),
             ("tool-params", |s| {
                 configure_scene(
@@ -388,6 +471,7 @@ pub(crate) fn tray_icon() -> TrayIcon {
 pub(crate) fn tray_menu() -> Vec<TrayItem> {
     vec![
         TrayItem::action("show", "Show Ring"),
+        TrayItem::action("pin-box", "Open Pin Box"),
         TrayItem::action("cycle-style", "Cycle Style"),
         TrayItem::Separator,
         TrayItem::action("quit", "Quit"),

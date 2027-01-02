@@ -17,6 +17,7 @@ pub enum ActivePanel {
     Settings,
     SliceEditor,
     Shelf,
+    PinBox,
     ToolParams,
     AiPacks,
     Studio,

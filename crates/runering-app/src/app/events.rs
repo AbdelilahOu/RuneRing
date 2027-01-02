@@ -7,7 +7,7 @@ use runering_core::{normalize_shortcut, OverlayEvent, OverlayPhase, RingCategory
 use crate::app::state::AppState;
 use crate::features::clipboard::panel::render_clipboard_panel;
 use crate::features::dictation::pill::{render_dictation_pill, DictationPillAction};
-use crate::features::files::shelf::render_file_shelf_panel;
+use crate::features::files::shelf::{render_file_shelf_panel, render_pin_dock_overlay};
 use crate::features::files::tool_params::{render_tool_params_panel, ToolParamsAction};
 use crate::features::settings::ai_packs::render_ai_packs_panel;
 use crate::features::settings::slices::render_slice_editor_panel;
@@ -319,6 +319,13 @@ pub(crate) fn poll(s: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if s.drain_studio_results() {
         changed = true;
     }
+    if s.drain_shelf_thumbnails() {
+        changed = true;
+    }
+    if s.shelf.poll_collapse(now) {
+        s.sync_overlay_size();
+        changed = true;
+    }
     if let Some((transcribing, finished)) = s
         .dictation
         .as_ref()
@@ -517,6 +524,43 @@ pub(crate) fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
                 |state: &mut AppState| &mut state.shelf,
                 |state: &mut AppState, act| {
                     state.handle_shelf_action(act);
+                },
+                |state: &mut AppState, files, tx| {
+                    state.pin_files_to_shelf(files, Some(tx));
+                },
+            );
+            return el()
+                .key("runering-root")
+                .w_full()
+                .h_full()
+                .center()
+                .fill(Color::TRANSPARENT)
+                .child(panel);
+        }
+        ActivePanel::PinBox => {
+            let panel = render_pin_dock_overlay(
+                &s.shelf,
+                s.look,
+                |state: &AppState| &state.shelf,
+                |state: &mut AppState| &mut state.shelf,
+                |state: &mut AppState, act| {
+                    state.handle_shelf_action(act);
+                },
+                |state: &mut AppState, over, tx| {
+                    let prev_expanded = state.shelf.expanded;
+                    if let Some(due) = state.shelf.set_hovered(over, state.now) {
+                        tx.wake_at(due);
+                    }
+                    if state.shelf.expanded != prev_expanded {
+                        state.sync_overlay_size();
+                    }
+                },
+                |state: &mut AppState, files, tx| {
+                    state.pin_files_to_shelf(files, Some(tx));
+                },
+                |state: &mut AppState, outcome, _tx| {
+                    state.shelf.finish_drag(outcome);
+                    state.sync_overlay_size();
                 },
             );
             return el()
