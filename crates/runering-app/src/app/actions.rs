@@ -1196,8 +1196,8 @@ impl AppState {
                 return;
             }
             SliceKind::BuiltIn(ToolId::FilePinToShelf) => {
-                self.shelf.pin_files(&self.files);
-                self.set_active_panel(ActivePanel::Shelf, tx);
+                let files = self.files.clone();
+                self.pin_files_to_shelf(&files, tx);
                 return;
             }
             SliceKind::BuiltIn(tool @ (ToolId::FileMove | ToolId::FileCopy)) => {
@@ -2119,8 +2119,86 @@ impl AppState {
         }
     }
 
+    pub(crate) fn pin_files_to_shelf(&mut self, paths: &[PathBuf], tx: Option<&mut Tx>) {
+        let added = self.shelf.pin_files(paths);
+        if !added.is_empty() {
+            let handles = self.handles.clone();
+            crate::features::files::shelf::spawn_shelf_thumbnail_jobs(
+                &self.workers,
+                &added,
+                self.shelf_thumb_inbox.clone(),
+                move || {
+                    if let Ok(guard) = handles.lock() {
+                        if let Some(ring) = &guard.ring {
+                            ring.update(|state, _| {
+                                state.drain_shelf_thumbnails();
+                            });
+                        }
+                    }
+                },
+            );
+        }
+
+        // In live desktop mode, hand the pinned files to the persistent always-on-top
+        // Floating Pin Box overlay and dismiss the radial ring so the user can freely
+        // navigate across folders and apps while keeping their pinned files right at hand.
+        let pin_dock = self.handles.lock().ok().and_then(|g| g.pin_dock.clone());
+        if let Some(dock) = pin_dock {
+            let files_vec = paths.to_vec();
+            let look = self.look;
+            dock.update(move |state, _| {
+                state.look = look;
+                state.pin_and_show(&files_vec);
+            });
+            self.dismiss(tx);
+            return;
+        }
+
+        // Headless / test fallback (no secondary native overlay): open the upgraded Shelf sheet.
+        self.set_active_panel(ActivePanel::Shelf, tx);
+        self.sync_overlay_size();
+    }
+
+    pub(crate) fn drain_shelf_thumbnails(&mut self) -> bool {
+        let items: Vec<_> = match self.shelf_thumb_inbox.lock() {
+            Ok(mut guard) => guard.drain(..).collect(),
+            Err(_) => return false,
+        };
+        if items.is_empty() {
+            return false;
+        }
+        for (path, w, h, rgba) in items {
+            self.shelf
+                .set_thumbnail(path, Pixels::from_rgba(w, h, rgba));
+        }
+        true
+    }
+
     pub(crate) fn handle_shelf_action(&mut self, action: ShelfPanelAction) {
         match action {
+            ShelfPanelAction::Expand => {
+                self.shelf.expand_now();
+                self.sync_overlay_size();
+            }
+            ShelfPanelAction::Collapse => {
+                self.shelf.collapse_now();
+                self.sync_overlay_size();
+            }
+            ShelfPanelAction::ToggleSelect(idx) => {
+                self.shelf.toggle_select(idx);
+            }
+            ShelfPanelAction::SelectAll => {
+                self.shelf.select_all();
+            }
+            ShelfPanelAction::ClearSelection => {
+                self.shelf.clear_selection();
+            }
+            ShelfPanelAction::PrevPage => {
+                self.shelf.prev_page();
+            }
+            ShelfPanelAction::NextPage => {
+                self.shelf.next_page();
+            }
             ShelfPanelAction::Remove(idx) => {
                 self.shelf.remove(idx);
                 self.sync_overlay_size();
@@ -2137,6 +2215,7 @@ impl AppState {
 
     pub(crate) fn cycle_style(&mut self) {
         self.look.style = self.look.style.next();
+        self.sync_overlay_backdrop();
         self.persist_rings_config_async();
     }
 

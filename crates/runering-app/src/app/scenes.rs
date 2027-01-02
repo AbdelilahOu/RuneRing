@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rune::{AppSpec, TextEdit, TrayIcon, TrayItem};
+use rune::{AppSpec, Pixels, TextEdit, TrayIcon, TrayItem};
 use rune_motion::Spring;
 use runering_core::{
     AccentColor, OverlayPhase, RadialGeometry, RingCategory, RingMaterial, RingStyle, ToolId,
@@ -16,6 +16,104 @@ use crate::features::settings::slices::SliceEditorState;
 use crate::features::settings::UpdateUiState;
 use crate::features::ActivePanel;
 use crate::ring::CANVAS_SIZE;
+
+fn sample_gradient_thumb(top_rgb: [u8; 3], bot_rgb: [u8; 3]) -> Pixels {
+    const W: u32 = 48;
+    const H: u32 = 48;
+    let mut rgba = vec![0u8; (W * H * 4) as usize];
+    for y in 0..H {
+        let ty = y as f32 / (H - 1) as f32;
+        for x in 0..W {
+            let tx = x as f32 / (W - 1) as f32;
+            let t = (ty * 0.72 + tx * 0.28).clamp(0.0, 1.0);
+            let r = (top_rgb[0] as f32 * (1.0 - t) + bot_rgb[0] as f32 * t).round() as u8;
+            let g = (top_rgb[1] as f32 * (1.0 - t) + bot_rgb[1] as f32 * t).round() as u8;
+            let b = (top_rgb[2] as f32 * (1.0 - t) + bot_rgb[2] as f32 * t).round() as u8;
+            let idx = ((y * W + x) * 4) as usize;
+            rgba[idx..idx + 4].copy_from_slice(&[r, g, b, 255]);
+        }
+    }
+    Pixels::from_rgba(W, H, rgba)
+}
+
+fn sample_scenic_thumb(variant: u8) -> Pixels {
+    const W: u32 = 96;
+    const H: u32 = 96;
+    let mut rgba = vec![0u8; (W * H * 4) as usize];
+    for y in 0..H {
+        let ny = y as f32 / (H - 1) as f32;
+        for x in 0..W {
+            let nx = x as f32 / (W - 1) as f32;
+            let (r, g, b) = match variant {
+                // Ocean coast + orange wildflower foreground (Luma Ring coast.jpg vibe)
+                0 => {
+                    if ny < 0.44 {
+                        let t = ny / 0.44;
+                        (125.0 + 75.0 * t, 185.0 + 40.0 * t, 232.0 + 18.0 * t)
+                    } else if ny < 0.64 {
+                        let t = (ny - 0.44) / 0.20;
+                        let wave = ((nx * 14.0 + ny * 9.0).sin() * 0.5 + 0.5) * 28.0;
+                        (26.0 + wave, 96.0 + 38.0 * t + wave, 148.0 + 24.0 * t)
+                    } else {
+                        let t = (ny - 0.64) / 0.36;
+                        let dot = ((nx * 29.0).sin() * (ny * 31.0).cos()).max(0.0);
+                        if dot > 0.68 {
+                            (236.0, 118.0, 34.0)
+                        } else {
+                            (34.0 + 24.0 * t, 76.0 + 22.0 * (1.0 - t), 32.0)
+                        }
+                    }
+                }
+                // Warm golden-hour sunlit portrait tone
+                1 => {
+                    let dx = nx - 0.52;
+                    let dy = ny - 0.48;
+                    let dist = dx.hypot(dy);
+                    if dist < 0.28 {
+                        let shade = 1.0 - dist / 0.28;
+                        (
+                            212.0 + 30.0 * shade,
+                            198.0 + 28.0 * shade,
+                            174.0 + 24.0 * shade,
+                        )
+                    } else {
+                        let t = (ny * 0.65 + nx * 0.35).clamp(0.0, 1.0);
+                        (182.0 - 52.0 * t, 168.0 - 44.0 * t, 112.0 - 42.0 * t)
+                    }
+                }
+                // Sunlit green meadow under bright blue sky (meadow.mov vibe)
+                _ => {
+                    if ny < 0.56 {
+                        let t = ny / 0.56;
+                        let cloud =
+                            (((nx - 0.38) * 5.0).cos() * ((ny - 0.25) * 6.0).cos()).max(0.0);
+                        (
+                            116.0 + 96.0 * t + 38.0 * cloud,
+                            198.0 + 38.0 * t + 26.0 * cloud,
+                            242.0 + 12.0 * cloud,
+                        )
+                    } else {
+                        let t = (ny - 0.56) / 0.44;
+                        let sun = ((nx - 0.5).abs() * 2.0).min(1.0);
+                        (
+                            118.0 + 78.0 * (1.0 - sun) * (1.0 - t * 0.4),
+                            172.0 - 28.0 * t,
+                            62.0 - 16.0 * t,
+                        )
+                    }
+                }
+            };
+            let idx = ((y * W + x) * 4) as usize;
+            rgba[idx..idx + 4].copy_from_slice(&[
+                r.clamp(0.0, 255.0) as u8,
+                g.clamp(0.0, 255.0) as u8,
+                b.clamp(0.0, 255.0) as u8,
+                255,
+            ]);
+        }
+    }
+    Pixels::from_rgba(W, H, rgba)
+}
 
 fn configure_scene(
     s: &mut AppState,
@@ -284,12 +382,88 @@ pub(crate) fn app_spec() -> AppSpec<AppState> {
                     None,
                 );
                 s.shelf.clear();
-                s.shelf.pin_files(&[
-                    PathBuf::from("/home/abdelilah/Pictures/hero_banner.png"),
-                    PathBuf::from("/home/abdelilah/Documents/quarterly_report.pdf"),
-                    PathBuf::from("/home/abdelilah/Downloads/release_notes.md"),
-                ]);
+                let img_a = PathBuf::from("/home/abdelilah/Pictures/hero_banner.png");
+                let img_b = PathBuf::from("/home/abdelilah/Pictures/product_shot.webp");
+                let pdf = PathBuf::from("/home/abdelilah/Documents/quarterly_report.pdf");
+                let md = PathBuf::from("/home/abdelilah/Downloads/release_notes.md");
+                s.shelf.pin_files(&[img_a.clone(), img_b.clone(), pdf, md]);
+                s.shelf
+                    .set_thumbnail(img_a, sample_gradient_thumb([56, 189, 248], [99, 102, 241]));
+                s.shelf.set_thumbnail(
+                    img_b,
+                    sample_gradient_thumb([244, 114, 182], [251, 146, 60]),
+                );
+                s.shelf.toggle_select(0);
+                s.shelf.toggle_select(2);
                 s.active_panel = ActivePanel::Shelf;
+            }),
+            ("pin-box", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Images,
+                    None,
+                );
+                s.shelf.clear();
+                let coast = PathBuf::from("/home/abdelilah/Pictures/coast.jpg");
+                let dog = PathBuf::from("/home/abdelilah/Pictures/dog.jpg");
+                let meadow = PathBuf::from("/home/abdelilah/Videos/meadow.mov");
+                s.shelf
+                    .pin_files(&[coast.clone(), dog.clone(), meadow.clone()]);
+                s.shelf.set_thumbnail(coast, sample_scenic_thumb(0));
+                s.shelf.set_thumbnail(dog, sample_scenic_thumb(1));
+                s.shelf.set_thumbnail(meadow, sample_scenic_thumb(2));
+                s.shelf.hovered = false;
+                s.shelf.expanded = false;
+                s.active_panel = ActivePanel::PinBox;
+            }),
+            ("pin-box-hover", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Images,
+                    None,
+                );
+                s.shelf.clear();
+                let coast = PathBuf::from("/home/abdelilah/Pictures/coast.jpg");
+                let dog = PathBuf::from("/home/abdelilah/Pictures/dog.jpg");
+                let meadow = PathBuf::from("/home/abdelilah/Videos/meadow.mov");
+                s.shelf
+                    .pin_files(&[coast.clone(), dog.clone(), meadow.clone()]);
+                s.shelf.set_thumbnail(coast, sample_scenic_thumb(0));
+                s.shelf.set_thumbnail(dog, sample_scenic_thumb(1));
+                s.shelf.set_thumbnail(meadow, sample_scenic_thumb(2));
+                s.shelf.hovered = true;
+                s.shelf.expanded = false;
+                s.active_panel = ActivePanel::PinBox;
+            }),
+            ("pin-box-expanded", |s| {
+                configure_scene(
+                    s,
+                    RingStyle::Ring,
+                    RingMaterial::Frosted,
+                    AccentColor::Ice,
+                    RingCategory::Images,
+                    None,
+                );
+                s.shelf.clear();
+                let coast = PathBuf::from("/home/abdelilah/Pictures/coast.jpg");
+                let dog = PathBuf::from("/home/abdelilah/Pictures/dog.jpg");
+                let meadow = PathBuf::from("/home/abdelilah/Videos/meadow.mov");
+                let pdf = PathBuf::from("/home/abdelilah/Documents/report.pdf");
+                s.shelf
+                    .pin_files(&[coast.clone(), dog.clone(), meadow.clone(), pdf]);
+                s.shelf.set_thumbnail(coast, sample_scenic_thumb(0));
+                s.shelf.set_thumbnail(dog, sample_scenic_thumb(1));
+                s.shelf.set_thumbnail(meadow, sample_scenic_thumb(2));
+                s.shelf.toggle_select(0);
+                s.shelf.toggle_select(1);
+                s.shelf.expanded = true;
+                s.active_panel = ActivePanel::PinBox;
             }),
             ("tool-params", |s| {
                 configure_scene(
@@ -388,6 +562,7 @@ pub(crate) fn tray_icon() -> TrayIcon {
 pub(crate) fn tray_menu() -> Vec<TrayItem> {
     vec![
         TrayItem::action("show", "Show Ring"),
+        TrayItem::action("pin-box", "Open Pin Box"),
         TrayItem::action("cycle-style", "Cycle Style"),
         TrayItem::Separator,
         TrayItem::action("quit", "Quit"),

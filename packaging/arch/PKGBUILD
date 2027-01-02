@@ -1,6 +1,6 @@
 # Maintainer: RuneRing Contributors
 pkgname=runering
-pkgver=0.5.0
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="GPU-accelerated radial launcher and floating file shelf"
 arch=('x86_64' 'aarch64')
