@@ -11,33 +11,90 @@ use runering_workers::tools::images::decode_image_preview_rgba;
 use runering_workers::{JobOutcome, WorkerPool};
 
 use crate::ring::accent_to_color;
-use crate::ui::theme::{
-    badge, body_semibold, caption, sheet_bg, subtitle, title, with_sheet_material, CARD_BG,
-    CONTROL_BG, HAIRLINE, LABEL_PRIMARY, LABEL_SECONDARY, LABEL_TERTIARY, RADIUS_CARD,
-    RADIUS_CONTROL, RADIUS_PILL, RADIUS_SHEET, SPECULAR_RIM,
-};
+use crate::ui::theme::{badge, body_semibold, caption, RADIUS_PILL};
 
-/// Compact floating Pin Box size when collapsed at the screen edge.
-pub const PIN_BOX_COLLAPSED_SIZE: (f32, f32) = (118.0, 130.0);
-/// Expanded floating Pin Box width when hovered to inspect/select/drag files.
-pub const PIN_BOX_EXPANDED_WIDTH: f32 = 392.0;
-/// Hover-leave grace period before collapsing the expanded Pin Box back into its compact box.
+/// Frameless fanned floating stack size when collapsed at the screen edge.
+pub const PIN_BOX_COLLAPSED_SIZE: (f32, f32) = (156.0, 140.0);
+/// Compact Luma Ring-style 2-column frosted card width when expanded.
+pub const PIN_BOX_EXPANDED_WIDTH: f32 = 264.0;
+/// Hover-leave grace period before collapsing the expanded shelf back into the fanned stack.
 pub const PIN_BOX_COLLAPSE_DELAY_SECS: f64 = 0.35;
 /// Maximum thumbnail decode dimension (square pixels, Lanczos3 downscaled off UI thread).
-pub const PIN_THUMB_MAX_PX: u32 = 96;
-/// Maximum rows shown per page in the expanded list before paging controls appear.
-pub const PIN_ROWS_PER_PAGE: usize = 6;
+pub const PIN_THUMB_MAX_PX: u32 = 200;
+/// Maximum items shown per page in the 2-column expanded grid (3 rows x 2 columns).
+pub const PIN_ITEMS_PER_PAGE: usize = 6;
+
+// Luma Ring-inspired crisp frosted-pearl surface tokens for the floating Float / Pin stack.
+const PEARL_SHEET_BG: Color = Color {
+    r: 0.92,
+    g: 0.935,
+    b: 0.96,
+    a: 0.95,
+};
+const PEARL_SHEET_BORDER: Color = Color {
+    r: 0.06,
+    g: 0.08,
+    b: 0.12,
+    a: 0.10,
+};
+const PEARL_CONTROL_BG: Color = Color {
+    r: 1.0,
+    g: 1.0,
+    b: 1.0,
+    a: 0.88,
+};
+const PEARL_CONTROL_BORDER: Color = Color {
+    r: 0.06,
+    g: 0.08,
+    b: 0.12,
+    a: 0.12,
+};
+const PEARL_INK_PRIMARY: Color = Color {
+    r: 0.015,
+    g: 0.017,
+    b: 0.022,
+    a: 0.94,
+};
+const PEARL_INK_SECONDARY: Color = Color {
+    r: 0.04,
+    g: 0.045,
+    b: 0.055,
+    a: 0.62,
+};
+const PEARL_TILE_SURFACE: Color = Color {
+    r: 1.0,
+    g: 1.0,
+    b: 1.0,
+    a: 0.78,
+};
+const LUMA_SHADOW_SOFT: Color = Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0.22,
+};
+const LUMA_SHADOW_FRONT: Color = Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0.30,
+};
+const LUMA_ACCENT_BLUE: Color = Color {
+    r: 0.012,
+    g: 0.24,
+    b: 0.96,
+    a: 1.0,
+};
 
 /// Shared inbox delivering decoded RGBA image thumbnails from `WorkerPool` back to UI state.
 pub type ThumbnailInbox = Arc<Mutex<Vec<(PathBuf, u32, u32, Vec<u8>)>>>;
 
-/// State for both the Floating Pin Box overlay and the File Shelf panel, supporting:
-/// - Pinning any file type (images, PDFs, videos, audio, archives, documents, folders)
-/// - Live image thumbnail previews in both the collapsed box and expanded list
-/// - Hover-to-expand with debounced collapse
-/// - Multi-file selection (`Select All`, individual toggles)
-/// - Dragging ALL / selected files together in one OS drag OR dragging any individual file
-/// - Dropping additional files directly onto the Pin Box
+/// State for both the persistent Floating Pin Stack (`Float`) overlay and the File Shelf view:
+/// - Frameless fanned card stack with overlapping bottom-center count circle at rest
+/// - Subtle fan-out + top-left `×` button on hover, expanding smoothly to a clean 2-column grid
+/// - Live decoded image thumbnails + video play badges + crisp file-type cards
+/// - Multi-file selection (`Select All` or per-tile corner check) + drag all/selected OR individual
+/// - Drop additional files directly onto the stack or expanded grid
 #[derive(Clone, Debug, Default)]
 pub struct FileShelfState {
     pub pinned_files: Vec<PathBuf>,
@@ -45,6 +102,7 @@ pub struct FileShelfState {
     pub thumbnails: HashMap<PathBuf, Pixels>,
     pub hovered: bool,
     pub expanded: bool,
+    pub collapsed_by_click: bool,
     pub drop_hover: bool,
     pub collapse_at: Option<f64>,
     pub page: usize,
@@ -77,8 +135,19 @@ impl FileShelfState {
         )
     }
 
-    /// Pins files onto the shelf, deduplicating while preserving insertion order.
-    /// Returns the list of newly inserted paths (for async thumbnail loading).
+    /// Returns `true` if `path` has a video file extension (displays a play pill badge).
+    pub fn is_video_path(path: &Path) -> bool {
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            return false;
+        };
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v"
+        )
+    }
+
+    /// Pins files onto the stack, deduplicating while preserving insertion order.
+    /// Returns newly added paths (for off-UI-thread thumbnail decoding).
     pub fn pin_files(&mut self, paths: &[PathBuf]) -> Vec<PathBuf> {
         let mut added = Vec::new();
         for path in paths {
@@ -107,6 +176,7 @@ impl FileShelfState {
         self.clamp_page();
         if self.pinned_files.is_empty() {
             self.expanded = false;
+            self.collapsed_by_click = false;
             self.collapse_at = None;
         }
     }
@@ -121,6 +191,7 @@ impl FileShelfState {
         self.dragging_paths.clear();
         self.expanded = false;
         self.hovered = false;
+        self.collapsed_by_click = false;
         self.drop_hover = false;
         self.collapse_at = None;
         self.page = 0;
@@ -236,6 +307,7 @@ impl FileShelfState {
             self.clamp_page();
             if self.pinned_files.is_empty() {
                 self.expanded = false;
+                self.collapsed_by_click = false;
                 self.collapse_at = None;
             }
         }
@@ -245,22 +317,42 @@ impl FileShelfState {
         self.dragging_batch || self.dragging_idx.is_some()
     }
 
-    /// Updates hover state for the floating Pin Box. Entering expands immediately;
-    /// leaving arms a short collapse delay so pointer transitions never flicker.
+    /// Manually expands the stack into the 2-column grid (e.g. clicking the collapsed stack).
+    pub fn expand_now(&mut self) {
+        if !self.pinned_files.is_empty() {
+            self.expanded = true;
+            self.collapsed_by_click = false;
+            self.collapse_at = None;
+        }
+    }
+
+    /// Manually collapses the 2-column grid back to the fanned stack (clicking the `^` button).
+    pub fn collapse_now(&mut self) {
+        self.expanded = false;
+        self.collapsed_by_click = true;
+        self.collapse_at = None;
+    }
+
+    /// Updates hover state for the floating Pin Stack. Entering expands immediately (unless
+    /// the user explicitly clicked `^` to collapse while still hovering); leaving arms a short
+    /// collapse delay so pointer movement never flickers.
     pub fn set_hovered(&mut self, over: bool, now: f64) -> Option<f64> {
         self.hovered = over;
         if over {
-            if !self.pinned_files.is_empty() {
+            if !self.pinned_files.is_empty() && !self.collapsed_by_click {
                 self.expanded = true;
             }
             self.collapse_at = None;
             None
-        } else if self.expanded && !self.is_dragging() && !self.drop_hover {
-            let due = now + PIN_BOX_COLLAPSE_DELAY_SECS;
-            self.collapse_at = Some(due);
-            Some(due)
         } else {
-            None
+            self.collapsed_by_click = false;
+            if self.expanded && !self.is_dragging() && !self.drop_hover {
+                let due = now + PIN_BOX_COLLAPSE_DELAY_SECS;
+                self.collapse_at = Some(due);
+                Some(due)
+            } else {
+                None
+            }
         }
     }
 
@@ -283,7 +375,7 @@ impl FileShelfState {
     }
 
     pub fn page_count(&self) -> usize {
-        self.pinned_files.len().div_ceil(PIN_ROWS_PER_PAGE).max(1)
+        self.pinned_files.len().div_ceil(PIN_ITEMS_PER_PAGE).max(1)
     }
 
     pub fn prev_page(&mut self) {
@@ -304,40 +396,49 @@ impl FileShelfState {
         }
     }
 
-    /// Computes the exact floating Pin Box overlay size for its collapsed or expanded state.
+    fn expanded_grid_height(&self) -> f32 {
+        if self.pinned_files.is_empty() {
+            return 220.0;
+        }
+        let start = self.page * PIN_ITEMS_PER_PAGE;
+        let visible = self
+            .pinned_files
+            .len()
+            .saturating_sub(start)
+            .min(PIN_ITEMS_PER_PAGE);
+        let grid_rows = visible.div_ceil(2).max(1) as f32;
+        let batch_bar_extra = if self.pinned_files.len() >= 2 {
+            42.0
+        } else {
+            0.0
+        };
+        let pager_extra = if self.pinned_files.len() > PIN_ITEMS_PER_PAGE {
+            30.0
+        } else {
+            0.0
+        };
+        (82.0 + grid_rows * 130.0 + batch_bar_extra + pager_extra).clamp(220.0, 560.0)
+    }
+
+    /// Computes the exact floating Pin Stack overlay size for its collapsed or expanded state.
     pub fn desired_dock_size(&self) -> (f32, f32) {
         if !self.expanded || self.pinned_files.is_empty() {
             return PIN_BOX_COLLAPSED_SIZE;
         }
-        let visible_rows = self.pinned_files.len().min(PIN_ROWS_PER_PAGE) as f32;
-        let pager_extra = if self.pinned_files.len() > PIN_ROWS_PER_PAGE {
-            34.0
-        } else {
-            0.0
-        };
-        let h = (212.0 + visible_rows * 56.0 + pager_extra).clamp(260.0, 560.0);
-        (PIN_BOX_EXPANDED_WIDTH, h)
+        (PIN_BOX_EXPANDED_WIDTH, self.expanded_grid_height())
     }
 
-    /// Computes the modal File Shelf panel height (used inside the Ring window).
+    /// Computes the modal File Shelf panel size (used inside the Ring overlay / headless scenes).
     pub fn desired_panel_size(&self) -> (f32, f32) {
-        if self.pinned_files.is_empty() {
-            return (456.0, 240.0);
-        }
-        let visible_rows = self.pinned_files.len().min(PIN_ROWS_PER_PAGE) as f32;
-        let pager_extra = if self.pinned_files.len() > PIN_ROWS_PER_PAGE {
-            34.0
-        } else {
-            0.0
-        };
-        let h = (216.0 + visible_rows * 56.0 + pager_extra).clamp(260.0, 560.0);
-        (456.0, h)
+        (PIN_BOX_EXPANDED_WIDTH, self.expanded_grid_height())
     }
 }
 
-/// Interactive actions emitted by both the Floating Pin Box and the File Shelf panel.
+/// Interactive actions emitted by both the Floating Pin Stack and the File Shelf view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShelfPanelAction {
+    Expand,
+    Collapse,
     ToggleSelect(usize),
     SelectAll,
     ClearSelection,
@@ -348,10 +449,11 @@ pub enum ShelfPanelAction {
     Close,
 }
 
-/// State owned by the persistent always-on-top Floating Pin Box overlay (`"runering-pins"`).
+/// State owned by the persistent always-on-top Floating Pin Stack overlay (`"runering-pins"`).
 ///
-/// Stays floating at the screen edge while the user navigates folders and other apps,
-/// expands automatically on hover to expose all pinned files, and never steals keyboard focus.
+/// Replicates Luma Ring's **Float** experience: stays floating above every app and Space
+/// without stealing keyboard focus, fans out on hover, expands into a clean 2-column thumbnail
+/// grid, and lets users drag all/selected files together or individual items separately.
 pub struct PinDockState {
     pub shelf: FileShelfState,
     pub look: LookConfig,
@@ -375,7 +477,7 @@ impl PinDockState {
         }
     }
 
-    /// Pins `paths`, kicks off background thumbnail decoding for images, and reveals the dock.
+    /// Pins `paths`, kicks off background thumbnail decoding for images, and reveals the stack.
     pub fn pin_and_show(&mut self, paths: &[PathBuf]) {
         let added = self.shelf.pin_files(paths);
         self.spawn_thumbnail_jobs(&added);
@@ -383,7 +485,7 @@ impl PinDockState {
         self.sync_overlay();
     }
 
-    /// Opens the floating Pin Box as an interactive drop target (even when empty).
+    /// Opens the floating Pin Stack as an interactive drop target (even when empty).
     pub fn show_drop_box(&mut self) {
         self.visible = true;
         self.sync_overlay();
@@ -439,11 +541,25 @@ impl PinDockState {
 
     pub fn handle_action(&mut self, action: ShelfPanelAction) {
         match action {
+            ShelfPanelAction::Expand => {
+                self.shelf.expand_now();
+                self.sync_overlay();
+            }
+            ShelfPanelAction::Collapse => {
+                self.shelf.collapse_now();
+                self.sync_overlay();
+            }
             ShelfPanelAction::ToggleSelect(idx) => self.shelf.toggle_select(idx),
             ShelfPanelAction::SelectAll => self.shelf.select_all(),
             ShelfPanelAction::ClearSelection => self.shelf.clear_selection(),
-            ShelfPanelAction::PrevPage => self.shelf.prev_page(),
-            ShelfPanelAction::NextPage => self.shelf.next_page(),
+            ShelfPanelAction::PrevPage => {
+                self.shelf.prev_page();
+                self.sync_overlay();
+            }
+            ShelfPanelAction::NextPage => {
+                self.shelf.next_page();
+                self.sync_overlay();
+            }
             ShelfPanelAction::Remove(idx) => {
                 self.shelf.remove(idx);
                 if self.shelf.pinned_files.is_empty() {
@@ -498,7 +614,7 @@ impl PinDockState {
     }
 }
 
-/// View function for the persistent Floating Pin Box overlay.
+/// View function for the persistent Floating Pin Stack overlay.
 pub fn pin_dock_view(s: &PinDockState, _cx: &mut Cx<PinDockState>) -> El {
     render_pin_dock_overlay(
         &s.shelf,
@@ -512,7 +628,7 @@ pub fn pin_dock_view(s: &PinDockState, _cx: &mut Cx<PinDockState>) -> El {
     )
 }
 
-/// Poll hook for the persistent Floating Pin Box overlay (drains thumbnails & hover-collapse timer).
+/// Poll hook for the persistent Floating Pin Stack overlay (drains thumbnails & hover-collapse).
 pub fn pin_dock_poll(s: &mut PinDockState, now: f64, _tx: &mut Tx) -> bool {
     s.now = now;
     let mut changed = s.drain_thumbnails();
@@ -573,21 +689,6 @@ fn file_display_name(path: &Path, max_chars: usize) -> String {
     }
 }
 
-fn file_parent_hint(path: &Path) -> String {
-    let raw = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Pinned file".to_owned());
-    if raw.chars().count() <= 20 {
-        raw
-    } else {
-        let mut out: String = raw.chars().take(19).collect();
-        out.push('…');
-        out
-    }
-}
-
 fn file_ext_badge(path: &Path) -> String {
     if path.is_dir() {
         return "DIR".to_owned();
@@ -599,9 +700,9 @@ fn file_ext_badge(path: &Path) -> String {
         .unwrap_or_else(|| "FILE".to_owned())
 }
 
-fn file_type_tint(path: &Path, accent: Color) -> Color {
+fn file_type_tint(path: &Path) -> Color {
     if path.is_dir() {
-        return Color::srgb(0x6366F1);
+        return Color::srgb(0x4F46E5);
     }
     let ext = path
         .extension()
@@ -609,644 +710,627 @@ fn file_type_tint(path: &Path, accent: Color) -> Color {
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "pdf" => Color::srgb(0xF43F5E),
+        "pdf" => Color::srgb(0xE11D48),
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "ico" | "avif"
-        | "heic" | "heif" | "svg" => Color::srgb(0x38BDF8),
-        "mp4" | "mov" | "mkv" | "webm" | "avi" => Color::srgb(0xA855F7),
-        "mp3" | "wav" | "m4a" | "flac" | "ogg" | "aac" => Color::srgb(0x06B6D4),
-        "zip" | "tar" | "gz" | "7z" | "rar" => Color::srgb(0xF59E0B),
+        | "heic" | "heif" | "svg" => Color::srgb(0x0284C7),
+        "mp4" | "mov" | "mkv" | "webm" | "avi" => Color::srgb(0x7C3AED),
+        "mp3" | "wav" | "m4a" | "flac" | "ogg" | "aac" => Color::srgb(0x0891B2),
+        "zip" | "tar" | "gz" | "7z" | "rar" => Color::srgb(0xD97706),
         "txt" | "md" | "rs" | "ts" | "tsx" | "js" | "json" | "toml" | "py" | "csv" => {
-            Color::srgb(0x10B981)
+            Color::srgb(0x059669)
         }
-        _ => accent,
+        _ => Color::srgb(0x475569),
     }
 }
 
-fn accent_on_fill_color(accent: Color) -> Color {
-    let luma = 0.299 * accent.r + 0.587 * accent.g + 0.114 * accent.b;
-    if luma > 0.62 {
-        Color::srgb(0x0B0D12)
+fn luma_accent(look: LookConfig) -> Color {
+    let raw = accent_to_color(look.accent);
+    let luma = 0.299 * raw.r + 0.587 * raw.g + 0.114 * raw.b;
+    // White accent on light pearl surface would be low-contrast; fall back to crisp Apple blue.
+    if luma > 0.72 {
+        LUMA_ACCENT_BLUE
     } else {
-        Color::srgb(0xFFFFFF)
+        raw
     }
 }
 
-fn render_file_thumb(
+/// Renders a rounded-square visual card for a pinned file (real photo thumbnail when available,
+/// or a crisp macOS-style tinted document/media card with optional video play pill).
+fn render_luma_card_surface(
     path: &Path,
     thumb: Option<&Pixels>,
-    accent: Color,
-    w: f32,
-    h: f32,
+    size: f32,
     radius: f32,
     key: String,
+    show_video_pill: bool,
 ) -> El {
-    let tint = file_type_tint(path, accent);
-    if let Some(px) = thumb {
-        return el()
-            .key(key)
-            .size(w, h)
+    let tint = file_type_tint(path);
+    let is_video = FileShelfState::is_video_path(path);
+
+    let mut card = if let Some(px) = thumb {
+        el().key(key)
+            .size(size, size)
             .radius(radius)
             .pixels_fit(px, SurfaceFit::Fill)
-            .border(1.0, SPECULAR_RIM);
+            .border(1.0, Color::srgb(0xFFFFFF).alpha(0.45))
+    } else {
+        let ext = file_ext_badge(path);
+        col()
+            .key(key)
+            .size(size, size)
+            .center()
+            .gap(4.0)
+            .radius(radius)
+            .fill(PEARL_TILE_SURFACE)
+            .border(1.0, tint.alpha(0.24))
+            .child(
+                row()
+                    .h(26.0)
+                    .px(10.0)
+                    .center()
+                    .radius(8.0)
+                    .fill(tint.alpha(0.14))
+                    .border(1.0, tint.alpha(0.32))
+                    .child(text(ext).font(badge()).color(tint)),
+            )
+    };
+
+    if show_video_pill && is_video {
+        card = card.child(
+            row()
+                .absolute(6.0, size - 24.0)
+                .h(18.0)
+                .px(6.0)
+                .center()
+                .radius(9.0)
+                .fill(Color::srgb(0x0B0D12).alpha(0.68))
+                .child(text("▶ VID").font(badge()).color(Color::srgb(0xFFFFFF))),
+        );
     }
-    let ext = file_ext_badge(path);
-    row()
-        .key(key)
-        .size(w, h)
-        .center()
-        .radius(radius)
-        .fill(tint.alpha(0.18))
-        .border(1.0, tint.alpha(0.42))
-        .child(text(ext).font(badge()).color(tint))
+
+    card
 }
 
-fn render_collapsed_pin_box<S: 'static>(
+/// Renders Luma Ring's iconic frameless fanned floating stack:
+/// - Up to 3 layered, slightly rotated rounded-square cards floating directly over the desktop
+/// - Cards fan wider on hover (or drop-hover) and reveal a subtle top-left `×` button
+/// - Frosted circular count pill (`3`) centered & overlapping the bottom edge of the front card
+fn render_collapsed_pin_stack<S: 'static>(
     shelf: &FileShelfState,
     look: LookConfig,
     get_shelf: fn(&S) -> &FileShelfState,
     get_shelf_mut: fn(&mut S) -> &mut FileShelfState,
+    on_action: impl Fn(&mut S, ShelfPanelAction) + Copy + 'static,
     on_drag_end: impl Fn(&mut S, DragOutcome, &mut Tx) + Copy + 'static,
 ) -> El {
-    let accent = accent_to_color(look.accent);
+    let accent = luma_accent(look);
     let count = shelf.pinned_files.len();
+    let fanned = shelf.hovered || shelf.drop_hover;
 
-    let preview_area = if count == 0 {
-        col()
-            .key("pin-dock-empty-box")
-            .size(84.0, 74.0)
+    if count == 0 {
+        return col()
+            .key("pin-dock-box")
+            .role("button")
+            .label("Drop files to float")
+            .size(92.0, 92.0)
             .center()
-            .gap(3.0)
-            .radius(RADIUS_CARD)
-            .fill(CARD_BG)
+            .gap(4.0)
+            .radius(20.0)
+            .fill(PEARL_SHEET_BG)
             .border(
-                1.0,
+                1.5,
                 if shelf.drop_hover {
-                    accent.alpha(0.9)
+                    accent
                 } else {
-                    HAIRLINE
+                    PEARL_SHEET_BORDER
                 },
             )
-            .child(text("+").font(title()).color(accent))
-            .child(text("Drop files").font(caption()).color(LABEL_SECONDARY))
-    } else if count == 1 {
-        let p = &shelf.pinned_files[0];
-        render_file_thumb(
-            p,
-            shelf.thumbnails.get(p),
-            accent,
-            84.0,
-            74.0,
-            RADIUS_CARD,
-            "pin-dock-collage-0".to_owned(),
-        )
-    } else if count == 2 {
-        let p0 = &shelf.pinned_files[0];
-        let p1 = &shelf.pinned_files[1];
-        row()
-            .key("pin-dock-collage-2")
-            .size(84.0, 74.0)
-            .gap(4.0)
-            .child(render_file_thumb(
-                p0,
-                shelf.thumbnails.get(p0),
-                accent,
-                40.0,
-                74.0,
-                8.0,
-                "pin-dock-collage-0".to_owned(),
-            ))
-            .child(render_file_thumb(
-                p1,
-                shelf.thumbnails.get(p1),
-                accent,
-                40.0,
-                74.0,
-                8.0,
-                "pin-dock-collage-1".to_owned(),
-            ))
-    } else {
-        let tile = |i: usize| {
-            if i == 3 && count > 4 {
-                let extra = count - 3;
-                return row()
-                    .key("pin-dock-collage-more")
-                    .size(40.0, 35.0)
-                    .center()
-                    .radius(7.0)
-                    .fill(accent.alpha(0.22))
-                    .border(1.0, accent.alpha(0.5))
-                    .child(text(format!("+{extra}")).font(badge()).color(LABEL_PRIMARY));
-            }
-            let p = &shelf.pinned_files[i];
-            render_file_thumb(
-                p,
-                shelf.thumbnails.get(p),
-                accent,
-                40.0,
-                35.0,
-                7.0,
-                format!("pin-dock-collage-{i}"),
-            )
-        };
-        let mut grid = col().key("pin-dock-collage-grid").size(84.0, 74.0).gap(4.0);
-        grid = grid.child(row().gap(4.0).child(tile(0)).child(tile(1)));
-        let bottom = if count >= 4 {
-            row().gap(4.0).child(tile(2)).child(tile(3))
-        } else {
-            let p2 = &shelf.pinned_files[2];
-            row().child(render_file_thumb(
-                p2,
-                shelf.thumbnails.get(p2),
-                accent,
-                84.0,
-                35.0,
-                7.0,
-                "pin-dock-collage-2".to_owned(),
-            ))
-        };
-        grid.child(bottom)
-    };
+            .shadow(10.0, 26.0, LUMA_SHADOW_SOFT)
+            .child(text("+").font(body_semibold()).color(accent))
+            .child(
+                text(if shelf.drop_hover { "Drop" } else { "Float" })
+                    .font(caption())
+                    .color(PEARL_INK_SECONDARY),
+            );
+    }
 
-    let footer_label = if shelf.drop_hover {
-        "+ Drop to pin".to_owned()
-    } else if count == 0 {
-        "Pin Box".to_owned()
-    } else if count == 1 {
-        "1 pinned".to_owned()
-    } else {
-        format!("{count} pinned")
-    };
+    const STAGE_W: f32 = 140.0;
+    const STAGE_H: f32 = 124.0;
+    const CARD_SIZE: f32 = 84.0;
+    const CARD_RADIUS: f32 = 16.0;
+    let center_x = (STAGE_W - CARD_SIZE) * 0.5;
+    let center_y = 14.0;
 
-    let mut box_card = col()
+    let spread_x = if fanned { 15.0 } else { 7.5 };
+    let spread_y = if fanned { 2.0 } else { 1.0 };
+    let angle = if fanned { 0.21_f32 } else { 0.11_f32 };
+
+    let mut stage = el()
         .key("pin-dock-box")
         .role("button")
-        .label(footer_label.clone())
-        .size(102.0, 114.0)
-        .px(8.0)
-        .py(8.0)
-        .gap(6.0)
-        .center()
-        .radius(RADIUS_SHEET)
-        .fill(sheet_bg(look.material))
-        .border(
-            1.5,
-            if shelf.drop_hover || shelf.dragging_batch {
-                accent.alpha(0.88)
-            } else {
-                SPECULAR_RIM
-            },
-        )
+        .label(format!("{count} floating items"))
+        .size(STAGE_W, STAGE_H)
+        .fill(Color::TRANSPARENT)
         .opacity(if shelf.dragging_batch { 0.45 } else { 1.0 })
-        .cursor(if count > 0 {
-            Cursor::Grab
-        } else {
-            Cursor::Default
-        })
+        .cursor(Cursor::Grab)
+        .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::Expand))
         .drag_out(move |s: &S| get_shelf(s).build_batch_drag_item())
         .on_drag_start(move |s: &mut S, _| {
             get_shelf_mut(s).start_batch_drag();
         })
         .on_drag_end(move |s: &mut S, outcome, tx| {
             on_drag_end(s, outcome, tx);
-        })
-        .child(preview_area)
-        .child(
-            row()
-                .w_full()
-                .center()
-                .gap(4.0)
-                .child(el().size(6.0, 6.0).radius(RADIUS_PILL).fill(
-                    if count > 0 || shelf.drop_hover {
-                        accent
-                    } else {
-                        LABEL_TERTIARY
-                    },
-                ))
-                .child(
-                    text(footer_label)
-                        .key("pin-dock-label")
-                        .font(caption())
-                        .color(if shelf.drop_hover {
-                            accent
-                        } else {
-                            LABEL_PRIMARY
-                        }),
-                ),
-        );
+        });
 
-    if count > 0 {
-        box_card = box_card.child(
-            row()
-                .key("pin-dock-count-badge")
-                .absolute(72.0, 4.0)
-                .h(18.0)
-                .px(6.0)
-                .center()
-                .radius(RADIUS_PILL)
-                .fill(accent)
-                .child(
-                    text(format!("{count}"))
-                        .font(badge())
-                        .color(accent_on_fill_color(accent)),
-                ),
-        );
+    // Back-right fanned card (3rd pinned item, peeking right & rotated clockwise).
+    if count >= 3 {
+        let p2 = &shelf.pinned_files[2];
+        let back_right = render_luma_card_surface(
+            p2,
+            shelf.thumbnails.get(p2),
+            CARD_SIZE - 4.0,
+            CARD_RADIUS - 1.0,
+            "pin-dock-stack-2".to_owned(),
+            false,
+        )
+        .absolute(center_x + spread_x + 2.0, center_y + spread_y + 2.0)
+        .rotate(angle)
+        .shadow(6.0, 18.0, LUMA_SHADOW_SOFT);
+        stage = stage.child(back_right);
     }
 
-    with_sheet_material(box_card, look.material)
+    // Back-left fanned card (2nd pinned item, peeking left & rotated counter-clockwise).
+    if count >= 2 {
+        let p1 = &shelf.pinned_files[1];
+        let back_left = render_luma_card_surface(
+            p1,
+            shelf.thumbnails.get(p1),
+            CARD_SIZE - 2.0,
+            CARD_RADIUS,
+            "pin-dock-stack-1".to_owned(),
+            false,
+        )
+        .absolute(center_x - spread_x, center_y + spread_y)
+        .rotate(-angle)
+        .shadow(8.0, 20.0, LUMA_SHADOW_SOFT);
+        stage = stage.child(back_left);
+    }
+
+    // Front card (1st pinned item, upright and crisp on top).
+    let p0 = &shelf.pinned_files[0];
+    let mut front = render_luma_card_surface(
+        p0,
+        shelf.thumbnails.get(p0),
+        CARD_SIZE,
+        CARD_RADIUS,
+        "pin-dock-stack-0".to_owned(),
+        true,
+    )
+    .absolute(center_x, center_y)
+    .shadow(10.0, 26.0, LUMA_SHADOW_FRONT);
+    if shelf.drop_hover {
+        front = front.border(2.0, accent);
+    }
+    stage = stage.child(front);
+
+    // Luma Ring's iconic frosted circular count pill overlapping the bottom-center edge.
+    let badge_size = 26.0;
+    let count_pill = row()
+        .key("pin-dock-count-badge")
+        .absolute(
+            (STAGE_W - badge_size) * 0.5,
+            center_y + CARD_SIZE - badge_size * 0.5,
+        )
+        .size(badge_size, badge_size)
+        .center()
+        .radius(badge_size * 0.5)
+        .fill(PEARL_CONTROL_BG)
+        .border(1.0, PEARL_CONTROL_BORDER)
+        .shadow(3.0, 10.0, LUMA_SHADOW_SOFT)
+        .child(
+            text(format!("{count}"))
+                .font(badge())
+                .color(PEARL_INK_PRIMARY),
+        );
+    stage = stage.child(count_pill);
+
+    // On hover, reveal Luma Ring's tiny circular top-left `×` dismiss pill on the front card.
+    if fanned {
+        let close_btn = row()
+            .key("pin-dock-hover-close")
+            .role("button")
+            .label("Clear stack")
+            .absolute(center_x - 8.0, center_y - 8.0)
+            .size(22.0, 22.0)
+            .center()
+            .radius(11.0)
+            .fill(PEARL_CONTROL_BG)
+            .border(1.0, PEARL_CONTROL_BORDER)
+            .shadow(2.0, 8.0, LUMA_SHADOW_SOFT)
+            .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::ClearAll))
+            .child(text("×").font(caption()).color(PEARL_INK_PRIMARY));
+        stage = stage.child(close_btn);
+    }
+
+    stage
 }
 
+/// Renders Luma Ring's clean frosted-pearl 2-column expanded Float shelf:
+/// - Minimal 3-part header (`×` left, `N items` centered, `^` collapse right)
+/// - Airy 2-column square rounded-thumbnail grid with centered filename underneath each tile
+/// - Per-tile corner selection toggle (`✓`) & unpin (`×`), plus single-file drag-out on every tile
+/// - Clean compact bottom multi-drag pill (`Select All` + `Drag all (N)` / `Drag K selected`)
 #[allow(clippy::too_many_arguments)]
-fn render_expanded_pin_panel<S: 'static>(
+fn render_expanded_pin_grid<S: 'static>(
     shelf: &FileShelfState,
     look: LookConfig,
     prefix: &'static str,
-    show_close: bool,
+    is_modal_shelf: bool,
     get_shelf: fn(&S) -> &FileShelfState,
     get_shelf_mut: fn(&mut S) -> &mut FileShelfState,
     on_action: impl Fn(&mut S, ShelfPanelAction) + Copy + 'static,
     on_drag_end: impl Fn(&mut S, DragOutcome, &mut Tx) + Copy + 'static,
 ) -> El {
-    let accent = accent_to_color(look.accent);
+    let accent = luma_accent(look);
     let count = shelf.pinned_files.len();
     let sel_count = shelf.selected_count();
     let all_sel = shelf.all_selected();
-    let batch_count = if sel_count > 0 { sel_count } else { count };
 
-    let mut header = row()
+    let header_title = if shelf.drop_hover {
+        "Drop to add".to_owned()
+    } else if sel_count > 0 {
+        format!("{sel_count} selected")
+    } else if count == 1 {
+        "1 item".to_owned()
+    } else {
+        format!("{count} items")
+    };
+
+    let collapse_act = if is_modal_shelf {
+        ShelfPanelAction::Close
+    } else {
+        ShelfPanelAction::Collapse
+    };
+
+    let header = row()
         .key(format!("{prefix}-header"))
         .w_full()
         .center_y()
-        .gap(6.0)
+        .gap(8.0)
         .child(
-            col()
-                .grow(1.0)
-                .gap(2.0)
-                .child(
-                    text(format!("Pinned · {count}"))
-                        .key(format!("{prefix}-title"))
-                        .font(title())
-                        .color(LABEL_PRIMARY),
-                )
-                .child(
-                    text(if shelf.drop_hover {
-                        "Release to pin more files"
-                    } else {
-                        "Drag one file or grab all together"
-                    })
-                    .key(format!("{prefix}-subtitle"))
-                    .font(subtitle())
+            row()
+                .key(format!("{prefix}-clear-btn"))
+                .role("button")
+                .label("Clear all")
+                .size(24.0, 24.0)
+                .center()
+                .radius(12.0)
+                .fill(PEARL_CONTROL_BG)
+                .border(1.0, PEARL_CONTROL_BORDER)
+                .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::ClearAll))
+                .child(text("×").font(caption()).color(PEARL_INK_SECONDARY)),
+        )
+        .child(
+            row().grow(1.0).center().child(
+                text(header_title)
+                    .key(format!("{prefix}-title"))
+                    .font(body_semibold())
                     .color(if shelf.drop_hover {
                         accent
                     } else {
-                        LABEL_SECONDARY
+                        PEARL_INK_PRIMARY
                     }),
-                ),
-        );
-
-    if count > 0 {
-        let sel_label = if all_sel { "Deselect" } else { "Select All" };
-        let sel_act = if all_sel {
-            ShelfPanelAction::ClearSelection
-        } else {
-            ShelfPanelAction::SelectAll
-        };
-        header = header.child(
+            ),
+        )
+        .child(
             row()
-                .key(format!("{prefix}-select-all"))
-                .role("button")
-                .label(sel_label)
-                .h(26.0)
-                .px(9.0)
-                .center()
-                .radius(RADIUS_PILL)
-                .fill(if all_sel {
-                    accent.alpha(0.22)
+                .key(if is_modal_shelf {
+                    format!("{prefix}-close-btn")
                 } else {
-                    CONTROL_BG
+                    format!("{prefix}-collapse-btn")
                 })
-                .border(1.0, if all_sel { accent.alpha(0.6) } else { HAIRLINE })
-                .on_press(move |s: &mut S| on_action(s, sel_act))
-                .child(text(sel_label).font(caption()).color(if all_sel {
-                    accent
-                } else {
-                    LABEL_PRIMARY
-                })),
-        );
-    }
-
-    header = header.child(
-        row()
-            .key(format!("{prefix}-clear-btn"))
-            .role("button")
-            .label("Clear")
-            .h(26.0)
-            .px(9.0)
-            .center()
-            .radius(RADIUS_PILL)
-            .fill(CONTROL_BG)
-            .border(1.0, HAIRLINE)
-            .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::ClearAll))
-            .child(text("Clear").font(caption()).color(LABEL_SECONDARY)),
-    );
-
-    if show_close {
-        header = header.child(
-            row()
-                .key(format!("{prefix}-close-btn"))
                 .role("button")
-                .label("Close")
-                .h(26.0)
-                .px(9.0)
+                .label(if is_modal_shelf { "Close" } else { "Collapse" })
+                .size(24.0, 24.0)
                 .center()
-                .radius(RADIUS_PILL)
-                .fill(CONTROL_BG)
-                .border(1.0, SPECULAR_RIM)
-                .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::Close))
-                .child(text("Close").font(caption()).color(LABEL_PRIMARY)),
+                .radius(12.0)
+                .fill(PEARL_CONTROL_BG)
+                .border(1.0, PEARL_CONTROL_BORDER)
+                .on_press(move |s: &mut S| on_action(s, collapse_act))
+                .child(text("⌃").font(caption()).color(PEARL_INK_SECONDARY)),
         );
-    }
 
-    let mut list = col().key(format!("{prefix}-list")).w_full().gap(7.0);
+    let mut body = col().key(format!("{prefix}-list")).w_full().gap(10.0);
 
     if shelf.pinned_files.is_empty() {
-        list = list.child(
+        body = body.child(
             col()
                 .key(format!("{prefix}-empty"))
                 .w_full()
-                .h(96.0)
+                .h(120.0)
                 .center()
                 .gap(4.0)
-                .radius(RADIUS_CARD)
-                .fill(CARD_BG)
-                .border(1.0, if shelf.drop_hover { accent } else { HAIRLINE })
-                .child(
-                    text("Drop images, PDFs, or files here")
-                        .font(body_semibold())
-                        .color(LABEL_SECONDARY),
+                .radius(14.0)
+                .fill(PEARL_TILE_SURFACE)
+                .border(
+                    1.0,
+                    if shelf.drop_hover {
+                        accent
+                    } else {
+                        PEARL_SHEET_BORDER
+                    },
                 )
                 .child(
-                    text("Or drag onto the Ring and choose Pin")
+                    text("Drop files here")
+                        .font(body_semibold())
+                        .color(PEARL_INK_PRIMARY),
+                )
+                .child(
+                    text("Images, PDFs, videos, or folders")
                         .font(caption())
-                        .color(LABEL_TERTIARY),
+                        .color(PEARL_INK_SECONDARY),
                 ),
         );
     } else {
-        // Multi-file drag bar: drag all pinned files (or checked subset) out in one gesture.
-        let batch_title = if sel_count > 0 {
-            format!("Drag Selected ({sel_count})")
-        } else if count == 1 {
-            "Drag File Out".to_owned()
-        } else {
-            format!("Drag All ({count})")
-        };
-        let batch_bar = row()
-            .key(format!("{prefix}-drag-batch"))
-            .role("button")
-            .label(batch_title.clone())
-            .w_full()
-            .h(38.0)
-            .px(12.0)
-            .gap(8.0)
-            .center_y()
-            .radius(RADIUS_CARD)
-            .fill(if shelf.dragging_batch {
-                accent.alpha(0.32)
-            } else {
-                accent.alpha(0.18)
-            })
-            .border(1.0, accent.alpha(0.55))
-            .opacity(if shelf.dragging_batch { 0.42 } else { 1.0 })
-            .cursor(Cursor::Grab)
-            .drag_out(move |s: &S| get_shelf(s).build_batch_drag_item())
-            .on_drag_start(move |s: &mut S, _| {
-                get_shelf_mut(s).start_batch_drag();
-            })
-            .on_drag_end(move |s: &mut S, outcome, tx| {
-                on_drag_end(s, outcome, tx);
-            })
-            .child(text("⠿").font(body_semibold()).color(accent))
-            .child(
-                text(batch_title)
-                    .grow(1.0)
-                    .font(body_semibold())
-                    .color(LABEL_PRIMARY),
-            )
-            .child(
-                row()
-                    .h(20.0)
-                    .px(7.0)
-                    .center()
-                    .radius(RADIUS_PILL)
-                    .fill(accent.alpha(0.24))
-                    .child(
-                        text(format!("{batch_count} → drop"))
-                            .font(badge())
-                            .color(accent),
-                    ),
-            );
-        list = list.child(batch_bar);
+        let start = shelf.page * PIN_ITEMS_PER_PAGE;
+        let end = (start + PIN_ITEMS_PER_PAGE).min(count);
+        let slice = &shelf.pinned_files[start..end];
 
-        let start = shelf.page * PIN_ROWS_PER_PAGE;
-        let end = (start + PIN_ROWS_PER_PAGE).min(count);
+        for pair_idx in (0..slice.len()).step_by(2) {
+            let mut grid_row = row().w_full().gap(12.0);
+            for offset in 0..2 {
+                let Some(path) = slice.get(pair_idx + offset) else {
+                    grid_row = grid_row.child(el().size(102.0, 122.0));
+                    continue;
+                };
+                let abs_idx = start + pair_idx + offset;
+                let is_sel = shelf.is_selected(path);
+                let is_dragging = shelf.dragging_idx == Some(abs_idx)
+                    || (shelf.dragging_batch && shelf.dragging_paths.iter().any(|p| p == path));
+                let name = file_display_name(path, 14);
 
-        for (idx, path) in shelf.pinned_files[start..end].iter().enumerate() {
-            let abs_idx = start + idx;
-            let is_dragging = shelf.dragging_idx == Some(abs_idx)
-                || (shelf.dragging_batch && shelf.dragging_paths.iter().any(|p| p == path));
-            let is_sel = shelf.is_selected(path);
-            let name = file_display_name(path, 22);
-            let parent = file_parent_hint(path);
-
-            let checkbox = row()
-                .key(format!("{prefix}-select-{abs_idx}"))
-                .role("checkbox")
-                .label(format!("Select {name}"))
-                .size(22.0, 22.0)
-                .center()
-                .radius(6.0)
-                .fill(if is_sel { accent } else { CONTROL_BG })
-                .border(1.0, if is_sel { accent } else { HAIRLINE })
-                .on_press(move |s: &mut S| {
-                    on_action(s, ShelfPanelAction::ToggleSelect(abs_idx));
-                })
-                .child(
-                    text(if is_sel { "✓" } else { "" })
-                        .font(badge())
-                        .color(accent_on_fill_color(accent)),
-                );
-
-            let chip = row()
-                .key(format!("{prefix}-chip-{abs_idx}"))
-                .role("button")
-                .label(name.clone())
-                .grow(1.0)
-                .h(48.0)
-                .px(8.0)
-                .gap(9.0)
-                .center_y()
-                .radius(RADIUS_CARD)
-                .fill(if is_dragging {
-                    accent.alpha(0.18)
-                } else if is_sel {
-                    accent.alpha(0.10)
-                } else {
-                    CARD_BG
-                })
-                .border(
-                    1.0,
-                    if is_dragging {
-                        accent.alpha(0.72)
-                    } else if is_sel {
-                        accent.alpha(0.45)
-                    } else {
-                        HAIRLINE
-                    },
-                )
-                .cursor(Cursor::Grab)
-                .opacity(if is_dragging { 0.34 } else { 1.0 })
-                .drag_out(move |s: &S| get_shelf(s).build_single_drag_item(abs_idx))
-                .on_drag_start(move |s: &mut S, _| {
-                    get_shelf_mut(s).start_single_drag(abs_idx);
-                })
-                .on_drag_end(move |s: &mut S, outcome, tx| {
-                    on_drag_end(s, outcome, tx);
-                })
-                .child(render_file_thumb(
+                let mut thumb_card = render_luma_card_surface(
                     path,
                     shelf.thumbnails.get(path),
-                    accent,
-                    36.0,
-                    36.0,
-                    RADIUS_CONTROL,
+                    100.0,
+                    14.0,
                     format!("{prefix}-thumb-{abs_idx}"),
-                ))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .gap(1.5)
-                        .child(text(name).font(body_semibold()).color(LABEL_PRIMARY))
-                        .child(
-                            text(format!("{parent} · Drag out"))
-                                .font(caption())
-                                .color(LABEL_SECONDARY),
-                        ),
-                );
+                    true,
+                )
+                .shadow(4.0, 12.0, LUMA_SHADOW_SOFT);
 
-            let remove_btn = row()
-                .key(format!("{prefix}-remove-{abs_idx}"))
-                .role("button")
-                .label("Remove")
-                .size(26.0, 26.0)
-                .center()
-                .radius(RADIUS_PILL)
-                .fill(CONTROL_BG)
-                .border(1.0, HAIRLINE)
-                .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::Remove(abs_idx)))
-                .child(text("×").font(body_semibold()).color(LABEL_SECONDARY));
+                if is_sel {
+                    thumb_card = thumb_card.border(2.0, accent);
+                }
 
-            let chip_row = row()
-                .key(format!("{prefix}-row-{abs_idx}"))
-                .w_full()
-                .h(48.0)
-                .gap(7.0)
-                .center_y()
-                .child(checkbox)
-                .child(chip)
-                .child(remove_btn);
+                // Corner selection toggle (`✓`) at top-right of thumbnail.
+                let select_badge = row()
+                    .key(format!("{prefix}-select-{abs_idx}"))
+                    .role("checkbox")
+                    .label(format!("Select {name}"))
+                    .absolute(76.0, 5.0)
+                    .size(19.0, 19.0)
+                    .center()
+                    .radius(9.5)
+                    .fill(if is_sel {
+                        accent
+                    } else {
+                        Color::srgb(0xFFFFFF).alpha(0.76)
+                    })
+                    .border(
+                        1.0,
+                        if is_sel {
+                            accent
+                        } else {
+                            Color::srgb(0x000000).alpha(0.18)
+                        },
+                    )
+                    .on_press(move |s: &mut S| {
+                        on_action(s, ShelfPanelAction::ToggleSelect(abs_idx));
+                    })
+                    .child(
+                        text(if is_sel { "✓" } else { "" })
+                            .font(badge())
+                            .color(Color::srgb(0xFFFFFF)),
+                    );
 
-            list = list.child(chip_row);
+                // Subtle single-item remove (`×`) pill at top-left of thumbnail.
+                let remove_badge = row()
+                    .key(format!("{prefix}-remove-{abs_idx}"))
+                    .role("button")
+                    .label(format!("Remove {name}"))
+                    .absolute(5.0, 5.0)
+                    .size(19.0, 19.0)
+                    .center()
+                    .radius(9.5)
+                    .fill(Color::srgb(0xFFFFFF).alpha(0.76))
+                    .border(1.0, Color::srgb(0x000000).alpha(0.14))
+                    .on_press(move |s: &mut S| {
+                        on_action(s, ShelfPanelAction::Remove(abs_idx));
+                    })
+                    .child(text("×").font(badge()).color(PEARL_INK_SECONDARY));
+
+                let tile = col()
+                    .key(format!("{prefix}-chip-{abs_idx}"))
+                    .role("button")
+                    .label(name.clone())
+                    .w(102.0)
+                    .gap(5.0)
+                    .center()
+                    .cursor(Cursor::Grab)
+                    .opacity(if is_dragging { 0.35 } else { 1.0 })
+                    .drag_out(move |s: &S| get_shelf(s).build_single_drag_item(abs_idx))
+                    .on_drag_start(move |s: &mut S, _| {
+                        get_shelf_mut(s).start_single_drag(abs_idx);
+                    })
+                    .on_drag_end(move |s: &mut S, outcome, tx| {
+                        on_drag_end(s, outcome, tx);
+                    })
+                    .child(
+                        el().size(100.0, 100.0)
+                            .child(thumb_card)
+                            .child(remove_badge)
+                            .child(select_badge),
+                    )
+                    .child(text(name).font(caption()).color(PEARL_INK_PRIMARY));
+
+                grid_row = grid_row.child(tile);
+            }
+            body = body.child(grid_row);
         }
 
-        if count > PIN_ROWS_PER_PAGE {
+        // Compact multi-file drop strip whenever 2+ items are floating (Select All + Drag All/Selected).
+        if count >= 2 {
+            let sel_label = if all_sel { "None" } else { "All" };
+            let sel_act = if all_sel {
+                ShelfPanelAction::ClearSelection
+            } else {
+                ShelfPanelAction::SelectAll
+            };
+            let drag_label = if sel_count > 0 {
+                format!("Drag {sel_count} selected")
+            } else {
+                format!("Drag all ({count})")
+            };
+
+            let batch_strip = row()
+                .key(format!("{prefix}-batch-strip"))
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    row()
+                        .key(format!("{prefix}-select-all"))
+                        .role("button")
+                        .label(if all_sel { "Deselect" } else { "Select All" })
+                        .h(28.0)
+                        .px(10.0)
+                        .center()
+                        .radius(RADIUS_PILL)
+                        .fill(if all_sel {
+                            accent.alpha(0.14)
+                        } else {
+                            PEARL_CONTROL_BG
+                        })
+                        .border(
+                            1.0,
+                            if all_sel {
+                                accent.alpha(0.45)
+                            } else {
+                                PEARL_CONTROL_BORDER
+                            },
+                        )
+                        .on_press(move |s: &mut S| on_action(s, sel_act))
+                        .child(text(sel_label).font(caption()).color(if all_sel {
+                            accent
+                        } else {
+                            PEARL_INK_PRIMARY
+                        })),
+                )
+                .child(
+                    row()
+                        .key(format!("{prefix}-drag-batch"))
+                        .role("button")
+                        .label(drag_label.clone())
+                        .grow(1.0)
+                        .h(28.0)
+                        .px(10.0)
+                        .gap(6.0)
+                        .center()
+                        .radius(RADIUS_PILL)
+                        .fill(if shelf.dragging_batch {
+                            accent.alpha(0.24)
+                        } else {
+                            accent.alpha(0.13)
+                        })
+                        .border(1.0, accent.alpha(0.38))
+                        .opacity(if shelf.dragging_batch { 0.45 } else { 1.0 })
+                        .cursor(Cursor::Grab)
+                        .drag_out(move |s: &S| get_shelf(s).build_batch_drag_item())
+                        .on_drag_start(move |s: &mut S, _| {
+                            get_shelf_mut(s).start_batch_drag();
+                        })
+                        .on_drag_end(move |s: &mut S, outcome, tx| {
+                            on_drag_end(s, outcome, tx);
+                        })
+                        .child(text("⠿").font(caption()).color(accent))
+                        .child(text(drag_label).font(caption()).color(accent)),
+                );
+
+            body = body.child(batch_strip);
+        }
+
+        if count > PIN_ITEMS_PER_PAGE {
             let pages = shelf.page_count();
             let cur = shelf.page + 1;
-            list = list.child(
+            body = body.child(
                 row()
                     .key(format!("{prefix}-pager"))
                     .w_full()
                     .center_y()
-                    .gap(8.0)
+                    .gap(6.0)
                     .child(
                         row()
                             .key(format!("{prefix}-prev-page"))
                             .role("button")
                             .label("Previous page")
-                            .h(24.0)
-                            .px(10.0)
+                            .h(22.0)
+                            .px(8.0)
                             .center()
                             .radius(RADIUS_PILL)
-                            .fill(CONTROL_BG)
-                            .border(1.0, HAIRLINE)
+                            .fill(PEARL_CONTROL_BG)
+                            .border(1.0, PEARL_CONTROL_BORDER)
                             .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::PrevPage))
-                            .child(text("‹ Prev").font(caption()).color(LABEL_PRIMARY)),
+                            .child(text("‹").font(caption()).color(PEARL_INK_PRIMARY)),
                     )
                     .child(
-                        text(format!("Page {cur} / {pages}"))
-                            .grow(1.0)
-                            .font(caption())
-                            .color(LABEL_SECONDARY),
+                        row().grow(1.0).center().child(
+                            text(format!("{cur} / {pages}"))
+                                .font(caption())
+                                .color(PEARL_INK_SECONDARY),
+                        ),
                     )
                     .child(
                         row()
                             .key(format!("{prefix}-next-page"))
                             .role("button")
                             .label("Next page")
-                            .h(24.0)
-                            .px(10.0)
+                            .h(22.0)
+                            .px(8.0)
                             .center()
                             .radius(RADIUS_PILL)
-                            .fill(CONTROL_BG)
-                            .border(1.0, HAIRLINE)
+                            .fill(PEARL_CONTROL_BG)
+                            .border(1.0, PEARL_CONTROL_BORDER)
                             .on_press(move |s: &mut S| on_action(s, ShelfPanelAction::NextPage))
-                            .child(text("Next ›").font(caption()).color(LABEL_PRIMARY)),
+                            .child(text("›").font(caption()).color(PEARL_INK_PRIMARY)),
                     ),
             );
         }
     }
 
-    let footer_text = match shelf.last_drag_outcome {
-        Some(outcome) => format!("Last drag: {outcome:?} · Drop more files here anytime"),
-        None => "Drop more files here · Drag one or all into any app".to_owned(),
-    };
-
-    let footer = row()
-        .key(format!("{prefix}-footer"))
-        .w_full()
-        .center_y()
-        .gap(6.0)
-        .child(
-            el().size(6.0, 6.0)
-                .radius(RADIUS_PILL)
-                .fill(accent.alpha(0.85)),
+    col()
+        .key(format!("{prefix}-panel"))
+        .w(244.0)
+        .px(14.0)
+        .py(12.0)
+        .gap(12.0)
+        .radius(22.0)
+        .fill(PEARL_SHEET_BG)
+        .border(
+            1.0,
+            if shelf.drop_hover {
+                accent.alpha(0.75)
+            } else {
+                PEARL_SHEET_BORDER
+            },
         )
-        .child(text(footer_text).font(caption()).color(LABEL_TERTIARY));
-
-    with_sheet_material(
-        col()
-            .key(format!("{prefix}-panel"))
-            .w_full()
-            .px(16.0)
-            .py(14.0)
-            .gap(10.0)
-            .radius(RADIUS_SHEET)
-            .fill(sheet_bg(look.material))
-            .border(
-                1.0,
-                if shelf.drop_hover {
-                    accent.alpha(0.85)
-                } else {
-                    SPECULAR_RIM
-                },
-            )
-            .child(header)
-            .child(list)
-            .child(footer),
-        look.material,
-    )
+        .shadow(14.0, 34.0, LUMA_SHADOW_SOFT)
+        .child(header)
+        .child(body)
 }
 
-/// Renders the persistent Floating Pin Box overlay (collapsed compact thumbnail box when idle,
-/// smoothly expanded into the full multi-select & drag-out drawer on hover).
+/// Renders the persistent Floating Pin Stack overlay (frameless fanned stack when collapsed,
+/// expanding smoothly on hover into Luma Ring's clean frosted 2-column thumbnail grid).
 #[allow(clippy::too_many_arguments)]
 pub fn render_pin_dock_overlay<S: 'static>(
     shelf: &FileShelfState,
@@ -1259,7 +1343,7 @@ pub fn render_pin_dock_overlay<S: 'static>(
     on_drag_end: impl Fn(&mut S, DragOutcome, &mut Tx) + Copy + 'static,
 ) -> El {
     let content = if shelf.expanded && !shelf.pinned_files.is_empty() {
-        render_expanded_pin_panel(
+        render_expanded_pin_grid(
             shelf,
             look,
             "pin-dock",
@@ -1270,15 +1354,22 @@ pub fn render_pin_dock_overlay<S: 'static>(
             on_drag_end,
         )
     } else {
-        render_collapsed_pin_box(shelf, look, get_shelf, get_shelf_mut, on_drag_end)
+        render_collapsed_pin_stack(
+            shelf,
+            look,
+            get_shelf,
+            get_shelf_mut,
+            on_action,
+            on_drag_end,
+        )
     };
 
     col()
         .key("pin-dock-root")
         .w_full()
         .h_full()
-        .px(8.0)
-        .py(8.0)
+        .px(6.0)
+        .py(6.0)
         .center()
         .hit()
         .fill(Color::TRANSPARENT)
@@ -1299,8 +1390,8 @@ pub fn render_pin_dock_overlay<S: 'static>(
         .child(content)
 }
 
-/// Renders the macOS Dark Vibrancy File Shelf sheet inside the Ring overlay, upgraded with
-/// live image thumbnails, multi-file selection, batch drag-out, individual drag-out, and drop-in.
+/// Renders the modal File Shelf panel inside the Ring overlay using the same Luma Ring 2-column
+/// frosted visual grid, multi-select, batch drag-out, individual drag-out, and drop-in pinning.
 pub fn render_file_shelf_panel<S: 'static>(
     shelf: &FileShelfState,
     look: LookConfig,
@@ -1309,7 +1400,7 @@ pub fn render_file_shelf_panel<S: 'static>(
     on_action: impl Fn(&mut S, ShelfPanelAction) + Copy + 'static,
     on_drop: impl Fn(&mut S, &[PathBuf], &mut Tx) + Copy + 'static,
 ) -> El {
-    let panel = render_expanded_pin_panel(
+    let panel = render_expanded_pin_grid(
         shelf,
         look,
         "shelf",
@@ -1328,6 +1419,7 @@ pub fn render_file_shelf_panel<S: 'static>(
         .h_full()
         .px(8.0)
         .py(8.0)
+        .center()
         .on_drop_hover(move |s: &mut S, over, _tx| {
             get_shelf_mut(s).drop_hover = over;
         })

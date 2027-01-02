@@ -699,23 +699,23 @@ fn desired_overlay_size_scales_responsively_across_all_panels() {
     }
     assert_eq!(state.desired_overlay_size(), (456.0, 480.0));
 
-    // ActivePanel::Shelf -> scales with pinned file count (including batch drag bar) and clamps to [240, 560].
+    // ActivePanel::Shelf -> Luma Ring 2-column grid scales with row count and clamps to [220, 560].
     state.active_panel = ActivePanel::Shelf;
     state.shelf.clear();
-    assert_eq!(state.desired_overlay_size(), (456.0, 240.0));
+    assert_eq!(state.desired_overlay_size(), (264.0, 220.0));
     state.shelf.pin_files(&[
         PathBuf::from("/tmp/a.png"),
         PathBuf::from("/tmp/b.pdf"),
         PathBuf::from("/tmp/c.txt"),
     ]);
-    assert_eq!(state.desired_overlay_size(), (456.0, 384.0));
+    assert_eq!(state.desired_overlay_size(), (264.0, 384.0));
     state.shelf.pin_files(&[
         PathBuf::from("/tmp/d.txt"),
         PathBuf::from("/tmp/e.txt"),
         PathBuf::from("/tmp/f.txt"),
         PathBuf::from("/tmp/g.txt"),
     ]);
-    assert_eq!(state.desired_overlay_size(), (456.0, 560.0));
+    assert_eq!(state.desired_overlay_size(), (264.0, 544.0));
 
     // ActivePanel::PinBox -> compact collapsed box vs hover-expanded drawer.
     state.active_panel = ActivePanel::PinBox;

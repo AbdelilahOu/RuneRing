@@ -2176,6 +2176,14 @@ impl AppState {
 
     pub(crate) fn handle_shelf_action(&mut self, action: ShelfPanelAction) {
         match action {
+            ShelfPanelAction::Expand => {
+                self.shelf.expand_now();
+                self.sync_overlay_size();
+            }
+            ShelfPanelAction::Collapse => {
+                self.shelf.collapse_now();
+                self.sync_overlay_size();
+            }
             ShelfPanelAction::ToggleSelect(idx) => {
                 self.shelf.toggle_select(idx);
             }
