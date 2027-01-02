@@ -87,6 +87,16 @@ pub(crate) struct ActiveDictation {
     pub(crate) recorder: Arc<DictationRecorder>,
 }
 
+/// Cancels any active or pending interactive screen-grab operation when `AppState` drops,
+/// strictly before `workers: Arc<WorkerPool>` joins background worker threads.
+pub(crate) struct InteractiveDropGuard(dispatch::InteractiveProcessSlot);
+
+impl Drop for InteractiveDropGuard {
+    fn drop(&mut self) {
+        self.0.cancel_active();
+    }
+}
+
 pub(crate) struct AppState {
     pub(crate) phase: OverlayPhase,
     pub(crate) seq: Seq,
@@ -127,6 +137,7 @@ pub(crate) struct AppState {
     pub(crate) bulge: Animated<f32>,
     pub(crate) bulge_angle: Option<f32>,
     pub(crate) handles: Arc<Mutex<OverlayHandles>>,
+    pub(crate) _interactive_drop_guard: InteractiveDropGuard,
     pub(crate) workers: Arc<WorkerPool>,
     pub(crate) undo_store: Arc<UndoStore>,
     pub(crate) job_inbox: Arc<Mutex<Vec<(JobId, JobStatus)>>>,
@@ -269,6 +280,8 @@ impl Default for AppState {
         let cursor_ipc_enabled = default_bridge().capabilities().cursor_ipc;
         let ai_pack_registry = AiPackRegistry::default();
         let ai_pack_statuses = initial_ai_pack_statuses(&ai_pack_registry);
+        let interactive_slot = dispatch::InteractiveProcessSlot::default();
+        let interactive_drop_guard = InteractiveDropGuard(interactive_slot.clone());
         Self {
             phase: OverlayPhase::HoveringSlice(1),
             seq: Seq::new(),
@@ -277,7 +290,7 @@ impl Default for AppState {
             active_toast: None,
             toast_only_mode: false,
             dictation: None,
-            interactive_slot: dispatch::InteractiveProcessSlot::default(),
+            interactive_slot,
             config,
             config_warning,
             look,
@@ -309,6 +322,7 @@ impl Default for AppState {
             bulge: Animated::new(1.0),
             bulge_angle: RadialGeometry::sector_mid_angle(1, slices_len),
             handles: Arc::default(),
+            _interactive_drop_guard: interactive_drop_guard,
             workers: Arc::new(WorkerPool::default_pool()),
             undo_store: open_default_undo_store(),
             job_inbox: Arc::default(),

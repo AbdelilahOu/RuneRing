@@ -23,6 +23,7 @@ jobs:
   check:
     name: OS Tests, Clippy & Installer Verification (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

@@ -47,38 +47,89 @@ pub fn is_cancelled_error(err: &str) -> bool {
 }
 
 struct ActiveInteractiveOp {
+    generation: u64,
     child: Option<Arc<Mutex<Option<Child>>>>,
     cancelled: Arc<AtomicBool>,
 }
 
+#[derive(Default)]
+struct SlotInner {
+    generation: u64,
+    active: Option<ActiveInteractiveOp>,
+}
+
 /// Tracks the currently running interactive screen-grab operation (child process or Linux XDG
-/// portal call) so switching tools, re-summoning, or pressing Escape cancels it cleanly.
+/// portal call) so switching tools, re-summoning, or pressing Escape cancels it cleanly —
+/// including when cancellation arrives before the worker thread finishes spawning the child.
 #[derive(Clone, Default)]
 pub struct InteractiveProcessSlot {
-    inner: Arc<Mutex<Option<ActiveInteractiveOp>>>,
+    inner: Arc<Mutex<SlotInner>>,
 }
 
 impl InteractiveProcessSlot {
-    /// Cancels and reaps any currently active interactive child process or portal request.
-    /// Returns `true` if an active operation was cancelled.
+    fn kill_op(active: ActiveInteractiveOp) {
+        active.cancelled.store(true, Ordering::Release);
+        if let Some(child_arc) = active.child {
+            if let Ok(mut child_guard) = child_arc.lock() {
+                if let Some(mut child) = child_guard.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+    }
+
+    /// Reserves a new generation for an interactive operation on the UI thread before dispatching
+    /// work to the background pool. Cancels any prior operation first.
+    pub fn begin_operation(&self) -> u64 {
+        let (generation, prev) = match self.inner.lock() {
+            Ok(mut guard) => {
+                guard.generation = guard.generation.wrapping_add(1);
+                let generation = guard.generation;
+                let prev = guard.active.replace(ActiveInteractiveOp {
+                    generation,
+                    child: None,
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                });
+                (generation, prev)
+            }
+            Err(_) => return 0,
+        };
+        if let Some(active) = prev {
+            Self::kill_op(active);
+        }
+        generation
+    }
+
+    /// Cancels and reaps any currently pending or active interactive child process or portal
+    /// request. Returns `true` if an operation was active.
     pub fn cancel_active(&self) -> bool {
         let prev = match self.inner.lock() {
-            Ok(mut guard) => guard.take(),
+            Ok(mut guard) => {
+                guard.generation = guard.generation.wrapping_add(1);
+                guard.active.take()
+            }
             Err(_) => return false,
         };
         if let Some(active) = prev {
-            active.cancelled.store(true, Ordering::Release);
-            if let Some(child_arc) = active.child {
-                if let Ok(mut child_guard) = child_arc.lock() {
-                    if let Some(mut child) = child_guard.take() {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    }
-                }
-            }
+            Self::kill_op(active);
             true
         } else {
             false
+        }
+    }
+
+    /// Returns `true` if `generation` has already been superseded or cancelled.
+    pub fn is_generation_cancelled(&self, generation: u64) -> bool {
+        match self.inner.lock() {
+            Ok(guard) => {
+                guard.generation != generation
+                    || guard
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.cancelled.load(Ordering::Acquire))
+            }
+            Err(_) => true,
         }
     }
 
@@ -86,37 +137,100 @@ impl InteractiveProcessSlot {
     pub fn has_active(&self) -> bool {
         self.inner
             .lock()
-            .map(|guard| guard.is_some())
+            .map(|guard| guard.active.is_some())
             .unwrap_or(false)
     }
 
-    fn replace_child(&self, child: Arc<Mutex<Option<Child>>>, cancelled: Arc<AtomicBool>) {
-        self.cancel_active();
-        if let Ok(mut guard) = self.inner.lock() {
-            *guard = Some(ActiveInteractiveOp {
+    fn attach_child(
+        &self,
+        generation: u64,
+        child: Arc<Mutex<Option<Child>>>,
+        cancelled: Arc<AtomicBool>,
+    ) -> bool {
+        let stale_or_prev = match self.inner.lock() {
+            Ok(mut guard) => {
+                if guard.generation != generation {
+                    Err(ActiveInteractiveOp {
+                        generation,
+                        child: Some(child),
+                        cancelled,
+                    })
+                } else {
+                    Ok(guard.active.replace(ActiveInteractiveOp {
+                        generation,
+                        child: Some(child),
+                        cancelled,
+                    }))
+                }
+            }
+            Err(_) => Err(ActiveInteractiveOp {
+                generation,
                 child: Some(child),
                 cancelled,
-            });
+            }),
+        };
+        match stale_or_prev {
+            Ok(prev) => {
+                if let Some(active) = prev {
+                    if active.child.is_some() {
+                        Self::kill_op(active);
+                    }
+                }
+                true
+            }
+            Err(stale) => {
+                Self::kill_op(stale);
+                false
+            }
         }
     }
 
-    fn replace_cancel_flag(&self, cancelled: Arc<AtomicBool>) {
-        self.cancel_active();
-        if let Ok(mut guard) = self.inner.lock() {
-            *guard = Some(ActiveInteractiveOp {
-                child: None,
-                cancelled,
-            });
+    fn attach_cancel_flag(&self, generation: u64, cancelled: Arc<AtomicBool>) -> bool {
+        let prev = match self.inner.lock() {
+            Ok(mut guard) => {
+                if guard.generation != generation {
+                    cancelled.store(true, Ordering::Release);
+                    return false;
+                }
+                guard.active.replace(ActiveInteractiveOp {
+                    generation,
+                    child: None,
+                    cancelled,
+                })
+            }
+            Err(_) => {
+                cancelled.store(true, Ordering::Release);
+                return false;
+            }
+        };
+        if let Some(active) = prev {
+            if active.child.is_some() {
+                Self::kill_op(active);
+            }
         }
+        true
     }
 
     fn clear_if_same_flag(&self, cancelled: &Arc<AtomicBool>) {
         if let Ok(mut guard) = self.inner.lock() {
             if guard
+                .active
                 .as_ref()
                 .is_some_and(|active| Arc::ptr_eq(&active.cancelled, cancelled))
             {
-                *guard = None;
+                guard.active = None;
+            }
+        }
+    }
+
+    fn clear_if_generation(&self, generation: u64) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard
+                .active
+                .as_ref()
+                .is_some_and(|active| active.generation == generation)
+            {
+                guard.active = None;
             }
         }
     }
@@ -272,6 +386,7 @@ pub fn execute_slice_with_params(
         params,
         undo,
         interactive_slot,
+        None,
         &AiPackRegistry::default(),
     )
     .map(|(outcome, _)| outcome)
@@ -285,12 +400,19 @@ pub fn execute_slice_with_clipboard(
     params: &ToolParams,
     undo: &UndoStore,
     interactive_slot: &InteractiveProcessSlot,
+    interactive_generation: Option<u64>,
     ai_packs: &AiPackRegistry,
 ) -> Result<(JobOutcome, Option<String>), WorkerError> {
     match kind {
-        SliceKind::BuiltIn(tool) => {
-            execute_builtin(*tool, inputs, params, undo, interactive_slot, ai_packs)
-        }
+        SliceKind::BuiltIn(tool) => execute_builtin(
+            *tool,
+            inputs,
+            params,
+            undo,
+            interactive_slot,
+            interactive_generation,
+            ai_packs,
+        ),
         SliceKind::ShellCommand { cmd, args } => {
             let first = require_first(inputs, "Shell command")?;
             files::run_shell_slice(cmd, args, first).map(|o| (o, None))
@@ -371,6 +493,7 @@ fn execute_builtin(
     params: &ToolParams,
     undo: &UndoStore,
     interactive_slot: &InteractiveProcessSlot,
+    interactive_generation: Option<u64>,
     ai_packs: &AiPackRegistry,
 ) -> Result<(JobOutcome, Option<String>), WorkerError> {
     if tool == ToolId::AudioTranscribe {
@@ -647,8 +770,22 @@ fn execute_builtin(
             media::change_media_speed(input, factor, undo)
         }
         ToolId::AudioTranscribe => unreachable!("handled above"),
-        ToolId::StarterScreenshot => run_starter_screenshot(interactive_slot),
-        ToolId::StarterColorPicker => run_starter_color_picker(interactive_slot),
+        ToolId::StarterScreenshot => {
+            let gen = interactive_generation.unwrap_or_else(|| interactive_slot.begin_operation());
+            run_starter_screenshot_for_generation(
+                interactive_slot,
+                gen,
+                &ScreenToolEnv::host_default(),
+            )
+        }
+        ToolId::StarterColorPicker => {
+            let gen = interactive_generation.unwrap_or_else(|| interactive_slot.begin_operation());
+            run_starter_color_picker_for_generation(
+                interactive_slot,
+                gen,
+                &ScreenToolEnv::host_default(),
+            )
+        }
         ToolId::StarterDictate => Ok(JobOutcome {
             summary: "Live Dictation started".to_owned(),
             primary_output: None,
@@ -674,7 +811,15 @@ enum CancellableOutput {
     SpawnError,
 }
 
-fn run_cancellable_command(mut cmd: Command, slot: &InteractiveProcessSlot) -> CancellableOutput {
+fn run_cancellable_command(
+    mut cmd: Command,
+    slot: &InteractiveProcessSlot,
+    generation: u64,
+) -> CancellableOutput {
+    if slot.is_generation_cancelled(generation) {
+        return CancellableOutput::Cancelled;
+    }
+
     apply_no_window_flag(&mut cmd);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
@@ -686,7 +831,9 @@ fn run_cancellable_command(mut cmd: Command, slot: &InteractiveProcessSlot) -> C
 
     let cancelled = Arc::new(AtomicBool::new(false));
     let child_arc = Arc::new(Mutex::new(Some(child)));
-    slot.replace_child(Arc::clone(&child_arc), Arc::clone(&cancelled));
+    if !slot.attach_child(generation, Arc::clone(&child_arc), Arc::clone(&cancelled)) {
+        return CancellableOutput::Cancelled;
+    }
 
     let out_handle = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -759,6 +906,7 @@ fn cancelled_worker_error(tool: &str) -> WorkerError {
 pub struct ScreenToolEnv {
     pub target_os: String,
     pub path_override: Option<OsString>,
+    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     pub portal_address_override: Option<String>,
     pub skip_portal: bool,
     pub prefer_hyprland: bool,
@@ -866,13 +1014,14 @@ fn saved_screenshot_outcome(path: PathBuf) -> JobOutcome {
 fn run_slurp_and_grim(
     out_path: &Path,
     slot: &InteractiveProcessSlot,
+    generation: u64,
     env: &ScreenToolEnv,
 ) -> Option<Result<JobOutcome, WorkerError>> {
     let slurp_spec = CommandSpec::new("slurp", Vec::<String>::new());
     let slurp_cmd = build_command_for_spec(&slurp_spec, env)?;
     let grim_bin = resolve_program("grim", env)?;
 
-    let slurp = match run_cancellable_command(slurp_cmd, slot) {
+    let slurp = match run_cancellable_command(slurp_cmd, slot, generation) {
         CancellableOutput::Cancelled => return Some(Err(cancelled_worker_error("slurp"))),
         CancellableOutput::SpawnError => return None,
         CancellableOutput::Finished(out) => out,
@@ -889,7 +1038,7 @@ fn run_slurp_and_grim(
         }));
     }
     let region = String::from_utf8_lossy(&slurp.stdout).trim().to_owned();
-    if region.is_empty() {
+    if region.is_empty() || slot.is_generation_cancelled(generation) {
         return Some(Err(cancelled_worker_error("slurp")));
     }
 
@@ -925,10 +1074,14 @@ fn run_single_screenshot_candidate(
     spec: &CommandSpec,
     out_path: &Path,
     slot: &InteractiveProcessSlot,
+    generation: u64,
     env: &ScreenToolEnv,
 ) -> Option<Result<JobOutcome, WorkerError>> {
+    if slot.is_generation_cancelled(generation) {
+        return Some(Err(cancelled_worker_error(&spec.program)));
+    }
     if spec.program == "grim" {
-        return run_slurp_and_grim(out_path, slot, env);
+        return run_slurp_and_grim(out_path, slot, generation, env);
     }
 
     let cmd = build_command_for_spec(spec, env)?;
@@ -936,7 +1089,7 @@ fn run_single_screenshot_candidate(
         let _ = std::fs::create_dir_all(parent);
     }
 
-    match run_cancellable_command(cmd, slot) {
+    match run_cancellable_command(cmd, slot, generation) {
         CancellableOutput::Cancelled => Some(Err(cancelled_worker_error(&spec.program))),
         CancellableOutput::SpawnError => None,
         CancellableOutput::Finished(out) => {
@@ -998,13 +1151,19 @@ fn run_single_screenshot_candidate(
 
 fn try_linux_screenshot_portal(
     slot: &InteractiveProcessSlot,
+    generation: u64,
     env: &ScreenToolEnv,
 ) -> PortalOutcome<PathBuf> {
+    if slot.is_generation_cancelled(generation) {
+        return PortalOutcome::Cancelled;
+    }
     if env.skip_portal || !env.target_os.eq_ignore_ascii_case("linux") {
         return PortalOutcome::Unavailable("portal skipped".to_owned());
     }
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    slot.replace_cancel_flag(Arc::clone(&cancel_flag));
+    if !slot.attach_cancel_flag(generation, Arc::clone(&cancel_flag)) {
+        return PortalOutcome::Cancelled;
+    }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     let res = match env.portal_address_override.as_deref() {
@@ -1020,13 +1179,19 @@ fn try_linux_screenshot_portal(
 
 fn try_linux_color_picker_portal(
     slot: &InteractiveProcessSlot,
+    generation: u64,
     env: &ScreenToolEnv,
 ) -> PortalOutcome<String> {
+    if slot.is_generation_cancelled(generation) {
+        return PortalOutcome::Cancelled;
+    }
     if env.skip_portal || !env.target_os.eq_ignore_ascii_case("linux") {
         return PortalOutcome::Unavailable("portal skipped".to_owned());
     }
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    slot.replace_cancel_flag(Arc::clone(&cancel_flag));
+    if !slot.attach_cancel_flag(generation, Arc::clone(&cancel_flag)) {
+        return PortalOutcome::Cancelled;
+    }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     let res = match env.portal_address_override.as_deref() {
@@ -1040,8 +1205,15 @@ fn try_linux_color_picker_portal(
     res
 }
 
-fn run_starter_screenshot(slot: &InteractiveProcessSlot) -> Result<JobOutcome, WorkerError> {
-    run_starter_screenshot_with_env(slot, &ScreenToolEnv::host_default())
+struct GenerationClearGuard<'a> {
+    slot: &'a InteractiveProcessSlot,
+    generation: u64,
+}
+
+impl Drop for GenerationClearGuard<'_> {
+    fn drop(&mut self) {
+        self.slot.clear_if_generation(self.generation);
+    }
 }
 
 /// Runs the Starter Ring Screenshot action using the OS-appropriate capture pipeline:
@@ -1052,10 +1224,25 @@ fn run_starter_screenshot(slot: &InteractiveProcessSlot) -> Result<JobOutcome, W
 /// - **Windows**: Native Snipping Tool (`ms-screenclip:`) with clipboard auto-save + WinForms
 ///   drag-region fallback (zero external dependencies).
 /// - **macOS**: Native `screencapture -i <path>`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn run_starter_screenshot_with_env(
     slot: &InteractiveProcessSlot,
     env: &ScreenToolEnv,
 ) -> Result<JobOutcome, WorkerError> {
+    let generation = slot.begin_operation();
+    run_starter_screenshot_for_generation(slot, generation, env)
+}
+
+fn run_starter_screenshot_for_generation(
+    slot: &InteractiveProcessSlot,
+    generation: u64,
+    env: &ScreenToolEnv,
+) -> Result<JobOutcome, WorkerError> {
+    let _clear_guard = GenerationClearGuard { slot, generation };
+    if slot.is_generation_cancelled(generation) {
+        return Err(cancelled_worker_error("screenshot"));
+    }
+
     let out_path = env
         .output_path_override
         .clone()
@@ -1066,7 +1253,9 @@ pub fn run_starter_screenshot_with_env(
     // On Hyprland, prefer hyprshot first for instant compositor-native region capture.
     if is_linux && env.prefer_hyprland {
         if let Some(hypr) = candidates.iter().find(|c| c.program == "hyprshot") {
-            if let Some(res) = run_single_screenshot_candidate(hypr, &out_path, slot, env) {
+            if let Some(res) =
+                run_single_screenshot_candidate(hypr, &out_path, slot, generation, env)
+            {
                 return res;
             }
         }
@@ -1075,7 +1264,7 @@ pub fn run_starter_screenshot_with_env(
     // On Ubuntu / GNOME / KDE / generic Linux, prefer the native XDG Desktop Portal so
     // screenshots work out of the box without requiring extra CLI tools.
     if is_linux {
-        match try_linux_screenshot_portal(slot, env) {
+        match try_linux_screenshot_portal(slot, generation, env) {
             PortalOutcome::Success(saved_path) => return Ok(saved_screenshot_outcome(saved_path)),
             PortalOutcome::Cancelled => {
                 return Err(cancelled_worker_error("xdg-portal-screenshot"))
@@ -1085,10 +1274,13 @@ pub fn run_starter_screenshot_with_env(
     }
 
     for spec in &candidates {
+        if slot.is_generation_cancelled(generation) {
+            return Err(cancelled_worker_error("screenshot"));
+        }
         if is_linux && env.prefer_hyprland && spec.program == "hyprshot" {
             continue;
         }
-        if let Some(res) = run_single_screenshot_candidate(spec, &out_path, slot, env) {
+        if let Some(res) = run_single_screenshot_candidate(spec, &out_path, slot, generation, env) {
             return res;
         }
     }
@@ -1109,10 +1301,14 @@ pub fn run_starter_screenshot_with_env(
 fn run_single_color_picker_candidate(
     spec: &CommandSpec,
     slot: &InteractiveProcessSlot,
+    generation: u64,
     env: &ScreenToolEnv,
 ) -> Option<Result<JobOutcome, WorkerError>> {
+    if slot.is_generation_cancelled(generation) {
+        return Some(Err(cancelled_worker_error(&spec.program)));
+    }
     let cmd = build_command_for_spec(spec, env)?;
-    match run_cancellable_command(cmd, slot) {
+    match run_cancellable_command(cmd, slot, generation) {
         CancellableOutput::Cancelled => Some(Err(cancelled_worker_error(&spec.program))),
         CancellableOutput::SpawnError => None,
         CancellableOutput::Finished(out) => {
@@ -1147,10 +1343,6 @@ fn run_single_color_picker_candidate(
     }
 }
 
-fn run_starter_color_picker(slot: &InteractiveProcessSlot) -> Result<JobOutcome, WorkerError> {
-    run_starter_color_picker_with_env(slot, &ScreenToolEnv::host_default())
-}
-
 /// Runs the Starter Ring Color Picker action using the OS-appropriate picker pipeline:
 /// - **Linux (Hyprland)**: `hyprpicker` -> XDG Desktop Portal -> CLI fallbacks.
 /// - **Linux (Ubuntu / GNOME / KDE / X11)**: Native XDG Desktop Portal
@@ -1158,17 +1350,32 @@ fn run_starter_color_picker(slot: &InteractiveProcessSlot) -> Result<JobOutcome,
 ///   `grabc`, `gpick`, `zenity`).
 /// - **Windows**: Native zero-dependency PowerShell DPI-aware WinForms screen eyedropper.
 /// - **macOS**: Native `osascript -e 'choose color'` (converts 16-bit RGB tuple to `#RRGGBB`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn run_starter_color_picker_with_env(
     slot: &InteractiveProcessSlot,
     env: &ScreenToolEnv,
 ) -> Result<JobOutcome, WorkerError> {
+    let generation = slot.begin_operation();
+    run_starter_color_picker_for_generation(slot, generation, env)
+}
+
+fn run_starter_color_picker_for_generation(
+    slot: &InteractiveProcessSlot,
+    generation: u64,
+    env: &ScreenToolEnv,
+) -> Result<JobOutcome, WorkerError> {
+    let _clear_guard = GenerationClearGuard { slot, generation };
+    if slot.is_generation_cancelled(generation) {
+        return Err(cancelled_worker_error("color-picker"));
+    }
+
     let candidates = color_picker_command_candidates(&env.target_os);
     let is_linux = env.target_os.eq_ignore_ascii_case("linux");
 
     // On Hyprland, prefer hyprpicker directly for instant compositor-native pixel sampling.
     if is_linux && env.prefer_hyprland {
         if let Some(hypr) = candidates.iter().find(|c| c.program == "hyprpicker") {
-            if let Some(res) = run_single_color_picker_candidate(hypr, slot, env) {
+            if let Some(res) = run_single_color_picker_candidate(hypr, slot, generation, env) {
                 return res;
             }
         }
@@ -1177,7 +1384,7 @@ pub fn run_starter_color_picker_with_env(
     // On Ubuntu / GNOME / KDE / generic Linux, use XDG Desktop Portal `PickColor` natively
     // so color picking works out of the box with zero extra packages installed.
     if is_linux {
-        match try_linux_color_picker_portal(slot, env) {
+        match try_linux_color_picker_portal(slot, generation, env) {
             PortalOutcome::Success(hex) => {
                 return Ok(JobOutcome {
                     summary: format!("Copied {hex}"),
@@ -1191,10 +1398,13 @@ pub fn run_starter_color_picker_with_env(
     }
 
     for spec in &candidates {
+        if slot.is_generation_cancelled(generation) {
+            return Err(cancelled_worker_error("color-picker"));
+        }
         if is_linux && env.prefer_hyprland && spec.program == "hyprpicker" {
             continue;
         }
-        if let Some(res) = run_single_color_picker_candidate(spec, slot, env) {
+        if let Some(res) = run_single_color_picker_candidate(spec, slot, generation, env) {
             return res;
         }
     }
@@ -1239,13 +1449,21 @@ mod tests {
     #[test]
     fn interactive_process_slot_cancels_running_child_immediately() {
         let slot = InteractiveProcessSlot::default();
+        let generation = slot.begin_operation();
         let slot_bg = slot.clone();
-        let handle =
-            std::thread::spawn(move || run_cancellable_command(long_sleep_command(), &slot_bg));
+        let handle = std::thread::spawn(move || {
+            run_cancellable_command(long_sleep_command(), &slot_bg, generation)
+        });
 
-        // Wait until the child is registered in the slot.
-        for _ in 0..200 {
-            if slot.has_active() {
+        // Wait until the child process is attached (not just the pending reservation).
+        for _ in 0..500 {
+            let child_attached = slot
+                .inner
+                .lock()
+                .ok()
+                .and_then(|g| g.active.as_ref().map(|a| a.child.is_some()))
+                .unwrap_or(false);
+            if child_attached {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -1260,6 +1478,25 @@ mod tests {
 
         let res = handle.join().expect("worker thread join");
         assert!(matches!(res, CancellableOutput::Cancelled));
+    }
+
+    #[test]
+    fn interactive_process_slot_cancel_before_spawn_prevents_child_launch() {
+        let slot = InteractiveProcessSlot::default();
+        let generation = slot.begin_operation();
+        assert!(slot.has_active());
+        assert!(slot.cancel_active());
+        assert!(!slot.has_active());
+        assert!(slot.is_generation_cancelled(generation));
+
+        // Must short-circuit instantaneously without ever spawning the 30s sleep command.
+        let started = std::time::Instant::now();
+        let res = run_cancellable_command(long_sleep_command(), &slot, generation);
+        assert!(matches!(res, CancellableOutput::Cancelled));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "cancelled generation should never spawn child process"
+        );
     }
 
     #[cfg(unix)]
